@@ -79,7 +79,11 @@ test.skipIf(!browserModule)("the room file browser filters, previews, downloads,
     await copyRow.locator(".copy-action").click();
     const feedback = copyRow.locator(".copy-feedback");
     await feedback.waitFor();
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => {
+      const row = Array.from(document.querySelectorAll("#fileList .file-row")).find((node) => node.textContent?.includes("__Test_notes.txt"));
+      const node = row?.querySelector(".copy-feedback");
+      return node instanceof HTMLElement && Number(getComputedStyle(node).opacity) > 0.9;
+    });
     const feedbackState = await feedback.evaluate((node: HTMLElement) => {
       const rect = node.getBoundingClientRect();
       const previous = node.style.pointerEvents;
