@@ -580,6 +580,8 @@
   }
   .sys[data-long="true"] .sys-event { border-radius: 12px; }
   .sys[data-kind="relay"] .sys-event { align-self: flex-start; border-radius: 12px; }
+  /* Decorative only: no chip, border, or hover chrome, so a notice never reads
+     as a clickable button. */
   .sys-icon {
     display: grid;
     place-items: center;
@@ -587,17 +589,21 @@
     width: 20px;
     height: 20px;
     margin-top: 1px;
-    border-radius: 50%;
-    color: var(--sys-accent);
-    background: color-mix(in srgb, var(--sys-accent) 12%, transparent);
+    border: 0;
+    background: none;
+    color: var(--ink-3);
+    pointer-events: none;
   }
-  .sys-icon-glyph { width: 13px; height: 13px; }
+  .sys-icon-glyph { width: 12px; height: 12px; }
   .sys-text { display: block; min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
   .sys-text > :first-child { margin-top: 0; }
   .sys-text > :last-child { margin-bottom: 0; }
   /* Date first and muted, matching relay messages. */
   .sys-time { order: -1; opacity: .72; }
   .sys-time { flex: none; color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+  /* Pill rows top-align the 11px date against a taller text line; center it on
+     the text's optical middle. Long cards and relay quotes keep the top edge. */
+  .sys:not([data-long="true"]):not([data-kind="relay"]) .sys-time { align-self: center; }
   .sys.recalled .sys-recalled {
     display: inline-flex;
     align-items: center;

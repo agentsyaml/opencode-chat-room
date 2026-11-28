@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowJs": false,
+    "strict": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "removeComments": false,
+    "newLine": "lf",
+    "outDir": "server",
+    "rootDir": "server",
+    "noCheck": true,
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": []
+  },
+  "include": [
+    "server/sw.ts",
+    "server/chat-src/globals.d.ts",
+    "server/chat-src/sw-globals.d.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}

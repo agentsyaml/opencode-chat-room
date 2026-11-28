@@ -62,6 +62,7 @@ export type AdapterCapabilities = {
   displayName?: string;
   attachments?: AttachmentCapabilities;
   account?: AccountCapabilities;
+  send?: { idempotency?: string };
 };
 
 export interface IngestEvent {

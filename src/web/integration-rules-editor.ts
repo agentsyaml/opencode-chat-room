@@ -2,6 +2,8 @@
 
 import * as monaco from "monaco-editor/editor/editor.api";
 import { jsonDefaults } from "monaco-editor/languages/features/json/register";
+import "monaco-editor/languages/definitions/typescript/register";
+import "monaco-editor/languages/definitions/javascript/register";
 import "monaco-editor/languages/definitions/yaml/register";
 import { isMap, isScalar, isSeq, parseDocument, stringify as stringifyYaml } from "yaml";
 import {

@@ -14,10 +14,26 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-pwa-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const assetHits: string[] = [];
+  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: ["ignore", "pipe", "ignore"] });
+  let serverOut = "";
+  server.stdout!.setEncoding("utf8");
+  server.stdout!.on("data", (chunk: string) => {
+    serverOut += chunk;
+    for (let end = serverOut.indexOf("\n"); end >= 0; end = serverOut.indexOf("\n")) {
+      const line = serverOut.slice(0, end);
+      serverOut = serverOut.slice(end + 1);
+      const hit = /^\[asset\] (\S+)/.exec(line);
+      if (hit) assetHits.push(hit[1]!);
+    }
+  });
   let browser: any;
   try {
     await waitForServer(origin);
+    // Link probes use HEAD; it must read the same public pages as GET, not hit the auth gate.
+    for (const pathname of ["/chat", "/sw.js", "/manifest.webmanifest", "/assets/base.css"]) {
+      expect((await fetch(`${origin}${pathname}`, { method: "HEAD" })).status).toBe(200);
+    }
     browser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_UI_BROWSER_EXECUTABLE });
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
@@ -38,14 +54,39 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
     const worker = await (await fetch(`${origin}/sw.js`)).text();
     expect(worker).not.toContain("{{version}}");
     expect(worker).toContain('const VERSION = "v');
-    expect(worker).toContain('if (!self.registration.active) await self.skipWaiting();');
+    expect(worker).toMatch(/if \(!self\.registration\.active\)\s+await self\.skipWaiting\(\);/);
     expect(worker).toContain('event.data?.type === "SKIP_WAITING"');
     expect((worker.match(/self\.skipWaiting\(\)/g) ?? []).length).toBe(2);
     expect((await fetch(`${origin}/assets/icons/icon-192.png`)).headers.get("content-type")).toBe("image/png");
     await page.evaluate(() => navigator.serviceWorker.ready.then((ready) => Boolean(ready.active)));
+    // A warm open must serve every asset from the worker, not re-hit the server.
+    expect(assetHits.length).toBeGreaterThan(0);
+    const coldAssetHits = assetHits.length;
     // The second visit is the one a worker controls, which is what an offline start runs.
     await page.reload();
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+    await page.waitForTimeout(400);
+    expect(assetHits.length).toBe(coldAssetHits);
+    // Install progress is reported to every open page: downloading, ready (with the
+    // number of optional cache gaps), and failed. No worker is waiting here, so the
+    // update button stays disabled until one exists.
+    const precache = async (data: Record<string, unknown>) => {
+      await page.evaluate((payload: Record<string, unknown>) => {
+        navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: payload }));
+      }, data);
+    };
+    await precache({ type: "OC_PRECACHE", phase: "downloading" });
+    expect(await page.locator("#pwaUpdate").isVisible()).toBe(true);
+    expect(await page.locator("#pwaUpdateTitle").textContent()).toBe("Downloading the new version…");
+    expect(await page.locator("#btnPwaRetry").isHidden()).toBe(true);
+    await precache({ type: "OC_PRECACHE", phase: "ready", pending: 2 });
+    expect(await page.locator("#pwaUpdateTitle").textContent()).toBe("Update ready — 2 items not cached");
+    expect(await page.locator("#btnPwaUpdate").isVisible()).toBe(true);
+    expect(await page.locator("#btnPwaUpdate").isDisabled()).toBe(true);
+    await precache({ type: "OC_PRECACHE", phase: "failed" });
+    expect(await page.locator("#pwaUpdateTitle").textContent()).toBe("Update failed");
+    expect(await page.locator("#btnPwaRetry").isVisible()).toBe(true);
+    expect(await page.locator("#btnPwaUpdate").isHidden()).toBe(true);
     const version = /const VERSION = "([^"]+)"/.exec(worker)?.[1] ?? "";
     expect(version).not.toBe("");
     const cached = await page.evaluate(async () => {
@@ -72,9 +113,22 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
     for (const module of ["/assets/chat/index.js", "/assets/chat/locales/index.js", "/assets/chat/locales/de.js", "/assets/chat/locales/ja.js", "/assets/chat/tasks.js", "/assets/chat/task-form.js", "/assets/chat/task-row.js"]) {
       expect(cached).toContain(module);
     }
+    // Every asset on this reload must come from the worker's cache, not the network.
+    const offlineAssets: { url: string; fromWorker: boolean }[] = [];
+    page.on("response", (response: any) => {
+      const parsed = new URL(response.url());
+      if (parsed.pathname.startsWith("/assets/")) offlineAssets.push({ url: `${parsed.pathname}${parsed.search}`, fromWorker: response.fromServiceWorker() });
+    });
     await context.setOffline(true);
     await page.reload();
     await page.waitForFunction(() => Array.from(document.querySelectorAll<HTMLElement>("#joinView, #restoreView, #chatView")).some((node) => !node.hidden), undefined, { timeout: 20000 });
+    expect(offlineAssets.length).toBeGreaterThan(0);
+    expect(offlineAssets.filter((asset) => !asset.fromWorker)).toEqual([]);
+    // A cached shell must keep local settings usable when the network is gone.
+    await page.evaluate(() => document.querySelector<HTMLElement>("#btnSettings")?.click());
+    await page.locator("#chatSettings").waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    await page.locator("#chatSettings").waitFor({ state: "hidden" });
     // Chat data must never come from a cache: a stale answer would show deleted rooms.
     expect(await page.evaluate(() => fetch("/rooms/summary").then(() => "served", () => "blocked"))).toBe("blocked");
     await context.setOffline(false);
@@ -90,7 +144,7 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
 function isolatedEnv(stateDir: string, port: number): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of ["CHAT_ROOM_SERVER_URL", "CHAT_ROOM_SERVER_TOKEN", "CHAT_ROOM_WAKE_SERVE_URL"]) delete env[key];
-  return { ...env, HOME: path.join(stateDir, "home"), XDG_STATE_HOME: path.join(stateDir, "state"), CHAT_ROOM_STATE_DIR: stateDir, CHAT_ROOM_SERVER_HOST: "127.0.0.1", CHAT_ROOM_SERVER_PORT: String(port), CHAT_ROOM_SERVER_TOKEN: token };
+  return { ...env, HOME: path.join(stateDir, "home"), XDG_STATE_HOME: path.join(stateDir, "state"), CHAT_ROOM_STATE_DIR: stateDir, CHAT_ROOM_SERVER_HOST: "127.0.0.1", CHAT_ROOM_SERVER_PORT: String(port), CHAT_ROOM_SERVER_TOKEN: token, CHAT_ROOM_TEST_ACCESS_LOG: "1" };
 }
 
 async function unusedPort() {

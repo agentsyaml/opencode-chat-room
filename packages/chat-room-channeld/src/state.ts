@@ -1,10 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
 import type { RuleConfig, RuleTarget } from "./config.ts";
+import { PgDatabase } from "./pg/database.ts";
+import { initializeChannelSchema } from "./pg/schema.ts";
+import { Database, type StateDatabase } from "./pg/sqlite.ts";
 import type { IngestEvent } from "./protocol.ts";
 import { buildPublishedResult, PUBLISHED_RESULT_PREFIX, type PublishedResultEvent } from "./published.ts";
+import { accountKey } from "./stats.ts";
 
-export { readChannelStats, type ChannelAccountStats, type ChannelStats } from "./stats.ts";
+export {
+  readChannelStats,
+  readChannelStatsFromPostgres,
+  type ChannelAccountStats,
+  type ChannelStats,
+} from "./stats.ts";
 export type { PublishedResultEvent } from "./published.ts";
 
 export const DELIVERY_STATES = [
@@ -106,7 +114,7 @@ export interface ChannelState {
   pauseAccountDeliveries(accountKey: string, reason: string): number;
   abandonUnconfiguredDeliveries(configuredAccountKeys: string[]): DeliveryRow[];
   resumePausedDeliveries(): number;
-  recoverInFlightDeliveries(): number;
+  recoverInFlightDeliveries(idempotentAccountKeys: string[]): number;
   recordReceipt(input: ReceiptInput): string;
   recordPublishedResult(delivery: DeliveryRow, receipt?: ReceiptRow): void;
   getPublishedResult(deliveryId: string): PublishedResultEvent | undefined;
@@ -124,62 +132,13 @@ export interface ChannelState {
 
 type RawRow = Record<string, unknown>;
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS channel_events (
-  event_id TEXT PRIMARY KEY,
-  dedup_key TEXT NOT NULL UNIQUE,
-  payload TEXT NOT NULL,
-  ingress_seq INTEGER,
-  committed_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS channel_deliveries (
-  delivery_id TEXT PRIMARY KEY,
-  event_id TEXT NOT NULL,
-  rule_id TEXT NOT NULL,
-  rule_version INTEGER NOT NULL,
-  target TEXT NOT NULL,
-  idempotency_key TEXT NOT NULL UNIQUE,
-  payload TEXT NOT NULL,
-  state TEXT NOT NULL,
-  attempt_count INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at INTEGER,
-  last_error TEXT,
-  provider_message TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS channel_receipts (
-  receipt_id TEXT PRIMARY KEY,
-  delivery_id TEXT NOT NULL,
-  attempt_id TEXT NOT NULL,
-  state TEXT NOT NULL,
-  provider_message TEXT,
-  detail TEXT,
-  observed_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS channel_echoes (
-  endpoint TEXT NOT NULL,
-  native_message_id TEXT NOT NULL,
-  logical_message_id TEXT NOT NULL,
-  delivery_id TEXT,
-  PRIMARY KEY (endpoint, native_message_id)
-);
-`;
+function transaction<T>(db: StateDatabase, fn: () => T): T {
+  return db.transaction(fn).immediate();
+}
 
-function transaction<T>(db: DatabaseSync, fn: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const value = fn();
-    db.exec("COMMIT");
-    return value;
-  } catch (error) {
-    try {
-      db.exec("ROLLBACK");
-    } catch {
-      // Keep the original failure.
-    }
-    throw error;
-  }
+// Escape LIKE wildcards so an account key matches as a literal prefix.
+function likePrefix(value: string): string {
+  return `${value.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 }
 
 function toDelivery(row: RawRow): DeliveryRow {
@@ -214,8 +173,13 @@ function toReceipt(row: RawRow): ReceiptRow {
 }
 
 export function openState(path: string): ChannelState {
-  const db = new DatabaseSync(path);
-  db.exec(SCHEMA);
+  const url = process.env.CHAT_ROOM_DATABASE_URL?.trim();
+  return createChannelState(url ? new PgDatabase(url) : new Database(path));
+}
+
+/** Build a state store over an already-opened backend (used by Postgres tests). */
+export function createChannelState(db: StateDatabase): ChannelState {
+  initializeChannelSchema(db, { backfillEchoOrder: db instanceof Database });
   let closed = false;
 
   function getDelivery(deliveryId: string): DeliveryRow | undefined {
@@ -286,12 +250,12 @@ export function openState(path: string): ChannelState {
       const prefix = `${accountKey.replace(/\/+$/, "")}/`;
       const row = db.prepare(
         `SELECT * FROM channel_deliveries
-         WHERE substr(target, 1, length(?)) = ?
+         WHERE target LIKE ? ESCAPE '\\'
            AND state IN ('pending', 'retryable', 'rate_limited')
            AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
          ORDER BY created_at ASC, delivery_id ASC
          LIMIT 1`,
-      ).get(prefix, prefix, now) as RawRow | undefined;
+      ).get(likePrefix(prefix), now) as RawRow | undefined;
       return row ? toDelivery(row) : undefined;
     },
 
@@ -320,6 +284,7 @@ export function openState(path: string): ChannelState {
 
     recordSent(input) {
       const receiptId = `rcp-${randomUUID()}`;
+      const observedAt = input.observedAt ?? Date.now();
       transaction(db, () => {
         db.prepare(
           `INSERT INTO channel_receipts
@@ -331,18 +296,19 @@ export function openState(path: string): ChannelState {
           input.attemptId,
           input.providerMessage,
           input.detail ?? null,
-          input.observedAt ?? Date.now(),
+          observedAt,
         );
         if (input.echo) {
           db.prepare(
             `INSERT OR IGNORE INTO channel_echoes
-              (endpoint, native_message_id, logical_message_id, delivery_id)
-             VALUES (?, ?, ?, ?)`,
+              (endpoint, native_message_id, logical_message_id, delivery_id, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
           ).run(
             input.echo.endpoint,
             input.echo.nativeMessageId,
             input.echo.logicalMessageId,
             input.deliveryId,
+            observedAt,
           );
         }
       });
@@ -354,36 +320,34 @@ export function openState(path: string): ChannelState {
       const result = db.prepare(
         `UPDATE channel_deliveries
          SET state = 'paused', next_attempt_at = NULL, last_error = ?, updated_at = ?
-         WHERE substr(target, 1, length(?)) = ?
+         WHERE target LIKE ? ESCAPE '\\'
            AND state IN ('pending', 'retryable', 'rate_limited')`,
-      ).run(reason, Date.now(), prefix, prefix);
+      ).run(reason, Date.now(), likePrefix(prefix));
       return Number(result.changes);
     },
 
     abandonUnconfiguredDeliveries(configuredAccountKeys) {
-      const configured = [...new Set(configuredAccountKeys)];
-      const accountKeySql = `CASE WHEN instr(target, '/') > 0
-          AND instr(substr(target, instr(target, '/') + 1), '/') > 0
-        THEN substr(target, 1, instr(target, '/') + instr(substr(target, instr(target, '/') + 1), '/') - 1)
-        ELSE target END`;
-      const filter = configured.length > 0
-        ? `AND (${accountKeySql}) NOT IN (${configured.map(() => "?").join(", ")})`
-        : "";
-      const rows = db.prepare(
+      const configured = new Set(configuredAccountKeys);
+      // Account keys are the first two target segments; filter in JS so the
+      // same SQL runs on SQLite and PostgreSQL.
+      const rows = (db.prepare(
         `SELECT * FROM channel_deliveries
          WHERE state IN ('pending', 'retryable', 'rate_limited', 'in_flight', 'paused')
-           ${filter}
          ORDER BY created_at ASC, delivery_id ASC`,
-      ).all(...configured) as RawRow[];
+      ).all() as RawRow[]).filter((row) => !configured.has(accountKey(String(row.target))));
       if (rows.length === 0) return [];
-      transaction(db, () =>
-        db.prepare(
-          `UPDATE channel_deliveries
-           SET state = 'unknown', next_attempt_at = NULL, last_error = ?, updated_at = ?
-           WHERE state IN ('pending', 'retryable', 'rate_limited', 'in_flight', 'paused')
-             ${filter}`,
-        ).run("account is not configured; add it back to retry", Date.now(), ...configured)
+      const update = db.prepare(
+        `UPDATE channel_deliveries
+         SET state = 'unknown', next_attempt_at = NULL, last_error = ?, updated_at = ?
+         WHERE delivery_id = ?
+           AND state IN ('pending', 'retryable', 'rate_limited', 'in_flight', 'paused')`,
       );
+      transaction(db, () => {
+        const now = Date.now();
+        for (const row of rows) {
+          update.run("account is not configured; add it back to retry", now, String(row.delivery_id));
+        }
+      });
       return rows.map((row) => ({ ...toDelivery(row), state: "unknown" as const }));
     },
 
@@ -396,14 +360,26 @@ export function openState(path: string): ChannelState {
       return Number(result.changes);
     },
 
-    recoverInFlightDeliveries() {
-      const result = db.prepare(
+    recoverInFlightDeliveries(idempotentAccountKeys: string[]): number {
+      const idempotent = new Set(idempotentAccountKeys);
+      const rows = db.prepare(
+        "SELECT delivery_id, target FROM channel_deliveries WHERE state = 'in_flight'",
+      ).all() as RawRow[];
+      if (!rows.length) return 0;
+      const now = Date.now();
+      const update = db.prepare(
         `UPDATE channel_deliveries
-         SET state = 'pending', next_attempt_at = NULL,
+         SET state = ?, next_attempt_at = NULL,
              last_error = 'recovered stale in_flight after restart', updated_at = ?
-         WHERE state = 'in_flight'`,
-      ).run(Date.now());
-      return Number(result.changes);
+         WHERE delivery_id = ? AND state = 'in_flight'`,
+      );
+      transaction(db, () => {
+        for (const row of rows) {
+          const state = idempotent.has(accountKey(String(row.target))) ? "pending" : "unknown";
+          update.run(state, now, String(row.delivery_id));
+        }
+      });
+      return rows.length;
     },
 
     recordReceipt(input) {
@@ -443,9 +419,9 @@ export function openState(path: string): ChannelState {
     recordEcho(endpoint, nativeMessageId, logicalMessageId, deliveryId) {
       db.prepare(
         `INSERT OR IGNORE INTO channel_echoes
-          (endpoint, native_message_id, logical_message_id, delivery_id)
-         VALUES (?, ?, ?, ?)`,
-      ).run(endpoint, nativeMessageId, logicalMessageId, deliveryId ?? null);
+          (endpoint, native_message_id, logical_message_id, delivery_id, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(endpoint, nativeMessageId, logicalMessageId, deliveryId ?? null, Date.now());
     },
 
     findEcho(endpoint, nativeMessageId) {
@@ -459,7 +435,7 @@ export function openState(path: string): ChannelState {
       const row = db.prepare(
         `SELECT native_message_id FROM channel_echoes
          WHERE endpoint = ? AND logical_message_id = ? AND delivery_id IS NOT NULL
-         ORDER BY rowid DESC LIMIT 1`,
+         ORDER BY created_at DESC LIMIT 1`,
       ).get(endpoint, logicalMessageId) as RawRow | undefined;
       return row ? String(row.native_message_id) : undefined;
     },

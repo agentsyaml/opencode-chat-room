@@ -276,8 +276,10 @@
   #reminderDialog .reminder-form .announcement-actions { margin-top: 2px; }
   .reminder-form .field { margin: 0 0 9px; }
   .reminder-form textarea { resize: vertical; min-height: clamp(110px, 16dvh, 190px); max-height: 30dvh; line-height: 1.6; }
-  .reminder-list { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; }
+  #reminderStatus { min-height: 1.4em; }
+  .reminder-list { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; min-height: 96px; }
   .reminder-list li { padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .reminder-list li.is-disabled { color: var(--ink-3); background: color-mix(in srgb, var(--surface) 70%, var(--line)); opacity: .62; }
   .reminder-list p { margin: 0 0 6px; overflow-wrap: anywhere; }
   .reminder-list .hint { margin: 2px 0 7px; }
   .reminder-list .btn { margin: 0 6px 0 0; }

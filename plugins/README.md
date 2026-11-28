@@ -10,6 +10,7 @@ imports platform code. `feishu/` is the reference implementation. `wecom/` and
 ```
 plugins/
   feishu/        Feishu adapter (implemented)
+  telegram/      Telegram Bot API adapter (implemented)
   wecom/         WeCom adapter (reserved)
   email/         Email adapter (reserved)
 ```
@@ -79,7 +80,7 @@ imports to `packages/chat-room-channeld/src`.
 
 Build the Feishu adapter from the repository root with
 `bun run build:adapter-feishu`, producing
-`plugins/feishu/dist/feishu-adapter.ts`: one file with no relative imports and
+`plugins/feishu/dist/feishu-adapter.ts`; the Telegram adapter is the standalone `plugins/telegram/src/telegram-adapter.ts`. Both are attached to the GitHub Release (as `feishu-adapter.ts` and `telegram-adapter.ts`) and uploaded through Platform integrations. The Feishu output is one file with no relative imports and
 real TypeScript annotations. A small concatenation script
 (`scripts/build-feishu-adapter.ts`) merges the typed modules instead of using a
 bundler, so the file is TypeScript rather than renamed JavaScript. Node 22.18+

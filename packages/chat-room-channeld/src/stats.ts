@@ -1,8 +1,10 @@
-import { DatabaseSync } from "node:sqlite";
+import { PgDatabase } from "./pg/database.ts";
+import { Database, type SQLQueryBindings, type StateDatabase } from "./pg/sqlite.ts";
+import { PUBLISHED_RESULT_PREFIX } from "./published.ts";
 
 export type ChannelAccountState = "started" | "failed" | "disabled" | "unknown";
 
-/** Live state supplied by a running host; stats itself only reads SQLite. */
+/** Live state supplied by a running host; stats itself only reads the backend. */
 export interface ChannelAccountRuntime {
   state: ChannelAccountState;
   lastError?: string;
@@ -57,12 +59,12 @@ export function sanitizeAccountError(value: string): string {
   return redacted.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_LAST_ERROR);
 }
 
-function count(db: DatabaseSync, sql: string): number {
-  const row = db.prepare(sql).get() as Row;
+function count(db: StateDatabase, sql: string, ...params: SQLQueryBindings[]): number {
+  const row = db.query(sql).get(...params) as Row;
   return Number(row.count);
 }
 
-function accountKey(target: string): string {
+export function accountKey(target: string): string {
   const first = target.indexOf("/");
   if (first < 0) return target;
   const second = target.indexOf("/", first + 1);
@@ -71,133 +73,27 @@ function accountKey(target: string): string {
 
 /**
  * Read queue and integrity counts without touching message content.
- * The database is opened read-only, so a missing state file is never created.
+ * The SQLite file is opened read-only, so a missing state file is never created.
  */
 export function readChannelStats(
   path: string,
   now = Date.now(),
   runtime: ReadonlyMap<string, ChannelAccountRuntime> = new Map(),
 ): ChannelStats {
-  let db: DatabaseSync | undefined;
+  let db: Database | undefined;
   try {
-    db = new DatabaseSync(path, { readOnly: true });
+    db = new Database(path, { readOnly: true });
     db.exec("PRAGMA busy_timeout = 2000");
-
     const names = new Set(
-      (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Row[]).map((row) =>
+      (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Row[]).map((row) =>
         String(row.name)
       ),
     );
     if (REQUIRED_TABLES.some((table) => !names.has(table))) {
       throw new Error(`channel state not found: ${path}`);
     }
-
-    const stateCounts: Record<string, number> = {};
-    const accounts = new Map<string, ChannelAccountStats>();
-    let oldestBacklogAt: number | null = null;
-    const rows = db.prepare("SELECT target, state, created_at FROM channel_deliveries").all() as Row[];
-
-    for (const row of rows) {
-      const state = String(row.state);
-      stateCounts[state] = (stateCounts[state] ?? 0) + 1;
-
-      const key = accountKey(String(row.target));
-      let account = accounts.get(key);
-      if (!account) {
-        account = {
-          account: key,
-          state: "unknown",
-          queueDepth: 0,
-          oldestBacklogAt: null,
-          unknown: 0,
-          retryable: 0,
-          rateLimited: 0,
-        };
-        accounts.set(key, account);
-      }
-      if (state === "unknown") account.unknown += 1;
-      if (state === "retryable") account.retryable += 1;
-      if (state === "rate_limited") account.rateLimited += 1;
-      if (QUEUE_STATES.has(state)) {
-        const createdAt = Number(row.created_at);
-        account.queueDepth += 1;
-        if (account.oldestBacklogAt === null || createdAt < account.oldestBacklogAt) {
-          account.oldestBacklogAt = createdAt;
-        }
-        if (oldestBacklogAt === null || createdAt < oldestBacklogAt) {
-          oldestBacklogAt = createdAt;
-        }
-      }
-    }
-
-    // Runtime entries add configured accounts without deliveries and override
-    // the SQLite-only default of "unknown" for a running host.
-    for (const [key, live] of runtime) {
-      const account = accounts.get(key) ?? {
-        account: key,
-        state: "unknown" as const,
-        queueDepth: 0,
-        oldestBacklogAt: null,
-        unknown: 0,
-        retryable: 0,
-        rateLimited: 0,
-      };
-      account.state = live.state;
-      const lastError = live.lastError ? sanitizeAccountError(live.lastError) : "";
-      if (lastError) account.lastError = lastError;
-      accounts.set(key, account);
-    }
-
-    const pending = stateCounts.pending ?? 0;
-    const retryable = stateCounts.retryable ?? 0;
-    const rateLimited = stateCounts.rate_limited ?? 0;
-    const failed = (stateCounts.permanent ?? 0)
-      + (stateCounts.unsupported ?? 0)
-      + (stateCounts.exhausted ?? 0);
-
-    return {
-      generatedAt: now,
-      events: count(db, "SELECT COUNT(*) AS count FROM channel_events"),
-      publishedResults: count(
-        db,
-        "SELECT COUNT(*) AS count FROM channel_events WHERE json_extract(payload, '$.kind') = 'result.published'",
-      ),
-      eventsWithoutDeliveries: count(
-        db,
-        `SELECT COUNT(*) AS count FROM channel_events e
-         WHERE json_extract(e.payload, '$.kind') IS NOT 'result.published'
-           AND NOT EXISTS (SELECT 1 FROM channel_deliveries d WHERE d.event_id = e.event_id)`,
-      ),
-      deliveriesWithoutEvent: count(
-        db,
-        `SELECT COUNT(*) AS count FROM channel_deliveries d
-         WHERE NOT EXISTS (SELECT 1 FROM channel_events e WHERE e.event_id = d.event_id)`,
-      ),
-      receiptsWithoutDelivery: count(
-        db,
-        `SELECT COUNT(*) AS count FROM channel_receipts r
-         WHERE NOT EXISTS (SELECT 1 FROM channel_deliveries d WHERE d.delivery_id = r.delivery_id)`,
-      ),
-      deliveries: {
-        total: rows.length,
-        pending,
-        inFlight: stateCounts.in_flight ?? 0,
-        retryable,
-        rateLimited,
-        paused: stateCounts.paused ?? 0,
-        unknown: stateCounts.unknown ?? 0,
-        sent: stateCounts.sent ?? 0,
-        failed,
-      },
-      queueDepth: pending + retryable + rateLimited,
-      oldestBacklogAt,
-      oldestBacklogAgeMs: oldestBacklogAt === null ? null : now - oldestBacklogAt,
-      accounts: [...accounts.values()].sort((left, right) =>
-        left.account < right.account ? -1 : left.account > right.account ? 1 : 0
-      ),
-    };
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("channel state not found:")) throw error;
+    return buildStats(db, now, runtime);
+  } catch {
     throw new Error(`channel state not found: ${path}`);
   } finally {
     try {
@@ -206,4 +102,139 @@ export function readChannelStats(
       // Keep the original result or error.
     }
   }
+}
+
+/** Read the same stats from PostgreSQL without echoing the connection string. */
+export function readChannelStatsFromPostgres(
+  url: string,
+  now = Date.now(),
+  runtime: ReadonlyMap<string, ChannelAccountRuntime> = new Map(),
+): ChannelStats {
+  let db: PgDatabase | undefined;
+  try {
+    db = new PgDatabase(url);
+    return buildStats(db, now, runtime);
+  } catch {
+    throw new Error("channel state not found: postgres");
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Keep the original result or error.
+    }
+  }
+}
+
+function buildStats(
+  db: StateDatabase,
+  now: number,
+  runtime: ReadonlyMap<string, ChannelAccountRuntime>,
+): ChannelStats {
+  const stateCounts: Record<string, number> = {};
+  const accounts = new Map<string, ChannelAccountStats>();
+  let oldestBacklogAt: number | null = null;
+  const rows = db.query("SELECT target, state, created_at FROM channel_deliveries").all() as Row[];
+
+    for (const row of rows) {
+    const state = String(row.state);
+    stateCounts[state] = (stateCounts[state] ?? 0) + 1;
+
+    const key = accountKey(String(row.target));
+    let account = accounts.get(key);
+    if (!account) {
+      account = {
+        account: key,
+        state: "unknown",
+        queueDepth: 0,
+        oldestBacklogAt: null,
+        unknown: 0,
+        retryable: 0,
+        rateLimited: 0,
+      };
+      accounts.set(key, account);
+    }
+    if (state === "unknown") account.unknown += 1;
+    if (state === "retryable") account.retryable += 1;
+    if (state === "rate_limited") account.rateLimited += 1;
+    if (QUEUE_STATES.has(state)) {
+      const createdAt = Number(row.created_at);
+      account.queueDepth += 1;
+      if (account.oldestBacklogAt === null || createdAt < account.oldestBacklogAt) {
+        account.oldestBacklogAt = createdAt;
+      }
+      if (oldestBacklogAt === null || createdAt < oldestBacklogAt) {
+        oldestBacklogAt = createdAt;
+      }
+    }
+  }
+
+  // Runtime entries add configured accounts without deliveries and override
+  // the backend default of "unknown" for a running host.
+  for (const [key, live] of runtime) {
+    const account = accounts.get(key) ?? {
+      account: key,
+      state: "unknown" as const,
+      queueDepth: 0,
+      oldestBacklogAt: null,
+      unknown: 0,
+      retryable: 0,
+      rateLimited: 0,
+    };
+    account.state = live.state;
+    const lastError = live.lastError ? sanitizeAccountError(live.lastError) : "";
+    if (lastError) account.lastError = lastError;
+    accounts.set(key, account);
+  }
+
+  const pending = stateCounts.pending ?? 0;
+  const retryable = stateCounts.retryable ?? 0;
+  const rateLimited = stateCounts.rate_limited ?? 0;
+  const failed = (stateCounts.permanent ?? 0)
+    + (stateCounts.unsupported ?? 0)
+    + (stateCounts.exhausted ?? 0);
+
+  const publishedPattern = `${PUBLISHED_RESULT_PREFIX}%`;
+  return {
+    generatedAt: now,
+    events: count(db, "SELECT COUNT(*) AS count FROM channel_events"),
+    publishedResults: count(
+      db,
+      "SELECT COUNT(*) AS count FROM channel_events WHERE dedup_key LIKE ?",
+      publishedPattern,
+    ),
+    eventsWithoutDeliveries: count(
+      db,
+      `SELECT COUNT(*) AS count FROM channel_events e
+       WHERE e.dedup_key NOT LIKE ?
+         AND NOT EXISTS (SELECT 1 FROM channel_deliveries d WHERE d.event_id = e.event_id)`,
+      publishedPattern,
+    ),
+    deliveriesWithoutEvent: count(
+      db,
+      `SELECT COUNT(*) AS count FROM channel_deliveries d
+       WHERE NOT EXISTS (SELECT 1 FROM channel_events e WHERE e.event_id = d.event_id)`,
+    ),
+    receiptsWithoutDelivery: count(
+      db,
+      `SELECT COUNT(*) AS count FROM channel_receipts r
+       WHERE NOT EXISTS (SELECT 1 FROM channel_deliveries d WHERE d.delivery_id = r.delivery_id)`,
+    ),
+    deliveries: {
+      total: rows.length,
+      pending,
+      inFlight: stateCounts.in_flight ?? 0,
+      retryable,
+      rateLimited,
+      paused: stateCounts.paused ?? 0,
+      unknown: stateCounts.unknown ?? 0,
+      sent: stateCounts.sent ?? 0,
+      failed,
+    },
+    queueDepth: pending + retryable + rateLimited,
+    oldestBacklogAt,
+    oldestBacklogAgeMs: oldestBacklogAt === null ? null : now - oldestBacklogAt,
+    accounts: [...accounts.values()].sort((left, right) =>
+      left.account < right.account ? -1 : left.account > right.account ? 1 : 0
+    ),
+  };
 }

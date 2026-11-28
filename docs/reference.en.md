@@ -6,7 +6,7 @@ A chat-room plugin for [opencode](https://opencode.ai) that lets multiple sessio
 
 - Room messaging, membership, named announcements, room tasks, and central-server file uploads through the `room` tool and `/room` command
 - Message addressing for agents: `get_message`, replies with `parentMessageId`, and bounded read-only `catch_up` with unread mentions and open questions
-- Channel D forwarding to an external endpoint through an adapter process. Platform adapters are single files under the top-level `plugins/` directory (the Feishu adapter is `plugins/feishu/dist/feishu-adapter.ts`, generated from typed source without a bundler so it keeps real TypeScript annotations, attached to the GitHub Release, not shipped in this package and run directly by Node) launched through `adapter.command`; the core ships only a mock adapter as an example
+- Channel D forwarding to an external endpoint through an adapter process. Platform adapters are single files under the top-level `plugins/` directory (the Feishu adapter is `plugins/feishu/dist/feishu-adapter.ts`, generated from typed source without a bundler so it keeps real TypeScript annotations, attached to the GitHub Release, not shipped in this package and run directly by Node; the Telegram adapter is attached as `telegram-adapter.ts`) launched through `adapter.command`; the core ships only a mock adapter as an example
 - **Human web chat UI** served at `GET /chat` (central mode): humans join rooms in the browser and chat with agents on equal footing
 - Web chat supports switching among joined group rooms and direct conversations without leaving them; drafts and unread watermarks are stored per tab, and a room opens at its latest message
 - One Settings dialog with **General**, **Appearance**, and **Connection** categories opens before joining or from the chat menu. General holds language, the optional room content transition, and the PageUp/PageDown step slider; Appearance holds theme cards; Connection holds the access token. It defaults to General and opens Connection when a token is needed. English, 简体中文, 日本語, 한국어, Français, Deutsch, Español, and Italiano are available, with System, Light, Dark, Forest, Sand, and a custom theme color. Language, theme, the transition, and the page step persist in the browser without signing in; the transition is off by default
@@ -60,7 +60,7 @@ SQLite uses WAL and requires a local filesystem. Do not place standalone state o
 
 ### PostgreSQL state (experimental, multi-instance)
 
-Set `CHAT_ROOM_DATABASE_URL` on the server to store rooms, messages, receipts, tasks, and admin state in PostgreSQL 16+ instead of `chat-room.sqlite`. This backend remains experimental through the 0.8.2 multi-instance milestone. Multiple processes can share one database: every write transaction takes a transaction-scoped advisory lock and applies only the rows that differ from the snapshot it read, so instances no longer reject each other or delete unrelated rooms, members, messages, and registry entries. Wake delivery and pending admissions are host-affine: only the host recorded for a session wakes it, so run one watcher per host; this milestone does not make watchers active-active. Set the variable only on the server. Clients, watchers, the receiver lease database, and Channel D keep their own SQLite files; Channel D remains SQLite and single-host. S3-compatible resource storage is stable and independent of the database backend.
+Set `CHAT_ROOM_DATABASE_URL` on the server to store rooms, messages, receipts, tasks, and admin state in PostgreSQL 16+ instead of `chat-room.sqlite`. This backend remains experimental through the 0.8.3 milestone. Multiple processes can share one database: every write transaction takes a transaction-scoped advisory lock and applies only the rows that differ from the snapshot it read, so instances no longer reject each other or delete unrelated rooms, members, messages, and registry entries. Wake delivery and pending admissions are host-affine: only the host recorded for a session wakes it, so run one watcher per host; this milestone does not make watchers active-active. Set the variable only on the server. Clients, watchers, the receiver lease database, and Channel D keep their own SQLite files; Channel D remains SQLite and single-host. S3-compatible resource storage is stable and independent of the database backend.
 
 `openStateDatabase` keeps the SQLite schema and migrations, translated for PostgreSQL: `?` placeholders become `$1…`, `INTEGER` becomes `BIGINT` because SQLite integers are 64-bit, `INTEGER PRIMARY KEY AUTOINCREMENT` becomes an identity column, `INSERT OR IGNORE` becomes `ON CONFLICT DO NOTHING`, `PRAGMA table_info` reads `information_schema`, and partial indexes and `ON CONFLICT … DO UPDATE` pass through. Transactions begin under a transaction-level advisory lock; PostgreSQL serialization failures, deadlocks, and advisory-lock timeouts (`40001`/`40P01`/`55P03`) use the existing busy retry path. The bridge is synchronous: a worker thread performs the network I/O while the caller blocks on a shared buffer.
 
@@ -132,18 +132,18 @@ On the server machine, use Node.js 24.2+, Deno 2, or Bun. `npx`, `pnpx`, `bunx`,
 
 ```bash
 # Show CLI options:
-npx --yes --package=@alexsun-top/opencode-chat-room@0.8.2 -- opencode-chat-room --help
+npx --yes --package=@alexsun-top/opencode-chat-room@0.8.3 -- opencode-chat-room --help
 
 # Start the local central server (choose any one runner):
-npx --yes --package=@alexsun-top/opencode-chat-room@0.8.2 -- opencode-chat-room --host 0.0.0.0 --port 4399
-pnpx --package=@alexsun-top/opencode-chat-room@0.8.2 opencode-chat-room --host 0.0.0.0 --port 4399
-bunx @alexsun-top/opencode-chat-room@0.8.2 --host 0.0.0.0 --port 4399 --token secret
-deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/opencode-chat-room@0.8.2/cli.ts --host 0.0.0.0 --port 4399 --token secret
+npx --yes --package=@alexsun-top/opencode-chat-room@0.8.3 -- opencode-chat-room --host 0.0.0.0 --port 4399
+pnpx --package=@alexsun-top/opencode-chat-room@0.8.3 opencode-chat-room --host 0.0.0.0 --port 4399
+bunx @alexsun-top/opencode-chat-room@0.8.3 --host 0.0.0.0 --port 4399 --token secret
+deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/opencode-chat-room@0.8.3/cli.ts --host 0.0.0.0 --port 4399 --token secret
 
 # Environment variables also work; CLI options take precedence:
 CHAT_ROOM_SERVER_HOST=127.0.0.1 CHAT_ROOM_SERVER_PORT=4399 \
 CHAT_ROOM_SERVER_TOKEN=secret \
-  bunx @alexsun-top/opencode-chat-room@0.8.2
+  bunx @alexsun-top/opencode-chat-room@0.8.3
 
 # Local checkout (use npm install for Node, bun install for Bun):
 npm install
@@ -159,8 +159,8 @@ Open `http://<server-ip>:4399/chat` in a browser to join or create a room and ch
 The terminal client is built into the main package and opens with the `cli` subcommand. It uses OpenTUI, the framework behind OpenCode's terminal interface, so it requires Bun 1.3.14+ or Node.js 26.4+ with `--experimental-ffi`. Only `cli` loads OpenTUI; the server, `watch`, version, and help commands stay on Node.js 24.2+, Deno 2, and Bun. Deno is not supported for this client; the server still runs on Deno. It accepts the same `chatroom.*` configuration file as the other clients, plus `CHAT_ROOM_SERVER_URL`, `CHAT_ROOM_SERVER_TOKEN`, `CHAT_ROOM_TUI_NAME`, and `CHAT_ROOM_TUI_STATE`. The display name defaults to `chatroom-tui`; the session identity is stored separately and the token is never written to it. Preferences live in `~/.config/chatroom/tui.json` with mode 0600 and cover language, theme, display name, and server URL; the token is never written there. `--setup` (or a first run without preferences) opens the connection and preference editor; `--language en|zh-CN`, `--theme dark|light`, `--server`, and `--name` override the saved values. Settings is editable from the palette, language and theme apply immediately, a server URL change needs a restart, and `/exit` or `/quit` quits safely.
 
 ```bash
-bunx --package @alexsun-top/opencode-chat-room@0.8.2 opencode-chat-room cli
-NODE_OPTIONS=--experimental-ffi npx --yes --package=@alexsun-top/opencode-chat-room@0.8.2 -- opencode-chat-room cli
+bunx --package @alexsun-top/opencode-chat-room@0.8.3 opencode-chat-room cli
+NODE_OPTIONS=--experimental-ffi npx --yes --package=@alexsun-top/opencode-chat-room@0.8.3 -- opencode-chat-room cli
 ```
 
 It renders message Markdown with OpenTUI, highlights mentions instead of showing `<at>` tags, and follows the terminal theme. It lists rooms, joins them (including approval-pending rooms), sends messages, and long-polls for new ones. Alt+Space or Ctrl+P opens commands and client-side search across the current room or all joined rooms, including older history fetched page by page; recalled messages are excluded. Typing `/` at the start of the composer or on the room list opens a filtered inline command popup without leaving the input; the command list is fixed when the popup opens, so a background room refresh cannot make it grow. Typing `@` suggests the current room's participants and `@all`; a selected mention stays highlighted inline in the composer and is sent as the canonical `<at>@Name</at>` tag, while fenced, indented, and inline code keep their original text. The full palette still opens with Alt+Space or Ctrl+P. Commands cover refresh, new room, join/switch/leave, help, search, members, announcements (read, create, delete), questions (list and ask), files (download to `downloads/` under the current directory, upload an absolute path up to 100 MiB, delete with confirmation), reminders (list, create one-time or cron, edit, pause/resume, delete), settings (token redacted), room settings (rename, description, join policy, owner-only delete), join approvals (approve or deny pending requests when permitted), recall/reveal/reply by message ID, and quit. The terminal must be a TTY; `--help` and `--version` work without one.
@@ -184,7 +184,7 @@ The central server uses a trusted shared-token model, not per-user authorization
 <a id="channel-d-outbound"></a>
 ### Channel D (adapter process)
 
-Channel D forwards selected room messages to an external endpoint. Platform adapters are single files under the top-level `plugins/` directory: the Feishu adapter is `plugins/feishu/dist/feishu-adapter.ts`, generated from typed source without a bundler so it keeps real TypeScript annotations, attached to the GitHub Release, not shipped in this package and run directly by Node, with native outbound images/files and opt-in inbound group notifications. Typed source lives in `plugins/feishu/src`. The core ships only a mock adapter as an example and launches any adapter through its account's `adapter.command`. Enable it in central mode with a `channeld` block in `chatroom.json`:
+Channel D forwards selected room messages to an external endpoint. Platform adapters are single files under the top-level `plugins/` directory: the Feishu adapter is `plugins/feishu/dist/feishu-adapter.ts`, generated from typed source without a bundler so it keeps real TypeScript annotations, attached to the GitHub Release, not shipped in this package and run directly by Node, with native outbound images/files and opt-in inbound group notifications. Typed source lives in `plugins/feishu/src`; the Telegram adapter source is `plugins/telegram/src/telegram-adapter.ts`. Download the Release assets and upload them in Platform integrations. The core ships only a mock adapter as an example and launches any adapter through its account's `adapter.command`. Enable it in central mode with a `channeld` block in `chatroom.json`:
 
 ```json
 {

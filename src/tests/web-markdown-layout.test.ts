@@ -147,6 +147,8 @@ test.skipIf(!browserModule)("markdown rhythm and room notices hold at desktop an
     const joinEvent = await join.evaluate((row: HTMLElement) => {
       const event = row.querySelector<HTMLElement>(".sys-event")!;
       const time = row.querySelector<HTMLTimeElement>(".sys-time")!;
+      const timeBox = time.getBoundingClientRect();
+      const textBox = event.querySelector<HTMLElement>(".sys-text")!.getBoundingClientRect();
       return {
         role: event.getAttribute("role"),
         background: getComputedStyle(event).backgroundColor,
@@ -156,6 +158,9 @@ test.skipIf(!browserModule)("markdown rhythm and room notices hold at desktop an
         text: event.querySelector(".sys-text")?.textContent,
         time: time.textContent,
         dateTime: time.dateTime,
+        timeCenterGap: Math.abs((timeBox.top + timeBox.bottom) / 2 - (textBox.top + textBox.bottom) / 2),
+        timeFontSize: getComputedStyle(time).fontSize,
+        textFontSize: getComputedStyle(event.querySelector<HTMLElement>(".sys-text")!).fontSize,
         fits: event.getBoundingClientRect().right <= innerWidth + 1 && event.getBoundingClientRect().left >= -1,
       };
     });
@@ -167,6 +172,9 @@ test.skipIf(!browserModule)("markdown rhythm and room notices hold at desktop an
     expect(joinEvent.text?.trim()).toBe("MarkdownPeer joined the room");
     expect(joinEvent.time).toBeTruthy();
     expect(joinEvent.dateTime).toBeTruthy();
+    expect(joinEvent.timeCenterGap).toBeLessThan(1.5);
+    expect(joinEvent.timeFontSize).toBe("11px");
+    expect(joinEvent.textFontSize).toBe("12.5px");
     expect(joinEvent.fits).toBe(true);
 
     const reminder = page.locator('#msgList li.sys[data-kind="reminder"]').last();
@@ -227,12 +235,19 @@ test.skipIf(!browserModule)("markdown rhythm and room notices hold at desktop an
         textAlign: getComputedStyle(event).textAlign,
         timeFirst: time.getBoundingClientRect().left < icon.getBoundingClientRect().left,
         timeMuted: parseFloat(getComputedStyle(time).opacity) < 1,
+        iconBackground: getComputedStyle(icon).backgroundColor,
+        iconBorder: getComputedStyle(icon).borderTopWidth,
+        iconPointer: getComputedStyle(icon).pointerEvents,
       };
     });
     expect(shortNotice.radius).toBeGreaterThan(100);
     expect(shortNotice.textAlign).toBe("left");
     expect(shortNotice.timeFirst).toBe(true);
     expect(shortNotice.timeMuted).toBe(true);
+    // The glyph is decorative: no chip fill, border, or hit target.
+    expect(shortNotice.iconBackground).toBe("rgba(0, 0, 0, 0)");
+    expect(shortNotice.iconBorder).toBe("0px");
+    expect(shortNotice.iconPointer).toBe("none");
 
     await page.waitForFunction(() => Boolean(document.querySelector('#msgList li.sys[data-long="true"]')));
     const longNoticeShape = await page.locator('#msgList li.sys[data-kind="notice"]').filter({ hasText: "Release checklist" }).last().evaluate((row: HTMLElement) => {
@@ -249,6 +264,9 @@ test.skipIf(!browserModule)("markdown rhythm and room notices hold at desktop an
         list: Boolean(text.querySelector("ul")),
         timeFirst: time.getBoundingClientRect().left < icon.getBoundingClientRect().left,
         timeMuted: parseFloat(getComputedStyle(time).opacity) < 1,
+        timeTopGap: Math.abs(time.getBoundingClientRect().top - text.getBoundingClientRect().top),
+        timeFontSize: getComputedStyle(time).fontSize,
+        textFontSize: getComputedStyle(text).fontSize,
         fits: rect.left >= 0 && rect.right <= innerWidth,
       };
     });
@@ -259,6 +277,9 @@ test.skipIf(!browserModule)("markdown rhythm and room notices hold at desktop an
     expect(longNoticeShape.list).toBe(true);
     expect(longNoticeShape.timeFirst).toBe(true);
     expect(longNoticeShape.timeMuted).toBe(true);
+    expect(longNoticeShape.timeTopGap).toBeLessThan(1.5);
+    expect(longNoticeShape.timeFontSize).toBe("11px");
+    expect(longNoticeShape.textFontSize).toBe("12.5px");
     expect(longNoticeShape.fits).toBe(true);
     await page.evaluate(async (url: string) => {
       const { app } = await import(url);

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.ts";
+import { accountKey } from "./stats.ts";
 import { log } from "./log.ts";
 
 function readVersion(): string {
@@ -31,6 +32,10 @@ Usage:
   chat-room-channeld run --config <path>     Same as the default command
   chat-room-channeld check --config <path>   Validate a config file only
   chat-room-channeld status --config <path>  Print queue and integrity counts
+  chat-room-channeld retry --config <path> --delivery <id> --force
+                                              Retry one unknown delivery; --force may duplicate
+  chat-room-channeld migrate --state <sqlite> --to-postgres <url>
+                                              Copy an existing SQLite store into PostgreSQL
   chat-room-channeld mock                    Run the mock adapter on stdio
   chat-room-channeld --version, -v           Print the version
   chat-room-channeld --help, -h              Print this help
@@ -38,7 +43,7 @@ Usage:
 
 class UsageError extends Error {}
 
-type Command = "run" | "check" | "status" | "mock";
+type Command = "run" | "check" | "status" | "migrate" | "mock" | "retry";
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
@@ -54,11 +59,15 @@ async function main(): Promise<void> {
   const rest = [...argv];
   let command: Command = "run";
   const first = rest[0];
-  if (first === "run" || first === "check" || first === "status" || first === "mock") {
+  if (first === "run" || first === "check" || first === "status" || first === "migrate" || first === "mock" || first === "retry") {
     command = rest.shift() as Command;
   }
 
   let configPath: string | undefined;
+  let statePath: string | undefined;
+  let toPostgres: string | undefined;
+  let deliveryId: string | undefined;
+  let forceRetry = false;
   while (rest.length > 0) {
     const arg = rest.shift() as string;
     if (arg === "--config") {
@@ -68,6 +77,29 @@ async function main(): Promise<void> {
     } else if (arg.startsWith("--config=")) {
       configPath = arg.slice("--config=".length);
       if (!configPath) throw new UsageError("--config requires a path");
+    } else if (arg === "--state") {
+      const value = rest.shift();
+      if (!value) throw new UsageError("--state requires a path");
+      statePath = value;
+    } else if (arg.startsWith("--state=")) {
+      statePath = arg.slice("--state=".length);
+      if (!statePath) throw new UsageError("--state requires a path");
+    } else if (arg === "--to-postgres") {
+      const value = rest.shift();
+      if (!value) throw new UsageError("--to-postgres requires a URL");
+      toPostgres = value;
+    } else if (arg.startsWith("--to-postgres=")) {
+      toPostgres = arg.slice("--to-postgres=".length);
+      if (!toPostgres) throw new UsageError("--to-postgres requires a URL");
+    } else if (arg === "--delivery") {
+      const value = rest.shift();
+      if (!value) throw new UsageError("--delivery requires an id");
+      deliveryId = value;
+    } else if (arg.startsWith("--delivery=")) {
+      deliveryId = arg.slice("--delivery=".length);
+      if (!deliveryId) throw new UsageError("--delivery requires an id");
+    } else if (arg === "--force") {
+      forceRetry = true;
     } else {
       throw new UsageError(`unknown argument: ${arg}`);
     }
@@ -80,6 +112,15 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === "migrate") {
+    if (!toPostgres) throw new UsageError("migrate requires --to-postgres <url>");
+    if (!statePath) throw new UsageError("migrate requires --state <sqlite path>");
+    const { migrateToPostgres } = await import("./pg/migrate.ts");
+    const report = migrateToPostgres(statePath, toPostgres);
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    return;
+  }
+
   if (!configPath) throw new UsageError(`${command} requires --config <path>`);
   const config = loadConfig(configPath);
   if (command === "check") {
@@ -87,8 +128,34 @@ async function main(): Promise<void> {
     return;
   }
   if (command === "status") {
-    const { readChannelStats } = await import("./state.ts");
-    process.stdout.write(`${JSON.stringify(readChannelStats(config.stateFile), null, 2)}\n`);
+    const { readChannelStats, readChannelStatsFromPostgres } = await import("./state.ts");
+    const url = process.env.CHAT_ROOM_DATABASE_URL?.trim();
+    const stats = url ? readChannelStatsFromPostgres(url) : readChannelStats(config.stateFile);
+    process.stdout.write(`${JSON.stringify(stats, null, 2)}\n`);
+    return;
+  }
+  if (command === "retry") {
+    if (!deliveryId) throw new UsageError("retry requires --delivery <id>");
+    const { openState } = await import("./state.ts");
+    const state = openState(config.stateFile);
+    try {
+      const delivery = state.getDelivery(deliveryId);
+      if (!delivery) throw new UsageError(`delivery not found: ${deliveryId}`);
+      if (delivery.state !== "unknown") {
+        throw new UsageError(`delivery ${deliveryId} is ${delivery.state}; only unknown can be retried`);
+      }
+      const key = accountKey(delivery.target);
+      if (!config.accounts.some((account) => `${account.platform}/${account.id}` === key)) {
+        throw new UsageError(`account ${key} is not configured; add it back before retrying`);
+      }
+      if (!forceRetry) {
+        throw new UsageError("retry may resend from the first part and duplicate; pass --force");
+      }
+      state.markDelivery(deliveryId, "pending");
+      process.stdout.write(`${JSON.stringify({ deliveryId, state: "pending" })}\n`);
+    } finally {
+      state.close();
+    }
     return;
   }
 
@@ -112,7 +179,7 @@ async function main(): Promise<void> {
     await host.stop();
     throw error;
   }
-  log.info(`relay running; state=${config.stateFile}`);
+  log.info(`relay running; state=${process.env.CHAT_ROOM_DATABASE_URL?.trim() ? "postgres" : config.stateFile}`);
 }
 
 main().catch((error: unknown) => {

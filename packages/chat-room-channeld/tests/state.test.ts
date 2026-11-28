@@ -125,13 +125,23 @@ describe("channel state", () => {
     state.close();
   });
 
-  test("startup recovery resets stale in-flight deliveries to pending", () => {
+  test("startup recovery returns idempotent in-flight deliveries to pending", () => {
     const state = openState(tempFile());
     const created = state.enqueueDeliveries("evt-1", RULE, [target("b", "out")], ["{}"])[0]!;
     state.markDelivery(created.deliveryId, "in_flight", { attemptCount: 1 });
-    expect(state.recoverInFlightDeliveries()).toBe(1);
+    expect(state.recoverInFlightDeliveries(["mock/b"])).toBe(1);
     expect(state.getDelivery(created.deliveryId)?.state).toBe("pending");
     expect(state.nextPendingDelivery("mock/b", Date.now())?.deliveryId).toBe(created.deliveryId);
+    state.close();
+  });
+
+  test("startup recovery marks non-idempotent in-flight deliveries unknown", () => {
+    const state = openState(tempFile());
+    const created = state.enqueueDeliveries("evt-1", RULE, [target("b", "out")], ["{}"])[0]!;
+    state.markDelivery(created.deliveryId, "in_flight", { attemptCount: 1 });
+    expect(state.recoverInFlightDeliveries([])).toBe(1);
+    expect(state.getDelivery(created.deliveryId)?.state).toBe("unknown");
+    expect(state.nextPendingDelivery("mock/b", Date.now())).toBeUndefined();
     state.close();
   });
 
