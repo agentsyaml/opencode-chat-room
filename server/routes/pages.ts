@@ -27,10 +27,12 @@ export async function pageRoutes(
   channeld: boolean,
 ): Promise<Response | undefined> {
   const p = url.pathname;
-  if (req.method === "GET" && p === "/") {
+  // Head probes are read-only; they must not fall through to the JSON auth gate.
+  const read = req.method === "GET" || req.method === "HEAD";
+  if (read && p === "/") {
     return Response.redirect(new URL("/chat", url).toString(), 302);
   }
-  if (req.method === "GET" && p === "/chat") {
+  if (read && p === "/chat") {
     const html = await fs
       .readFile(path.join(here, "chat.html"), "utf8")
       .catch(() => null);
@@ -48,14 +50,14 @@ export async function pageRoutes(
     });
   }
   // The install surface lives at the origin root so the worker controls /chat, not /assets.
-  if (req.method === "GET" && p === "/manifest.webmanifest") {
+  if (read && p === "/manifest.webmanifest") {
     const body = await fs.readFile(path.join(here, "manifest.webmanifest"), "utf8").catch(() => null);
     if (body === null) return json({ error: "manifest not found" }, 404);
     return new Response(body, {
       headers: { "Content-Type": "application/manifest+json; charset=utf-8", "Cache-Control": "no-store" },
     });
   }
-  if (req.method === "GET" && p === "/sw.js") {
+  if (read && p === "/sw.js") {
     const body = await fs.readFile(path.join(here, "sw.js"), "utf8").catch(() => null);
     if (body === null) return json({ error: "service worker not found" }, 404);
     const version = (await chatVersionTag(here)) || "dev";
@@ -67,7 +69,7 @@ export async function pageRoutes(
       },
     });
   }
-  if (req.method === "GET" && p.startsWith("/assets/")) {
+  if (read && p.startsWith("/assets/")) {
     let relative: string;
     try { relative = decodeURIComponent(p.slice("/assets/".length)); }
     catch { return json({ error: "invalid asset path" }, 400); }

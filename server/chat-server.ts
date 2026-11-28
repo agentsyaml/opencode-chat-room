@@ -12,12 +12,20 @@ import { wakeMentionedSessions } from "./wake.ts";
 const bootstrap = await loadServerBootstrap();
 // Set before the request handler runs; the controller reads its runtime lazily.
 let channels: ChannelController | undefined;
-const handle = createApp({
+const serve = createApp({
   here: bootstrap.here,
   token: bootstrap.token,
   serveWakeUrl: bootstrap.serveWakeUrl,
   channeld: () => channels,
 });
+// Test-only request accounting: asset hits prove whether a warm open re-downloaded.
+const handle: typeof serve = process.env.CHAT_ROOM_TEST_ACCESS_LOG === "1"
+  ? (request) => {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith("/assets/")) console.log(`[asset] ${path}`);
+    return serve(request);
+  }
+  : serve;
 const config = {
   hostname: bootstrap.hostname,
   port: bootstrap.port,

@@ -31,3 +31,36 @@ test("the service worker precaches every shipped stylesheet and top-level asset"
     expect(link.endsWith("?v={{version}}")).toBe(true);
   }
 });
+
+test("the service worker opens from cache without re-downloading the release", async () => {
+  const root = process.cwd();
+  const worker = await readFile(path.join(root, "server/sw.ts"), "utf8");
+
+  // A page open must read this worker's own shell; the next worker precaches the next one.
+  const shell = worker.match(/if \(url\.pathname === SHELL\) \{([\s\S]*?)\n  \}/)?.[1] ?? "";
+  const shellRead = shell.indexOf("caches.match(SHELL)");
+  expect(shellRead).toBeGreaterThan(-1);
+  expect(shellRead).toBeLessThan(shell.indexOf("fetch(request)"));
+
+  // A cache hit must not start a background fetch: that would download the whole release
+  // on every open while the page still runs the old version.
+  const assets = worker.slice(worker.indexOf("if (cached) return cached;"));
+  const cachedReturn = assets.indexOf("if (cached) return cached;");
+  expect(cachedReturn).toBe(0);
+  expect(assets.indexOf("fetch(request)")).toBeGreaterThan(cachedReturn);
+  expect(worker).not.toContain("const network = fetch(request)");
+
+  // A single failed asset must not keep the next release from installing forever.
+  expect(worker).not.toContain("cache.addAll");
+  expect(worker).toContain("for (let attempt = 0; attempt < 2; attempt++)");
+  expect(worker).toContain("await Promise.all(targets.map");
+
+  // The panel must know whether install is downloading, complete, or failed, and
+  // optional gaps must be reported instead of silently claiming a full cache.
+  expect(worker).toContain('type: "OC_PRECACHE"');
+  expect(worker).toContain('await report("downloading"');
+  expect(worker).toContain('precache: shell unavailable');
+  expect(worker).toContain('precache: module unavailable');
+  expect(worker).toContain('await report("ready"');
+  expect(worker).toContain('await report("failed")');
+});

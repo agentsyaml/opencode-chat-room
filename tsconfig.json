@@ -29,5 +29,5 @@
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
   },
-  "exclude": ["node_modules", "plugins/feishu/dist"]
+  "exclude": ["node_modules", "plugins/feishu/dist", "server/assets/chat", "server/chat-src", "server/sw.ts"]
 }

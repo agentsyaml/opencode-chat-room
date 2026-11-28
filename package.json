@@ -1,6 +1,6 @@
 {
   "name": "@alexsun-top/opencode-chat-room",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "A chat-room server, web client, terminal client, and OpenCode/Codex/dsh plugins.",
   "license": "MIT",
   "repository": {
@@ -64,6 +64,8 @@
     "server/manifest.webmanifest",
     "server/sw.js",
     "server/assets",
+    "!server/assets/chat/**/*.ts",
+    "!server/chat-src",
     "CHANGELOG.md",
     "docs/administrator-rooms.md",
     "README.md",
@@ -74,17 +76,18 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
+    "build:web": "tsc -p tsconfig.web.json && tsc -p tsconfig.sw.json",
     "build:cli": "bun build cli.ts --target=node --packages external --outfile dist/cli.js >&2",
-    "build:channeld-mock": "bun build packages/chat-room-channeld/src/mock-adapter.ts --target=node --packages external --outfile packages/chat-room-channeld/dist/mock-adapter.js >&2",
+    "build:channeld-mock": "bun run --cwd packages/chat-room-channeld build:mock",
     "build:adapter-feishu": "bun scripts/build-feishu-adapter.ts",
     "build:monaco": "bun scripts/build-monaco.ts",
     "build:office": "bun scripts/build-office.ts",
-    "prepack": "bun run build:cli && bun run build:channeld-mock && bun scripts/build-monaco.ts --quiet && bun scripts/build-office.ts --quiet",
+    "prepack": "bun run build:web && bun run build:cli && bun run build:channeld-mock && bun scripts/build-monaco.ts --quiet && bun scripts/build-office.ts --quiet",
     "server": "node cli.ts",
     "server:bun": "bun cli.ts",
     "server:deno": "deno run --allow-env --allow-read --allow-write --allow-net cli.ts",
-    "test": "for file in src/tests/*.test.ts server/*.test.ts; do bun test \"$file\" || exit; done && bun test src/tui/test --isolate",
-    "typecheck": "tsc --noEmit"
+    "test": "bun run build:web && bun scripts/check-web-build.ts && bun scripts/check-web-types.ts && for file in src/tests/*.test.ts server/*.test.ts; do bun test \"$file\" || exit; done && bun test src/tui/test --isolate",
+    "typecheck": "bun run build:web && tsc --noEmit && bun scripts/check-web-types.ts"
   },
   "engines": {
     "node": ">=24.2.0"

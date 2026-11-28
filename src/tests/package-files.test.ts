@@ -6,7 +6,8 @@ test("every server module is listed in the published files", async () => {
   const root = path.resolve(import.meta.dir, "../..");
   const files: string[] = JSON.parse(await Bun.file(path.join(root, "package.json")).text()).files;
   const shipped = (await readdir(path.join(root, "server"), { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && /\.(?:ts|js|webmanifest)$/.test(entry.name) && !entry.name.endsWith(".test.ts"))
+    // sw.ts is source; build:web emits the shipped sw.js.
+    .filter((entry) => entry.isFile() && entry.name !== "sw.ts" && /\.(?:ts|js|webmanifest)$/.test(entry.name) && !entry.name.endsWith(".test.ts"))
     .map((entry) => `server/${entry.name}`);
   // A missing import here makes the published server fail to start, which no test loads.
   const missing = shipped.filter((file) => !files.some((entry) => entry === file || file.startsWith(`${entry}/`)));
@@ -36,6 +37,10 @@ test("the server package lists channel runtime modules", async () => {
   };
   expect(manifest.files).toContain("server/channels.ts");
   expect(manifest.files).toContain("server/assets");
+  // Frontend sources build to runtime JS; only the generated JS ships.
+  expect(manifest.files).not.toContain("server/sw.ts");
+  expect(manifest.files).toContain("!server/assets/chat/**/*.ts");
+  expect(manifest.files).toContain("!server/chat-src");
   expect(manifest.scripts?.prepack).toContain("scripts/build-monaco.ts --quiet");
   expect(manifest.files).toContain("packages/chat-room-channeld/src");
   expect(manifest.files).toContain("packages/chat-room-channeld/dist/mock-adapter.js");
@@ -55,4 +60,23 @@ test("the server package lists channel runtime modules", async () => {
   // A bare specifier would become an undeclared runtime dependency.
   expect(source).toContain('from "../packages/chat-room-channeld/src/host.ts"');
   expect(source).not.toContain('from "@alexsun-top/chat-room-channeld');
+});
+
+test("the channeld mock adapter has one build path", async () => {
+  const root = path.resolve(import.meta.dir, "../..");
+  const channeld = path.join(root, "packages/chat-room-channeld");
+  const scripts = async (file: string) =>
+    (JSON.parse(await Bun.file(file).text()) as { scripts?: Record<string, string> }).scripts ?? {};
+  const rootScripts = await scripts(path.join(root, "package.json"));
+  const channeldScripts = await scripts(path.join(channeld, "package.json"));
+  // npm pack, CI publish, and root prepack must all reach this one build.
+  expect(channeldScripts.prepack).toBe("bun run build");
+  expect(channeldScripts.build).toContain("bun run build:mock");
+  expect(channeldScripts["build:mock"]).toContain("--outfile dist/mock-adapter.js");
+  expect(rootScripts["build:channeld-mock"]).toBe("bun run --cwd packages/chat-room-channeld build:mock");
+  const workflow = await Bun.file(path.join(root, ".github/workflows/publish.yml")).text();
+  expect(workflow).not.toContain("packages/chat-room-channeld build");
+  // The root package ships only this file, so a relative import would be missing.
+  const bundled = Bun.file(path.join(channeld, "dist/mock-adapter.js"));
+  if (await bundled.exists()) expect(await bundled.text()).not.toMatch(/(?:\bfrom|import\()\s*"\.\//);
 });

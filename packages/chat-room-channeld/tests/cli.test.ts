@@ -221,4 +221,122 @@ describe("chat-room-channeld cli", () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("unknown argument");
   });
+  test("retry moves only an unknown delivery back to pending", () => {
+    const root = tempDir();
+    const stateFile = path.join(root, "channeld.sqlite");
+    const config = path.join(root, "channeld.yml");
+    writeFileSync(config, [
+      `stateFile: ${stateFile}`,
+      "accounts:",
+      "  - id: b",
+      "    platform: mock",
+      "    adapter:",
+      "      command: [\"node\", \"mock.js\"]",
+      "rules: []",
+      "",
+    ].join("\n"));
+    const seeded = openState(stateFile);
+    try {
+      const committed = seeded.commitIngest({
+        schemaVersion: 1,
+        eventId: "evt-retry",
+        kind: "message.created",
+        source: { platform: "mock", accountId: "a", roomId: "src" },
+        actor: { platform: "mock", identityNamespace: "test", nativeUserId: "u1" },
+        sourceDedupKey: "retry-once",
+        receivedAt: "2026-01-01T00:00:00.000Z",
+      });
+      if (committed.duplicate) throw new Error("seed event was duplicated");
+      const rule: RuleConfig = {
+        id: "retry", version: 1,
+        from: { platform: "mock", account: "a", room: "src" },
+        transforms: [],
+        to: [{ platform: "mock", account: "b", room: "out" }],
+        onMissingParent: "quote_or_unthreaded",
+        onUnsupported: "text_with_notice",
+      };
+      const created = seeded.enqueueDeliveries(committed.eventId, rule, rule.to, [JSON.stringify({ text: "hello" })])[0]!;
+      seeded.markDelivery(created.deliveryId, "unknown", { lastError: "blocked" });
+      const pending = cli(["retry", "--config", config, "--delivery", created.deliveryId, "--force"]);
+      expect(pending.status).toBe(0);
+      expect(JSON.parse(pending.stdout)).toEqual({ deliveryId: created.deliveryId, state: "pending" });
+      const reopened = openState(stateFile);
+      try {
+        expect(reopened.getDelivery(created.deliveryId)?.state).toBe("pending");
+      } finally {
+        reopened.close();
+      }
+      const rejected = cli(["retry", "--config", config, "--delivery", created.deliveryId, "--force"]);
+      expect(rejected.status).toBe(2);
+      expect(rejected.stderr).toContain("only unknown can be retried");
+    } finally {
+      seeded.close();
+    }
+  });
+
+  test("retry without force leaves an unknown delivery in place", () => {
+    const root = tempDir();
+    const stateFile = path.join(root, "state.sqlite");
+    const config = path.join(root, "channeld.yml");
+    writeFileSync(config, [`stateFile: ${stateFile}`, "accounts:", "  - id: b", "    platform: mock", "    adapter:", '      command: ["node", "mock.js"]', "rules: []", ""].join("\n"));
+    const seeded = openState(stateFile);
+    let id = "";
+    try {
+      const committed = seeded.commitIngest({ schemaVersion: 1, eventId: "evt-force", kind: "message.created", source: { platform: "mock", accountId: "a", roomId: "src" }, actor: { platform: "mock", identityNamespace: "test", nativeUserId: "u" }, sourceDedupKey: "dedup-force", receivedAt: "2026-01-01T00:00:00.000Z", content: { text: "hello" } });
+      if (committed.duplicate) throw new Error("seed event was duplicated");
+      const rule: RuleConfig = { id: "force", version: 1, from: { platform: "mock", account: "a", room: "src" }, transforms: [], to: [{ platform: "mock", account: "b", room: "out" }], onMissingParent: "quote_or_unthreaded", onUnsupported: "text_with_notice" };
+      const created = seeded.enqueueDeliveries(committed.eventId, rule, rule.to, [JSON.stringify({ text: "hello" })])[0]!;
+      seeded.markDelivery(created.deliveryId, "unknown", { lastError: "blocked" });
+      id = created.deliveryId;
+    } finally {
+      seeded.close();
+    }
+    const result = cli(["retry", "--config", config, "--delivery", id]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("retry may resend from the first part and duplicate; pass --force");
+    const reopened = openState(stateFile);
+    try {
+      expect(reopened.getDelivery(id)?.state).toBe("unknown");
+    } finally {
+      reopened.close();
+    }
+  });
+
+  test("retry refuses an account removed from config", () => {
+    const root = tempDir();
+    const stateFile = path.join(root, "channeld.sqlite");
+    const config = path.join(root, "channeld.yml");
+    writeFileSync(config, [`stateFile: ${stateFile}`, "accounts:", "  - id: c", "    platform: mock", "    adapter:", "      command: [\"node\", \"mock.js\"]", "rules: []", ""].join("\n"));
+    const seeded = openState(stateFile);
+    try {
+      const committed = seeded.commitIngest({
+        schemaVersion: 1, eventId: "evt-removed", kind: "message.created",
+        source: { platform: "mock", accountId: "a", roomId: "src" },
+        actor: { platform: "mock", identityNamespace: "test", nativeUserId: "u1" },
+        sourceDedupKey: "removed-account",
+        receivedAt: "2026-01-01T00:00:00.000Z",
+      });
+      if (committed.duplicate) throw new Error("seed event was duplicated");
+      const rule: RuleConfig = {
+        id: "removed", version: 1,
+        from: { platform: "mock", account: "a", room: "src" },
+        transforms: [], to: [{ platform: "mock", account: "b", room: "out" }],
+        onMissingParent: "quote_or_unthreaded", onUnsupported: "text_with_notice",
+      };
+      const created = seeded.enqueueDeliveries(committed.eventId, rule, rule.to, [JSON.stringify({ text: "hello" })])[0]!;
+      seeded.markDelivery(created.deliveryId, "unknown", { lastError: "blocked" });
+      const result = cli(["retry", "--config", config, "--delivery", created.deliveryId, "--force"]);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("account mock/b is not configured");
+      const reopened = openState(stateFile);
+      try {
+        expect(reopened.getDelivery(created.deliveryId)?.state).toBe("unknown");
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      seeded.close();
+    }
+  });
+
 });

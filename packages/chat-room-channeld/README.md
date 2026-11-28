@@ -46,6 +46,26 @@ Run the mock adapter on stdio (the host normally spawns it):
 bun src/cli.ts mock
 ```
 
+## PostgreSQL state
+
+Set `CHAT_ROOM_DATABASE_URL` on the host process to use PostgreSQL instead of
+the SQLite `stateFile`. One host process owns the database; the bridge
+serializes writers with an advisory lock but multi-instance Channel D is not
+supported. Unset the variable to roll back to SQLite.
+
+Copy an existing SQLite store into an empty PostgreSQL database (stop the host
+first; the SQLite file is never modified):
+
+```sh
+bun src/cli.ts migrate --state ./channeld.sqlite --to-postgres postgresql://...
+```
+
+Migration preserves event and delivery ids, `ingress_seq`, receipts, and echo
+timestamps; legacy echoes that predate `created_at` are backfilled from SQLite
+rowid order so historical echo selection stays stable. It refuses a target that
+already has rows and verifies per-table row counts, maxima, and `ingress_seq`. Rollback is unsetting `CHAT_ROOM_DATABASE_URL`; rows written while
+PostgreSQL was active are not copied back.
+
 Requires Node.js 22.13 or newer (the state store uses `node:sqlite`).
 
 Run the suite from a checkout:
@@ -64,7 +84,7 @@ npm run build
 bun test tests/*.test.ts
 ```
 
-Bun is still required for tests.
+Bun is still required for the build script and tests.
 
 ## Config
 
@@ -284,7 +304,9 @@ flattened to one line, and redacts credential-shaped `token=…`/`secret=…`
 fragments. On disable or crash, in-flight deliveries move to `unknown`
 with the reason; a deliberate host stop also settles remaining in-flight rows as
 `unknown`, so a centered reload cannot auto-resend them. A host start resets
-stale `in_flight` rows from a previous crash to `pending`. If every account becomes disabled at runtime, the host logs
+stale `in_flight` rows from a previous crash to `pending` for adapters that
+declare `send.idempotency = "persistent_delivery_key"`, and to `unknown` for
+every other adapter. If every account becomes disabled at runtime, the host logs
 `all accounts disabled; host idle until restart` and stays alive; only a startup
 with zero usable adapters fails. `onUnsupported: drop` skips empty renders; otherwise the
 payload carries an `attachment/format unsupported` notice. Replies without a
@@ -313,7 +335,7 @@ same terminal result event and message.
 ## Non-goals (0.1 MVP)
 
 - no config hot reload — rule changes require a restart (each delivery still freezes ruleId + ruleVersion + rendered payload);
-- no one-click manual resend command — `unknown` deliveries only guarantee no duplicate delivery row if resent (unique idempotency key); they are never auto-resent;
+- no automatic resend of `unknown` deliveries; `channeld retry --config <path> --delivery <id> --force` moves one `unknown` delivery back to `pending` and rejects every other state. It does not start the host. `--force` acknowledges that an adapter without durable idempotency resends from the first message part, so a duplicate is possible;
 - no full backpressure (high-water marks, pausing ingress, disk quotas) — only per-account queue/process isolation and `rate_limited` backoff;
 - no attachments, no rule UI, no multi-tenant permission model, no exactly-once
   guarantee (inbound room notifications are idempotent per event and route, but

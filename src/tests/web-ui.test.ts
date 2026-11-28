@@ -1,3 +1,4 @@
+// @ts-nocheck
 /// <reference lib="dom" />
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";

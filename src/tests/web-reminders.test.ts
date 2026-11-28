@@ -92,8 +92,11 @@ test.skipIf(!browserModule)("reminders use the room API and preserve drafts on e
     await page.locator(".reminder-list li").getByText("Edited standup at {time}").waitFor();
     expect(calls.findLast((call) => call.method === "PATCH")).toMatchObject({ body: { sessionID: expect.any(String), text: "Edited standup at {time}" } });
     expect(calls.findLast((call) => call.method === "PATCH").body.schedule).toBeUndefined();
-    await page.locator(".reminder-list li button").filter({ hasText: "Pause" }).click();
-    await page.locator(".reminder-list li button").getByText("Resume").waitFor();
+    const reminderRow = page.locator(".reminder-list li").first();
+    await reminderRow.locator("button").filter({ hasText: "Disable" }).click();
+    await reminderRow.locator("button").filter({ hasText: "Enable" }).waitFor();
+    expect(await reminderRow.evaluate((node: HTMLElement) => node.classList.contains("is-disabled"))).toBe(true);
+    expect(await reminderRow.evaluate((node: HTMLElement) => Number(getComputedStyle(node).opacity))).toBeLessThan(1);
     expect(calls.findLast((call) => call.method === "PATCH")).toMatchObject({ body: { sessionID: expect.any(String), paused: true } });
     const deleteRace = holdNextGet(), staleReminder = page.waitForResponse((response: any) => response.request().method() === "GET" && response.url().includes("/reminders?"), { timeout: 60000 });
     await page.locator("#btnRefreshReminders").click(); await deleteRace.startedPromise;

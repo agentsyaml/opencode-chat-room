@@ -147,4 +147,45 @@ describe("unconfigured account cleanup", () => {
       await restarted.stop();
     }
   });
+
+  test("a failed adapter leaves recovered in-flight deliveries unknown", async () => {
+    const file = tempFile();
+    const seed = openState(file);
+    const row = enqueue(seed, "failed-start", "b", "out");
+    seed.markDelivery(row.deliveryId, "in_flight", { attemptCount: 1 });
+    seed.close();
+
+    const config = parseConfig({
+      stateFile: file,
+      accounts: [{ id: "b", platform: "mock", adapter: { command: ["unused"] } }],
+      rules: [],
+    });
+    let state: ChannelState | undefined;
+    const sends: unknown[] = [];
+    const host = new ChannelHost(config, {
+      stateFactory: (filePath) => { state = openState(filePath); return state; },
+      deliveryIntervalMs: 10,
+      spawnAdapter: () => ({
+        start: async () => { throw new Error("init failed"); },
+        send: async (_deliveryId, _attemptId, _key, endpoint) => {
+          sends.push(1);
+          return { state: "sent", providerMessage: { endpoint, nativeMessageId: "unexpected" } };
+        },
+        stop: async () => {},
+      }),
+    });
+    try {
+      await expect(host.start()).rejects.toThrow("no adapters started");
+      expect(sends).toHaveLength(0);
+      const reopened = openState(file);
+      try {
+        expect(reopened.getDelivery(row.deliveryId)?.state).toBe("unknown");
+        expect(reopened.nextPendingDelivery("mock/b", Date.now())).toBeUndefined();
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      await host.stop();
+    }
+  });
 });

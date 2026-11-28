@@ -152,6 +152,11 @@ function readCapabilities(result: unknown, accountId: string): AdapterCapabiliti
     const env = readAccountFields(value.env);
     if (schema || env) capabilities.account = { ...(schema ? { schema } : {}), ...(env ? { env } : {}) };
   }
+  const send = entry.send;
+  if (send && typeof send === "object") {
+    const value = (send as Record<string, unknown>).idempotency;
+    if (typeof value === "string" && value.trim()) capabilities.send = { idempotency: value.trim() };
+  }
   return Object.keys(capabilities).length ? capabilities : undefined;
 }
 

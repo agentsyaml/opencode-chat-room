@@ -145,8 +145,6 @@ export class ChannelHost {
     }
     const resumed = state.resumePausedDeliveries();
     if (resumed > 0) log.info(`resumed ${resumed} paused deliveries`);
-    const recovered = state.recoverInFlightDeliveries();
-    if (recovered > 0) log.warn(`recovered ${recovered} stale in-flight deliveries`);
 
     this.#running = true;
     this.#starting = true;
@@ -203,6 +201,23 @@ export class ChannelHost {
     for (const account of this.#config.accounts) {
       if (this.#disabled.has(account.id)) {
         state.pauseAccountDeliveries(`${account.platform}/${account.id}`, "account disabled until restart");
+      }
+    }
+
+    // Recovery runs after adapters initialize: an in-flight send whose adapter
+    // lacks durable idempotency cannot be replayed safely, so it becomes
+    // unknown instead of being retried as pending.
+    const idempotentKeys = this.#config.accounts
+      .filter((account) => !this.#disabled.has(account.id))
+      .filter((account) => this.#adapters.get(account.id)?.capabilities?.send?.idempotency === "persistent_delivery_key")
+      .map((account) => `${account.platform}/${account.id}`);
+    const recovered = state.recoverInFlightDeliveries(idempotentKeys);
+    if (recovered > 0) {
+      log.warn(`recovered ${recovered} stale in-flight deliveries`);
+      for (const account of this.#config.accounts) {
+        if (!this.#disabled.has(account.id) && idempotentKeys.includes(`${account.platform}/${account.id}`)) {
+          this.#schedule(account.id);
+        }
       }
     }
 

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
