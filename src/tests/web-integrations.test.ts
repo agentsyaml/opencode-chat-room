@@ -347,7 +347,11 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
     await setEditorText(page, "#integrationRulesEditor", "#integrationRules", yamlRule);
     await page.waitForFunction(() => document.querySelector("#integrationRulesEditor")?.getAttribute("data-error-count") === "0");
     // Schema hover is the compose-style hint: visible keys must explain themselves.
-    await page.locator("#integrationRulesEditor .monaco-editor .view-line span").filter({ hasText: "version" }).first().hover();
+    // Hover the token span itself; a line wrapper spans the whole line, so its center
+    // lands on "1" on some font metrics and never triggers the key's hover.
+    const versionToken = page.locator("#integrationRulesEditor .monaco-editor .view-line span span").filter({ hasText: /^version$/ }).first();
+    await versionToken.scrollIntoViewIfNeeded();
+    await versionToken.hover();
     const schemaHover = page.locator(".monaco-hover").filter({ hasText: "Bump the version" });
     await schemaHover.waitFor({ state: "visible" });
     expect((await schemaHover.textContent()) ?? "").toContain("Bump the version");
