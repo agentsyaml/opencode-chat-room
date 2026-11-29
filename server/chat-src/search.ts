@@ -1,4 +1,4 @@
-import type { Message, RoomEntry } from "./app-types.js";
+import type { App, Message, RoomEntry, SearchHit } from "./app-types.js";
 import { LOADED_MESSAGE_LIMIT } from "./state.js";
 import { flashMessageRow } from "./message-window.js";
 
@@ -9,12 +9,22 @@ export const SEARCH_MESSAGE_LIMIT = LOADED_MESSAGE_LIMIT;
 const PAGE_LIMIT = 100;
 const MAX_PAGES_PER_ROOM = Math.ceil(SEARCH_MESSAGE_LIMIT / PAGE_LIMIT);
 
-export function initSearch(app) {
+interface SearchResult extends SearchHit {
+  roomName: string;
+  sender: string;
+  createdAt: number;
+  text: string;
+  snippet: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+export function initSearch(app: App) {
   app.searchMessages = (query, scope = "room") => searchMessages(app, query, scope);
   app.openSearchHit = (hit) => openSearchHit(app, hit);
 }
 
-export async function searchMessages(app, query, scope = "room") {
+export async function searchMessages(app: App, query: string, scope = "room"): Promise<SearchResult[]> {
   const needle = String(query ?? "").trim().toLocaleLowerCase();
   if (!needle) return [];
   const activeId = app.state.room?.id;
@@ -25,7 +35,7 @@ export async function searchMessages(app, query, scope = "room") {
       if (right === activeId) return 1;
       return latestAt(app, right) - latestAt(app, left);
     });
-  const hits = [];
+  const hits: SearchResult[] = [];
   for (const roomId of roomIds) {
     await collectRoomHits(app, roomId, needle, hits);
     // Keep the page responsive while several rooms are scanned.
@@ -36,7 +46,7 @@ export async function searchMessages(app, query, scope = "room") {
     .slice(0, SEARCH_RESULT_LIMIT);
 }
 
-export async function openSearchHit(app, hit) {
+export async function openSearchHit(app: App, hit: SearchHit | undefined): Promise<boolean> {
   const roomId = hit?.roomId, messageId = hit?.messageId;
   if (!roomId || !messageId) return false;
   const entry = app.state.rooms.get(roomId);
@@ -47,13 +57,13 @@ export async function openSearchHit(app, hit) {
     if (!Number.isSafeInteger(seq)) return false;
     try {
       const page = await app.api(`/rooms/${encodeURIComponent(roomId)}/history?beforeSeq=${seq + 1}&limit=${PAGE_LIMIT}`);
-      if (app.state.rooms.get(roomId) !== entry) return false;
-      const messages = Array.isArray(page.messages) ? page.messages : [];
+      if (app.state.rooms.get(roomId) !== entry || !isRecord(page)) return false;
+      const messages = Array.isArray(page.messages) ? page.messages as Message[] : [];
       mergeHistory(entry, roomId, messages);
       if (page.hasMore) {
         // Continue upward pagination from the oldest message now loaded.
         const oldest = entry.room.messages.find((message) => Number.isSafeInteger(message.seq))?.seq;
-        if (Number.isSafeInteger(oldest)) entry.historyBeforeSeq = oldest;
+        if (typeof oldest === "number" && Number.isSafeInteger(oldest)) entry.historyBeforeSeq = oldest;
       } else {
         entry.historyComplete = true;
         entry.historyBeforeSeq = null;
@@ -70,16 +80,16 @@ export async function openSearchHit(app, hit) {
   app.state.readAnchorGuard = null;
   app.renderMessages(false);
   const row = document.querySelector(`[data-msg-id="${CSS.escape(messageId)}"]`);
-  if (!row) return false;
+  if (!(row instanceof HTMLElement)) return false;
   flashMessageRow(app, row);
   return true;
 }
 
-async function collectRoomHits(app, roomId, needle, hits) {
+async function collectRoomHits(app: App, roomId: string, needle: string, hits: SearchResult[]) {
   const entry = app.state.rooms.get(roomId);
   if (!entry?.room) return;
-  const seen = new Set();
-  const scan = (messages) => {
+  const seen = new Set<string>();
+  const scan = (messages: Message[]) => {
     for (const message of messages) {
       if (seen.has(message.id)) continue;
       seen.add(message.id);
@@ -103,15 +113,16 @@ async function collectRoomHits(app, roomId, needle, hits) {
   while (!entry.historyComplete && Number.isSafeInteger(entry.historyBeforeSeq)
       && entry.room.messages.length < SEARCH_MESSAGE_LIMIT && pages++ < MAX_PAGES_PER_ROOM) {
     try {
-      const page = await app.api(`/rooms/${encodeURIComponent(roomId)}/history?beforeSeq=${entry.historyBeforeSeq}&limit=${PAGE_LIMIT}`);
-      if (app.state.rooms.get(roomId) !== entry) return;
-      const messages = Array.isArray(page.messages) ? page.messages : [];
+      const beforeSeq = typeof entry.historyBeforeSeq === "number" ? entry.historyBeforeSeq : 0;
+      const page = await app.api(`/rooms/${encodeURIComponent(roomId)}/history?beforeSeq=${beforeSeq}&limit=${PAGE_LIMIT}`);
+      if (app.state.rooms.get(roomId) !== entry || !isRecord(page)) return;
+      const messages = Array.isArray(page.messages) ? page.messages as Message[] : [];
       scan(messages);
       mergeHistory(entry, roomId, messages);
       const next = typeof page.nextBeforeSeq === "number" ? page.nextBeforeSeq : null;
       entry.historyComplete = !page.hasMore;
       if (entry.historyComplete) entry.historyBeforeSeq = null;
-      else if (next === null || next >= entry.historyBeforeSeq) break;
+      else if (next === null || next >= beforeSeq) break;
       else entry.historyBeforeSeq = next;
     } catch { break; }
   }
@@ -125,11 +136,11 @@ function mergeHistory(entry: RoomEntry, roomId: string, messages: Message[]) {
     .slice(-LOADED_MESSAGE_LIMIT);
 }
 
-function latestAt(app, roomId) {
+function latestAt(app: App, roomId: string) {
   return app.state.rooms.get(roomId)?.room.messages.at(-1)?.createdAt ?? 0;
 }
 
-function snippetFor(text, needle) {
+function snippetFor(text: string, needle: string) {
   const flat = text.replace(/\s+/g, " ").trim();
   const index = flat.toLocaleLowerCase().indexOf(needle);
   if (index < 0) return flat.slice(0, 140);

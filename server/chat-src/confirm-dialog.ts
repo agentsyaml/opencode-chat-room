@@ -1,11 +1,14 @@
 // One shared confirmation dialog replaces the browser's native confirmation
 // window, so a destructive action stays inside the page.
-export function initConfirmDialog(app) {
-  const dialog = app.$("#confirmDialog"), message = app.$("#confirmMessage");
-  const accept = app.$("#btnAcceptConfirm"), cancel = app.$("#btnCancelConfirm");
-  let pending = null, opener = null;
-  const settle = (value) => { const resolve = pending; pending = null; resolve?.(value); };
-  function close(value) { settle(value); dialog.close(); }
+import type { App } from "./app-types.js";
+
+export function initConfirmDialog(app: App) {
+  const dialog = app.$<HTMLDialogElement>("#confirmDialog"), message = app.$("#confirmMessage");
+  const accept = app.$<HTMLButtonElement>("#btnAcceptConfirm"), cancel = app.$<HTMLButtonElement>("#btnCancelConfirm");
+  if (!dialog || !message || !accept || !cancel) return;
+  let pending: ((value: boolean) => void) | null = null, opener: HTMLElement | null = null;
+  const settle = (value: boolean) => { const resolve = pending; pending = null; resolve?.(value); };
+  const close = (value: boolean) => { settle(value); dialog.close(); };
 
   app.confirmAction = (text) => {
     // One dialog at a time: a newer request dismisses the open one as cancelled.
@@ -19,7 +22,7 @@ export function initConfirmDialog(app) {
 
   accept.addEventListener("click", () => close(true));
   cancel.addEventListener("click", () => close(false));
-  dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(false); });
+  dialog.addEventListener("cancel", (event: Event) => { event.preventDefault(); close(false); });
   dialog.addEventListener("close", () => {
     // A close from outside the buttons still settles the promise; a re-open in the
     // same task leaves the dialog open, so the stale event must not clear it.

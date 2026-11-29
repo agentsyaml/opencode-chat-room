@@ -1,13 +1,33 @@
 import { LS } from "./state.js";
 import { copyTextToClipboard } from "./markdown.js";
 import { followsBottom, pointerOrSelectionActive } from "./message-window.js";
+import type { App } from "./app-types.js";
 
-export function initEvents(app) {
-  const $ = app.$;
+// The composer is a contenteditable div decorated by installEditor().
+type ComposerEditor = HTMLDivElement & {
+  value: string;
+  draftValue: string;
+  selectionStart: number;
+  setCaret: (offset: number) => void;
+  moveCaretToLineEdge?: (end: boolean) => void;
+};
+type CopyMessageButton = HTMLElement & { _copyText?: string };
+// app-types types autoGrow against a textarea, but the client passes the rich editor.
+type EventsApp = App & { autoGrow?: (editor: HTMLElement) => void };
+interface SavedReadingPosition {
+  roomId?: string;
+  messageId?: string;
+  offset: number;
+  atBottom: boolean;
+}
+
+export function initEvents(app: EventsApp) {
+  // The chat shell owns these ids for the page lifetime.
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => app.$<T>(selector) as T;
   // Thread clicks land on non-focusable nodes, so the browser drops focus to BODY
   // and the next keystroke is lost. Returning it to the composer matches chat UX.
   app.focusChatComposer = ({ force = false } = {}) => {
-    const editor = $("#msgInput");
+    const editor = $<ComposerEditor>("#msgInput");
     if (matchMedia("(max-width: 760px)").matches || document.querySelector("dialog[open]")) return false;
     if ($("#chatView").hidden || editor.contentEditable !== "true" || !editor.getClientRects().length) return false;
     if (roomRail.classList.contains("drawer-open")) return false;
@@ -97,26 +117,27 @@ export function initEvents(app) {
     $("#restoreError").textContent = message;
     $("#restoreError").hidden = false;
     $("#btnRestoreRetry").hidden = false;
+    $("#btnRestoreSettings").hidden = false;
   };
   const roomRail = $("#roomRail"), drawerTrigger = $("#btnRoomsDrawer"), backdrop = $("#roomDrawerBackdrop");
   const smallScreen = () => matchMedia("(max-width: 760px)").matches;
   let drawerWasSmall = smallScreen(), drawerAnimationTimer = 0;
-  let readingPosition = null, resizeFrame = 0, resizeGeneration = 0, scrollGeneration = 0, resizeResetTimer = 0, backdropTimer = 0;
+  let readingPosition: SavedReadingPosition | null = null, resizeFrame = 0, resizeGeneration = 0, scrollGeneration = 0, resizeResetTimer = 0, backdropTimer = 0;
   function captureReadingPosition() {
     const thread = $("#thread"), edge = thread.getBoundingClientRect(), top = edge.top + thread.clientTop;
-    const anchor = [...$("#msgList").querySelectorAll("[data-msg-id]")].find((row) => row.getBoundingClientRect().bottom > top);
+    const anchor = [...$("#msgList").querySelectorAll<HTMLElement>("[data-msg-id]")].find((row) => row.getBoundingClientRect().bottom > top);
     readingPosition = { roomId: app.state.room?.id, messageId: anchor?.dataset.msgId, offset: anchor ? anchor.getBoundingClientRect().top - top : 0,
       atBottom: thread.scrollHeight - thread.scrollTop - thread.clientHeight <= 80 };
     const guard = app.state.readAnchorGuard;
-    let missing = Boolean(guard) && guard.roomId === readingPosition.roomId && Boolean(guard.missing);
+    let missing = Boolean(guard && guard.roomId === readingPosition.roomId && guard.missing);
     // A failed restore keeps its anchor while the landing stays put; scrolling to a
     // different message means the reader chose a new position and the old one is stale.
-    if (missing) {
+    if (missing && guard) {
       if (!guard.landingId) guard.landingId = readingPosition.messageId;
       else if (readingPosition.messageId !== guard.landingId) missing = guard.missing = false;
     }
     if (readingPosition.roomId && anchor && (!missing || performance.now() <= app.state.userScrollIntentUntil)) {
-      app.savePosition(readingPosition.roomId, { messageId: readingPosition.messageId, offset: readingPosition.offset, atBottom: readingPosition.atBottom });
+      app.savePosition(readingPosition.roomId, { messageId: readingPosition.messageId ?? "", offset: readingPosition.offset, atBottom: readingPosition.atBottom });
     }
   }
   app.captureReadingPosition = captureReadingPosition;
@@ -131,9 +152,9 @@ export function initEvents(app) {
         await new Promise((resolve) => requestAnimationFrame(resolve));
         if (roomId && app.state.room?.id === roomId && generation === scrollGeneration) {
           const thread = $("#thread");
-          if (saved.atBottom && followsBottom(app)) thread.scrollTop = thread.scrollHeight;
-          else if (saved.messageId) {
-            const row = [...$("#msgList").querySelectorAll("[data-msg-id]")].find((item) => item.dataset.msgId === saved.messageId);
+          if (saved?.atBottom && followsBottom(app)) thread.scrollTop = thread.scrollHeight;
+          else if (saved?.messageId) {
+            const row = [...$("#msgList").querySelectorAll<HTMLElement>("[data-msg-id]")].find((item) => item.dataset.msgId === saved.messageId);
             if (row) thread.scrollTop += row.getBoundingClientRect().top - (thread.getBoundingClientRect().top + thread.clientTop + saved.offset);
           }
         }
@@ -200,7 +221,7 @@ export function initEvents(app) {
       if (!position?.roomId || position.roomId !== app.state.room?.id) return captureReadingPosition();
       if (position.atBottom && !pointerOrSelectionActive(app)) thread.scrollTop = thread.scrollHeight;
       else if (position.messageId) {
-        const row = [...$("#msgList").querySelectorAll("[data-msg-id]")].find((item) => item.dataset.msgId === position.messageId);
+        const row = [...$("#msgList").querySelectorAll<HTMLElement>("[data-msg-id]")].find((item) => item.dataset.msgId === position.messageId);
         if (row) thread.scrollTop += row.getBoundingClientRect().top - (thread.getBoundingClientRect().top + thread.clientTop + position.offset);
       }
       captureReadingPosition();
@@ -215,10 +236,10 @@ export function initEvents(app) {
     if (roomRail.classList.contains("drawer-open")) return closeRoomDrawer();
     app.closePanels(); roomRail.inert = false; roomRail.removeAttribute("aria-hidden"); roomRail.classList.add("drawer-open");
     showBackdrop(); drawerTrigger.setAttribute("aria-expanded", "true");
-    (roomRail.querySelector('.room-row[aria-current="page"]') || $("#btnRefreshRooms")).focus();
+    (roomRail.querySelector<HTMLElement>('.room-row[aria-current="page"]') || $("#btnRefreshRooms")).focus();
   });
   backdrop.addEventListener("click", () => closeRoomDrawer());
-  $("#roomListChat").addEventListener("click", (event) => { if (roomRail.classList.contains("drawer-open") && event.target.closest("[data-room-id]")) closeRoomDrawer(); });
+  $("#roomListChat").addEventListener("click", (event) => { if (roomRail.classList.contains("drawer-open") && event.target instanceof Element && event.target.closest("[data-room-id]")) closeRoomDrawer(); });
   const activateRoom = app.activateRoom;
   app.activateRoom = (id, preserveRoomListGeneration = false) => {
     activateRoom(id, preserveRoomListGeneration);
@@ -235,7 +256,7 @@ export function initEvents(app) {
   });
   $("#joinForm").addEventListener("submit", (event) => {
     event.preventDefault();
-    const id = $("#inRoomId").value.trim(), name = $("#inName").value.trim();
+    const id = $<HTMLInputElement>("#inRoomId").value.trim(), name = $<HTMLInputElement>("#inName").value.trim();
     if (!id) return app.showJoinError("roomIdRequired");
     if (!name) return app.showJoinError("nameRequired");
     void app.joinRoom(id, name);
@@ -257,33 +278,37 @@ export function initEvents(app) {
     $("#restoreError").hidden = true;
     void app.refreshRoomList();
   });
-  $("#btnCancelToken").addEventListener("click", () => $("#tokenBox").close());
+  // A cold start without network cannot restore a session, but local settings
+  // (theme, language, motion) must stay reachable from the cached shell.
+  $("#btnRestoreSettings").addEventListener("click", () => app.openSettings());
+  $("#btnCancelToken").addEventListener("click", () => $<HTMLDialogElement>("#tokenBox").close());
   $("#btnRefreshRooms").addEventListener("click", () => void app.refreshRoomList());
   $("#btnNewRoom").addEventListener("click", () => app.openCreateRoomDialog());
   $("#railRoomForm").addEventListener("submit", (event) => { event.preventDefault(); void app.createRoom(); });
-  $("#inRoomNameChat").addEventListener("input", app.hideSendError);
+  // The original listener forwarded the event; a string never matches a stored error key.
+  $("#inRoomNameChat").addEventListener("input", (event) => app.hideSendError(String(event)));
 
-  const input = $("#msgInput"), thread = $("#thread");
+  const input = $<ComposerEditor>("#msgInput"), thread = $("#thread");
   const markScrollIntent = () => { scrollGeneration++; app.state.userScrollIntentUntil = performance.now() + 700; };
-  window.addEventListener("resize", () => app.autoGrow(input));
+  window.addEventListener("resize", () => app.autoGrow?.(input));
   $(".composer").addEventListener("click", (event) => {
-    const button = event.target.closest?.("[data-failed-action]");
+    const button = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-failed-action]") : null;
     if (!button) return;
     const { failedAction, failedRoom, failedId } = button.dataset;
-    if (failedAction === "retry") void app.retryFailedMessage(failedRoom, failedId);
-    else app.discardFailedMessage(failedRoom, failedId);
+    if (failedAction === "retry") void app.retryFailedMessage(failedRoom ?? "", failedId ?? "");
+    else app.discardFailedMessage(failedRoom ?? "", failedId ?? "");
   });
   input.addEventListener("input", (event) => {
-    app.autoGrow(input);
-    app.updateSendState();
-    app.updateDraftCount();
+    app.autoGrow?.(input);
+    app.updateSendState?.();
+    app.updateDraftCount?.();
     if (app.state.followBottom) { const thread = $("#thread"); if (thread) thread.scrollTop = thread.scrollHeight; }
     if (app.state.room) {
       const id = app.state.room.id;
       app.state.draftRevision.set(id, (app.state.draftRevision.get(id) || 0) + 1);
       app.saveDraft(id, input.draftValue);
     }
-    if (!event.isComposing) app.recomputeMention();
+    if (!(event instanceof InputEvent && event.isComposing)) app.recomputeMention();
   });
   input.addEventListener("compositionend", () => {
     // An ESC-cancelled composition next to a chip can leave the caret inside the
@@ -317,13 +342,13 @@ export function initEvents(app) {
   input.addEventListener("keyup", (event) => {
     if (app.mentionActive && /^(ArrowLeft|ArrowRight|Home|End)$/.test(event.key)) app.recomputeMention();
   });
-  input.addEventListener("click", app.recomputeMention);
+  input.addEventListener("click", () => app.recomputeMention());
   input.addEventListener("blur", () => app.closeMention());
   $("#mentionPicker").addEventListener("mousedown", (event) => {
-    const option = event.target.closest(".mention-opt");
+    const option = event.target instanceof Element ? event.target.closest<HTMLElement>(".mention-opt") : null;
     if (!option) return;
     event.preventDefault();
-    app.insertMention(option.dataset.name);
+    app.insertMention(option.dataset.name ?? "");
   });
   // Stop wheel overscroll at the ends. Without this, some layouts let the
   // document absorb the leftover delta and the view jumps a few pixels.
@@ -369,8 +394,8 @@ export function initEvents(app) {
     }
     if (!adjusting || performance.now() <= app.state.userScrollIntentUntil) captureReadingPosition();
     if (!adjusting && thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80) void app.markActiveRoomRead(performance.now() <= app.state.userScrollIntentUntil);
-    app.queueReceiptRefresh();
-    if (!adjusting) app.queueReceiptObservation();
+    app.queueReceiptRefresh?.();
+    if (!adjusting) app.queueReceiptObservation?.();
     app.updateJump();
     if (!adjusting && !app.state.jumpToLoadedTop && thread.scrollTop < 160) void app.loadOlderHistory?.();
   });
@@ -381,12 +406,12 @@ export function initEvents(app) {
     }
   });
   window.addEventListener("focus", () => {
-    if (!app.state.resizeScrollAdjusting && !app.state.layoutScrollAdjusting) { void app.markActiveRoomRead(); app.queueReceiptObservation(); }
-    app.queueReceiptRefresh();
+    if (!app.state.resizeScrollAdjusting && !app.state.layoutScrollAdjusting) { void app.markActiveRoomRead(); app.queueReceiptObservation?.(); }
+    app.queueReceiptRefresh?.();
   });
   $("#msgList").addEventListener("click", (event) => {
-    const messageButton = event.target.closest("[data-copy-message]");
-    if (messageButton) void copyTextToClipboard(messageButton._copyText, true).then((copied) => app.flash(messageButton, copied ? "copiedMessage" : "copyMessageFailed"));
+    const messageButton = event.target instanceof Element ? event.target.closest<CopyMessageButton>("[data-copy-message]") : null;
+    if (messageButton) void copyTextToClipboard(messageButton._copyText ?? "", true).then((copied) => app.flash(messageButton, copied ? "copiedMessage" : "copyMessageFailed"));
   });
   document.addEventListener("copy", (event) => {
     // A plain browser copy of rendered mentions loses their tokens. Rebuild them
@@ -408,7 +433,8 @@ export function initEvents(app) {
     if (!selectedChips.length) return;
     selectedChips.forEach((chip) => chip.replaceWith(document.createTextNode(`<at>@${chip.dataset.mention ?? chip.textContent?.slice(1) ?? ""}</at>`)));
     const text = fragment.textContent ?? "";
-    const html = `<div data-chatroom-mentions>${text.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char])}</div>`;
+    const escapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+    const html = `<div data-chatroom-mentions>${text.replace(/[&<>"]/g, (char) => escapes[char])}</div>`;
     event.clipboardData?.setData("text/plain", text);
     event.clipboardData?.setData("text/html", html);
     event.preventDefault();
@@ -420,7 +446,7 @@ export function initEvents(app) {
     $(selector).addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
-        document.querySelector<HTMLElement>(`[data-token-save="${selector.slice(1)}"]`).click();
+        document.querySelector<HTMLElement>(`[data-token-save="${selector.slice(1)}"]`)?.click();
       }
     });
     $(selector).addEventListener("input", () => {
@@ -439,7 +465,7 @@ export function initEvents(app) {
   document.addEventListener("click", (event) => {
     const releasedFromDialog = pressInDialog && !(event.target as Element).closest?.("dialog");
     pressInDialog = false;
-    const save = (event.target as Element).closest("[data-token-save]");
+    const save = (event.target as Element).closest<HTMLElement>("[data-token-save]");
     if (save) {
       saveAccessToken(save, app);
       return;
@@ -459,7 +485,7 @@ export function initEvents(app) {
       else lastEscapeAt = now;
     }
     if (event.key === "Tab" && roomRail.classList.contains("drawer-open") && !document.querySelector("dialog[open]")) {
-      const stops = [...roomRail.querySelectorAll("button:not(:disabled), input:not(:disabled)")].filter((node) => node.getClientRects().length);
+      const stops = [...roomRail.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)")].filter((node) => node.getClientRects().length);
       const first = stops[0], last = stops.at(-1);
       if (!roomRail.contains(document.activeElement)) { event.preventDefault(); first?.focus(); }
       else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
@@ -483,23 +509,26 @@ export function initEvents(app) {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
       const nextRoom = joined[(index + step + joined.length) % joined.length];
+      if (!nextRoom) return;
       if (app.switchRoom) app.switchRoom(nextRoom.id, step);
       else { app.activateRoom(nextRoom.id); app.animateRoomSwitch?.(step); }
     }
   });
 
   app.applyLocale();
-  $("#inToken").value = LS.token;
-  $("#inTokenChat").value = LS.token;
+  $<HTMLInputElement>("#inToken").value = LS.token;
+  $<HTMLInputElement>("#inTokenChat").value = LS.token;
   void app.seedFromCache?.().finally(() => app.refreshRoomList());
-  if (!$("#joinView").hidden) $("#inRoomId").focus();
+  if (!$("#joinView").hidden) $<HTMLInputElement>("#inRoomId").focus();
 }
 
-function saveAccessToken(button, app) {
-  const input = document.getElementById(button.dataset.tokenSave) as HTMLInputElement;
+function saveAccessToken(button: HTMLElement, app: EventsApp) {
+  const input = document.getElementById(button.dataset.tokenSave ?? "") as HTMLInputElement;
   input.value = app.setToken(input.value);
-  document.querySelector<HTMLInputElement>("#inToken").value = LS.token;
-  document.querySelector<HTMLInputElement>("#inTokenChat").value = LS.token;
+  const token = document.querySelector<HTMLInputElement>("#inToken");
+  const chatToken = document.querySelector<HTMLInputElement>("#inTokenChat");
+  if (token) token.value = LS.token;
+  if (chatToken) chatToken.value = LS.token;
   let persistent = false;
   try { persistent = localStorage.getItem("chat.token") === LS.token; } catch { /* Memory fallback is tab-scoped. */ }
   app.flash(button, persistent ? "saved" : "savedMemory");
@@ -515,8 +544,8 @@ function saveAccessToken(button, app) {
   app.retryPendingAction();
 }
 
-function handleMessageKey(event, app) {
-  if (app.handleMentionKey(event, event.currentTarget)) return;
+function handleMessageKey(event: KeyboardEvent, app: EventsApp) {
+  if (app.handleMentionKey(event, event.currentTarget as HTMLElement)) return;
   if (app.mentionActive && !event.isComposing && event.keyCode !== 229) {
     if (event.key === "ArrowDown") { event.preventDefault(); app.moveMention(1); return; }
     if (event.key === "ArrowUp") { event.preventDefault(); app.moveMention(-1); return; }

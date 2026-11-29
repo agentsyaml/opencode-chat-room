@@ -1,3 +1,5 @@
+import type { App } from "./app-types.js";
+
 // Personalized chat backgrounds are browser-local: no room or server state.
 const GLOBAL_KEY = "chat.background";
 const ROOM_PREFIX = "chat.background.room.";
@@ -5,13 +7,31 @@ const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_DATA_URL_LENGTH = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 64;
 const DEFAULT_OPACITY = 35;
 
-const clampOpacity = (value) => {
+interface ChatBackground {
+  kind: "image";
+  image: string;
+  name: string;
+  opacity: number;
+}
+
+// A control value can be the stored image or the not-yet-saved default mode.
+interface BackgroundChoice {
+  kind: string;
+  image?: string;
+  name?: string;
+  opacity?: number;
+}
+
+const clampOpacity = (value: unknown): number => {
   const number = Number(value);
   return Number.isFinite(number) ? Math.min(100, Math.max(0, Math.round(number))) : DEFAULT_OPACITY;
 };
 
-const normalize = (value) => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const normalize = (value: unknown): ChatBackground | null => {
+  if (!isRecord(value)) return null;
   const opacity = clampOpacity(value.opacity);
   if (value.kind === "image" && typeof value.image === "string" && value.image.startsWith("data:image/") && value.image.length <= MAX_DATA_URL_LENGTH) {
     const name = typeof value.name === "string" ? value.name.slice(0, 120) : "";
@@ -20,20 +40,19 @@ const normalize = (value) => {
   return null;
 };
 
-const readStored = () => {
+const readStored = (): ChatBackground | null => {
   try { return normalize(JSON.parse(localStorage.getItem(GLOBAL_KEY) || "null")); } catch { return null; }
 };
-const writeStored = (value) => {
+const writeStored = (value: ChatBackground): boolean => {
   try {
-    if (value) localStorage.setItem(GLOBAL_KEY, JSON.stringify(value));
-    else localStorage.removeItem(GLOBAL_KEY);
+    localStorage.setItem(GLOBAL_KEY, JSON.stringify(value));
     return true;
   } catch { return false; }
 };
-const clearStored = () => {
+const clearStored = (): void => {
   try {
     localStorage.removeItem(GLOBAL_KEY);
-    const roomKeys = [];
+    const roomKeys: string[] = [];
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index);
       if (key?.startsWith(ROOM_PREFIX)) roomKeys.push(key);
@@ -42,54 +61,52 @@ const clearStored = () => {
   } catch { /* Storage may be blocked; nothing to clear. */ }
 };
 
-const readImage = (file) => new Promise((resolve, reject) => {
+const readImage = (file: File): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("image"));
   reader.onerror = () => reject(reader.error || new Error("image"));
   reader.readAsDataURL(file);
 });
 
-export function initChatBackground(app) {
+export function initChatBackground(app: App): void {
   const $ = app.$;
-  const dialog = $("#chatSettings");
-  const mode = $("#inChatBackgroundMode"), imageInput = $("#inChatBackgroundImage");
-  const opacity = $("#inChatBackgroundOpacity"), opacityValue = $("#chatBackgroundOpacityValue");
+  const dialog = $<HTMLDialogElement>("#chatSettings");
+  const mode = $<HTMLSelectElement>("#inChatBackgroundMode"), imageInput = $<HTMLInputElement>("#inChatBackgroundImage");
+  const opacity = $<HTMLInputElement>("#inChatBackgroundOpacity"), opacityValue = $("#chatBackgroundOpacityValue");
   const imageField = $("#chatBackgroundImageField");
   const opacityField = $("#chatBackgroundOpacityField");
-  const preview = $("#chatBackgroundPreview"), fileName = $("#chatBackgroundFileName");
+  const preview = $<HTMLImageElement>("#chatBackgroundPreview"), fileName = $("#chatBackgroundFileName");
   const status = $("#chatBackgroundStatus");
-  if (!dialog || !mode || !imageInput || !opacity || !imageField || !opacityField || !preview || !status) return;
+  if (!dialog || !mode || !imageInput || !opacity || !opacityValue || !imageField || !opacityField || !preview || !fileName || !status) return;
 
-  let previewURL = null;
-  const clearPreview = () => {
+  let previewURL: string | null = null;
+  const clearPreview = (): void => {
     if (previewURL) { URL.revokeObjectURL(previewURL); previewURL = null; }
     preview.hidden = true;
     preview.removeAttribute("src");
-    if (fileName) { fileName.hidden = true; fileName.textContent = ""; }
+    fileName.hidden = true; fileName.textContent = "";
   };
-  const setPreview = (src, name) => {
+  const setPreview = (src: string, name?: string): void => {
     if (previewURL) { URL.revokeObjectURL(previewURL); previewURL = null; }
     preview.src = src;
     preview.hidden = false;
-    if (fileName) {
-      fileName.textContent = name || "";
-      fileName.hidden = !name;
-    }
+    fileName.textContent = name || "";
+    fileName.hidden = !name;
   };
 
-  const setStatus = (key, values?: Record<string, unknown>, error = false) => {
+  const setStatus = (key: string, values?: Record<string, string | number>, error = false): void => {
     status.classList.toggle("is-error", error);
     if (!key) { status.hidden = true; status.textContent = ""; return; }
     app.setText(status, key, values);
     status.hidden = false;
   };
 
-  const syncPreview = (value) => {
+  const syncPreview = (value: BackgroundChoice | null): void => {
     if (value?.kind === "image" && typeof value.image === "string") setPreview(value.image, value.name);
     else clearPreview();
   };
 
-  const syncControls = (value) => {
+  const syncControls = (value: BackgroundChoice | null): void => {
     mode.value = value?.kind === "image" ? "image" : "default";
     opacity.value = String(value?.opacity ?? DEFAULT_OPACITY);
     opacityValue.textContent = `${opacity.value}%`;
@@ -98,7 +115,7 @@ export function initChatBackground(app) {
     syncPreview(value);
   };
 
-  const apply = () => {
+  const apply = (): void => {
     const value = readStored();
     const root = document.documentElement;
     root.classList.toggle("has-chat-background", Boolean(value));
@@ -112,13 +129,13 @@ export function initChatBackground(app) {
     root.style.setProperty("--chat-background-opacity", String(value.opacity / 100));
   };
 
-  const persist = (value) => {
+  const persist = (value: ChatBackground): boolean => {
     if (!writeStored(value)) return false;
     apply();
     return true;
   };
 
-  const onModeChange = () => {
+  const onModeChange = (): void => {
     setStatus("");
     const stored = readStored();
     if (mode.value === "default") {
@@ -133,7 +150,7 @@ export function initChatBackground(app) {
     syncControls(stored || { kind: "image", opacity: clampOpacity(opacity.value) });
   };
 
-  const onImageChange = async () => {
+  const onImageChange = async (): Promise<void> => {
     const file = imageInput.files?.[0];
     if (!file) return;
     const name = file.name || "image";

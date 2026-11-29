@@ -5,13 +5,13 @@ export const TEXT_PREVIEW_LIMIT = 2 * 1024 * 1024;
 // Office files are zipped XML packages; the viewer needs far more room than text.
 export const OFFICE_PREVIEW_LIMIT = 20 * 1024 * 1024;
 export const OFFICE_KINDS = new Set(["docx", "xlsx", "pptx"]);
-const OFFICE_MIMES = {
+const OFFICE_MIMES: Record<string, string> = {
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
 };
 
-const MIME_LANGUAGES = {
+const MIME_LANGUAGES: Record<string, string> = {
   "application/json": "json", "application/ld+json": "json",
   "application/xml": "xml", "text/xml": "xml",
   "application/javascript": "javascript", "application/x-javascript": "javascript",
@@ -21,7 +21,7 @@ const MIME_LANGUAGES = {
   "text/html": "xml", "text/css": "css",
 };
 
-const EXTENSION_LANGUAGES = {
+const EXTENSION_LANGUAGES: Record<string, string> = {
   txt: "", log: "", csv: "", tsv: "",
   json: "json", jsonc: "json", yaml: "yaml", yml: "yaml",
   toml: "ini", ini: "ini", conf: "ini", env: "ini", properties: "properties",
@@ -38,7 +38,7 @@ const EXTENSION_LANGUAGES = {
   gradle: "groovy", dockerfile: "dockerfile", makefile: "makefile", mk: "makefile",
 };
 
-const LANGUAGE_NAMES = {
+const LANGUAGE_NAMES: Record<string, string> = {
   typescript: "TypeScript", javascript: "JavaScript", python: "Python", ruby: "Ruby",
   bash: "Shell", yaml: "YAML", json: "JSON", xml: "XML", c: "C", cpp: "C++",
   csharp: "C#", kotlin: "Kotlin", rust: "Rust", go: "Go", java: "Java",
@@ -54,18 +54,21 @@ const TEXT_MIMES = new Set([
   "application/x-javascript", "application/typescript",
 ]);
 
-function fileExtension(name) {
+function fileExtension(name: string) {
   const base = String(name || "").toLowerCase().split(/[\\/]/).pop() || "";
   if (base === "dockerfile" || base === "makefile") return base;
   return /\.([a-z0-9]+)$/.exec(base)?.[1] || "";
 }
 
-function isTextMime(mime) {
+function isTextMime(mime: string) {
   if (mime === "text/markdown" || mime === "text/x-markdown") return false;
   return mime.startsWith("text/") || TEXT_MIMES.has(mime);
 }
 
-export function docPreviewFormat(resource) {
+type PreviewResource = { name?: string; mimeType?: string };
+type DocPreviewFormat = { kind: string; language: string; label: string };
+
+export function docPreviewFormat(resource: PreviewResource | null | undefined): DocPreviewFormat | null {
   const mime = String(resource?.mimeType || "").split(";")[0].trim().toLowerCase();
   const name = String(resource?.name || "");
   const ext = fileExtension(name);
@@ -82,4 +85,4 @@ export function docPreviewFormat(resource) {
   return { kind: "text", language, label: LANGUAGE_NAMES[language] || (ext ? ext.toUpperCase() : "Text") };
 }
 
-export const isDocPreviewResource = (resource) => docPreviewFormat(resource) !== null;
+export const isDocPreviewResource = (resource: PreviewResource | null | undefined) => docPreviewFormat(resource) !== null;

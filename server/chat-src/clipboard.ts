@@ -1,8 +1,10 @@
 // Clipboard writes with a legacy fallback for browsers or permissions that block
 // the async Clipboard API. Mention copy keeps its marker HTML for later pastes.
-export async function copyTextToClipboard(text, mentionSource = false) {
+const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+
+export async function copyTextToClipboard(text: string, mentionSource = false) {
   // The HTML marker lets a later paste rebuild mention chips; unmarked external text stays literal.
-  const html = mentionSource ? `<div data-chatroom-mentions>${String(text).replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char])}</div>` : "";
+  const html = mentionSource ? `<div data-chatroom-mentions>${String(text).replace(/[&<>"]/g, (char) => ESCAPES[char])}</div>` : "";
   try {
     if (html && navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
       await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })]);

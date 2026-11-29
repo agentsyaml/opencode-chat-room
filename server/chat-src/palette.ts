@@ -1,16 +1,50 @@
+import type { App, Message, Room, RoomEntry, SearchHit } from "./app-types.js";
 import { icon } from "./icons.js";
 
 // Alt+Space or Ctrl+P opens one keyboard-first surface: message search plus common room commands.
 
 const SEARCH_DEBOUNCE_MS = 120;
 
-export function initPalette(app) {
-  const dialog = app.$("#paletteDialog");
+interface Command {
+  id: string;
+  label: string;
+  en?: string;
+  icon?: string;
+  keywords?: string;
+  focusComposer?: boolean;
+  run: () => void;
+}
+
+interface Hit {
+  kind: "hit";
+  raw: SearchHit;
+  roomId: string;
+  roomName: string;
+  messageId: string;
+  sender: string;
+  createdAt: number;
+  text: string;
+}
+
+type PaletteItem = (Command & { kind: "command" }) | Hit;
+
+interface Composer extends HTMLElement {
+  value: string;
+  setCaret?: (offset: number) => void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export function initPalette(app: App) {
+  const dialog = app.$<HTMLDialogElement>("#paletteDialog");
   if (!dialog) return;
-  const input = app.$("#paletteInput"), list = app.$("#paletteList"), status = app.$("#paletteStatus");
+  const input = app.$<HTMLInputElement>("#paletteInput"), list = app.$("#paletteList"), status = app.$("#paletteStatus");
   const scopeButton = app.$("#paletteScope"), scopeLabel = app.$("#paletteScopeLabel"), modeLabel = app.$("#paletteMode");
-  let scope = "room", items = [], selected = -1, sequence = 0, searchTimer = 0, suppressComposerFocus = false, hitTimer = 0;
-  const t = (key, values?: Record<string, string | number>) => app.t(key, values);
+  if (!input || !list || !status || !scopeButton || !scopeLabel || !modeLabel) return;
+  let scope = "room", items: PaletteItem[] = [], selected = -1, sequence = 0, searchTimer = 0, suppressComposerFocus = false, hitTimer = 0;
+  const t = (key: string, values?: Record<string, string | number>) => app.t(key, values);
   const room = () => app.state.room;
 
   // The eyebrow names the real key on this platform, matching the shortcut sheet.
@@ -19,17 +53,18 @@ export function initPalette(app) {
   if (combo) combo.textContent = mac ? "Ctrl + P / Option + Space" : "Ctrl + P / Alt + Space";
 
   const commands = () => {
-    const available = [
+    const available: Command[] = [
       { id: "refresh", label: t("refreshRooms"), en: "Refresh rooms", icon: "arrow_sync", keywords: "reload rooms", run: () => void app.refreshRoomList?.() },
       { id: "create", label: t("createRoom"), en: "New room", icon: "add", keywords: "new room", focusComposer: false,
         run: () => room() ? app.openCreateRoomDialog?.() : app.$("#inRoomName")?.focus({ preventScroll: true }) },
       { id: "settings", label: t("settings"), en: "Settings", icon: "options", keywords: "preferences theme language", focusComposer: false, run: () => app.openSettings?.() },
     ];
-    if (room()) available.push(
+    const activeRoom = room();
+    if (activeRoom) available.push(
       { id: "members", label: t("members"), en: "Members", icon: "people", keywords: "people roster", focusComposer: false, run: () => app.$("#btnMembers")?.click() },
       { id: "questions", label: t("questions"), en: "Questions", icon: "question_circle", keywords: "answers", focusComposer: false, run: () => app.$("#btnQuestions")?.click() },
       { id: "announcements", label: t("announcements"), en: "Announcements", icon: "megaphone", keywords: "notice board", focusComposer: false, run: () => app.$("#btnAnnouncements")?.click() },
-      ...(room().kind === "direct" ? [] : [{ id: "tasks", label: t("tasksTitle"), en: "Tasks", icon: "checkmark", keywords: "todo checklist work", focusComposer: false, run: () => app.openTasksDialog?.() }]),
+      ...(activeRoom.kind === "direct" ? [] : [{ id: "tasks", label: t("tasksTitle"), en: "Tasks", icon: "checkmark", keywords: "todo checklist work", focusComposer: false, run: () => app.openTasksDialog?.() }]),
       { id: "reminders", label: t("reminders"), en: "Reminders", icon: "alert", keywords: "schedule alarm", focusComposer: false, run: () => app.$("#btnReminders")?.click() },
       { id: "leave", label: t("paletteLeaveRoom"), en: "Leave room", icon: "arrow_exit", keywords: "exit quit", focusComposer: false, run: () => app.leaveRoom?.(false) },
       { id: "latest", label: t("paletteJumpLatest"), en: "Jump to latest", icon: "arrow_down", keywords: "bottom newest", run: () => app.jumpToBottom?.() },
@@ -45,7 +80,7 @@ export function initPalette(app) {
     scopeButton.setAttribute("aria-label", `${scopeText()}. ${t("paletteScopeHint")}`);
   };
 
-  const appendSnippet = (node, text, needle) => {
+  const appendSnippet = (node: HTMLElement, text: string, needle: string) => {
     const flat = String(text ?? "").replace(/\s+/g, " ").trim();
     if (!flat) { node.textContent = ""; return; }
     const lower = flat.toLowerCase(), match = needle ? lower.indexOf(needle.toLowerCase()) : -1;
@@ -70,7 +105,7 @@ export function initPalette(app) {
     const rows = [...list.querySelectorAll(".palette-row")];
     rows.forEach((row, index) => {
       row.setAttribute("aria-selected", String(index === selected));
-      const enter = row.querySelector(".palette-enter");
+      const enter = row.querySelector<HTMLElement>(".palette-enter");
       if (enter) enter.hidden = index !== selected;
     });
     input.setAttribute("aria-expanded", String(items.length > 0));
@@ -79,7 +114,7 @@ export function initPalette(app) {
     rows[selected]?.scrollIntoView({ block: "nearest" });
   };
 
-  const render = (next, emptyKey) => {
+  const render = (next: PaletteItem[], emptyKey: string | null) => {
     items = next;
     selected = next.length ? 0 : -1;
     list.textContent = "";
@@ -149,7 +184,7 @@ export function initPalette(app) {
     clearTimeout(searchTimer);
     sequence++;
     const needle = fragment.trim().toLowerCase();
-    const available = commands()
+    const available: PaletteItem[] = commands()
       .filter((command) => !needle || `${command.label} ${command.en || ""} ${command.keywords || ""} ${command.id}`.toLowerCase().includes(needle))
       .map((command) => ({ kind: "command", ...command }));
     dialog.dataset.mode = "commands";
@@ -162,17 +197,18 @@ export function initPalette(app) {
       : t("paletteCommandsHint");
   };
 
-  const senderName = (source, message) => {
+  const senderName = (source: Room, message: Message) => {
     if (source.kind === "direct") return source.participants?.find((person) => person.id === message.senderId)?.name || message.senderId;
     return message.senderId;
   };
 
-  const localSearch = (text, searchScope) => {
+  const localSearch = (text: string, searchScope: string): Hit[] => {
     const needle = text.toLowerCase();
-    const entries = searchScope === "all"
+    const activeId = app.state.room?.id;
+    const entries: RoomEntry[] = searchScope === "all"
       ? [...app.state.rooms.values()]
-      : [app.state.rooms.get(app.state.room?.id)].filter(Boolean);
-    const hits = [];
+      : activeId ? [app.state.rooms.get(activeId)].filter((entry): entry is RoomEntry => Boolean(entry)) : [];
+    const hits: Hit[] = [];
     for (const entry of entries) {
       const source = entry.room;
       if (!source?.messages) continue;
@@ -195,23 +231,29 @@ export function initPalette(app) {
     return hits.slice(0, 80);
   };
 
-  const normalizeHits = (raw) => raw.map((item) => {
-    if (!item || typeof item !== "object") return null;
-    const message = item.message || {};
-    const roomId = String(item.roomId ?? item.roomID ?? item.room?.id ?? "");
-    const messageId = String(item.messageId ?? item.messageID ?? message.id ?? item.id ?? "");
-    if (!messageId) return null;
-    return {
-      kind: "hit",
-      raw: item,
-      roomId,
-      messageId,
-      roomName: String(item.roomName ?? item.room?.name ?? app.state.roomNames.get(roomId) ?? app.state.rooms.get(roomId)?.room?.name ?? ""),
-      sender: String(item.senderName ?? item.sender ?? item.senderId ?? message.senderId ?? ""),
-      createdAt: Number(item.createdAt ?? message.createdAt ?? item.ts ?? 0) || 0,
-      text: String(item.text ?? item.snippet ?? item.preview ?? message.text ?? ""),
-    };
-  }).filter(Boolean);
+  const normalizeHits = (raw: unknown[]): Hit[] => {
+    const hits: Hit[] = [];
+    for (const item of raw) {
+      if (!isRecord(item)) continue;
+      const message = isRecord(item.message) ? item.message : {};
+      const source = isRecord(item.room) ? item.room : {};
+      const roomId = String(item.roomId ?? item.roomID ?? source.id ?? "");
+      const messageId = String(item.messageId ?? item.messageID ?? message.id ?? item.id ?? "");
+      if (!messageId) continue;
+      const seq = Number(item.seq ?? message.seq);
+      hits.push({
+        kind: "hit",
+        raw: { roomId, messageId, seq: Number.isSafeInteger(seq) ? seq : undefined },
+        roomId,
+        messageId,
+        roomName: String(item.roomName ?? source.name ?? app.state.roomNames.get(roomId) ?? app.state.rooms.get(roomId)?.room?.name ?? ""),
+        sender: String(item.senderName ?? item.sender ?? item.senderId ?? message.senderId ?? ""),
+        createdAt: Number(item.createdAt ?? message.createdAt ?? item.ts ?? 0) || 0,
+        text: String(item.text ?? item.snippet ?? item.preview ?? message.text ?? ""),
+      });
+    }
+    return hits;
+  };
 
   const failSearch = () => {
     dialog.dataset.state = "ready";
@@ -220,8 +262,8 @@ export function initPalette(app) {
     status.textContent = t("paletteSearchFailed");
   };
 
-  const executeSearch = async (text, token) => {
-    let result;
+  const executeSearch = async (text: string, token: number) => {
+    let result: unknown;
     try {
       result = typeof app.searchMessages === "function" ? await app.searchMessages(text, scope) : localSearch(text, scope);
     } catch {
@@ -229,10 +271,11 @@ export function initPalette(app) {
       return;
     }
     if (token !== sequence) return;
+    const record = isRecord(result) ? result : {};
     const raw = Array.isArray(result) ? result
-      : Array.isArray(result?.hits) ? result.hits
-        : Array.isArray(result?.results) ? result.results
-          : Array.isArray(result?.items) ? result.items : [];
+      : Array.isArray(record.hits) ? record.hits
+        : Array.isArray(record.results) ? record.results
+          : Array.isArray(record.items) ? record.items : [];
     const hits = normalizeHits(raw).slice(0, 80);
     dialog.dataset.state = "ready";
     list.setAttribute("aria-busy", "false");
@@ -260,7 +303,7 @@ export function initPalette(app) {
     searchTimer = setTimeout(() => { void executeSearch(text, token); }, SEARCH_DEBOUNCE_MS);
   };
 
-  const highlightHit = (item) => {
+  const highlightHit = (item: Hit) => {
     if (!item?.messageId) return;
     clearTimeout(hitTimer);
     document.querySelectorAll("#msgList .palette-hit").forEach((row) => row.classList.remove("palette-hit"));
@@ -278,11 +321,11 @@ export function initPalette(app) {
     reveal();
   };
 
-  const openLocalHit = (item) => {
+  const openLocalHit = (item: Hit) => {
     if (item.roomId && app.state.room?.id !== item.roomId) app.activateRoom?.(item.roomId);
   };
 
-  const activate = (item) => {
+  const activate = (item: PaletteItem) => {
     if (!item) return;
     if (item.kind === "command") {
       closePalette({ focusComposer: item.focusComposer !== false });
@@ -296,7 +339,7 @@ export function initPalette(app) {
     } else { openLocalHit(item); highlightHit(item); }
   };
 
-  const moveSelection = (step) => {
+  const moveSelection = (step: number) => {
     if (!items.length) return;
     selected = selected < 0 ? 0 : (selected + step + items.length) % items.length;
     syncSelection();
@@ -330,7 +373,7 @@ export function initPalette(app) {
   };
   app.openPalette = openPalette;
 
-  input.addEventListener("input", (event) => { if (!event.isComposing) scheduleSearch(); });
+  input.addEventListener("input", (event) => { if (!(event instanceof InputEvent && event.isComposing)) scheduleSearch(); });
   // IME commits (Chinese, Japanese, Korean) may fire no plain input event after
   // composition ends, so filter the committed text here as well.
   input.addEventListener("compositionend", () => scheduleSearch());
@@ -353,7 +396,7 @@ export function initPalette(app) {
     requestAnimationFrame(() => {
       // A stacked dialog keeps its own focus; otherwise the composer owns the page.
       if (document.querySelector("dialog[open]")) return;
-      const composer = app.$("#msgInput");
+      const composer = app.$<Composer>("#msgInput");
       if (app.state.room && !app.$("#chatView")?.hidden && composer?.contentEditable === "true") {
         const selection = getSelection();
         const selectionInside = Boolean(selection?.anchorNode && composer.contains(selection.anchorNode));

@@ -1,12 +1,14 @@
+import type { App, I18nElement } from "./app-types.js";
+
 // The rail "+" opens a large modal instead of a small popover, so the create
 // form has room for its name, join policy, and inline validation.
-export function initCreateRoomDialog(app) {
-  const dialog = app.$("#createRoomDialog");
-  const input = app.$("#inRoomNameChat");
-  const error = app.$("#createRoomError");
+export function initCreateRoomDialog(app: App) {
+  const dialog = app.$<HTMLDialogElement>("#createRoomDialog");
+  const input = app.$<HTMLInputElement>("#inRoomNameChat");
+  const error = app.$<I18nElement>("#createRoomError");
   const trigger = app.$("#btnNewRoom");
   if (!dialog || !input || !error || !trigger) return;
-  let opener = null;
+  let opener: HTMLElement | null = null;
   let restoreFocus = true;
 
   const close = (restore = true) => {

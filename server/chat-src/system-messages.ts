@@ -1,3 +1,8 @@
+import type { App, Message, RoomEntry } from "./app-types.js";
+
+type SystemTextRow = { text?: string | null; id?: string; senderId?: string };
+type PreviewEntry = RoomEntry & { previewSenderId?: string; previewRecalled?: boolean };
+
 type SystemPattern = readonly [
   RegExp,
   string,
@@ -22,7 +27,7 @@ const patterns: SystemPattern[] = [
   [/^Forward to (.*?) failed: (.*)$/, "systemForwardFailed", (m) => ({ target: m[1], reason: m[2] }), "forward"],
 ];
 
-function formatLine(line, app) {
+function formatLine(line: string, app: App) {
   for (const [pattern, key, values] of patterns) {
     const match = pattern.exec(line);
     if (match) return app.t(key, values(match));
@@ -30,14 +35,14 @@ function formatLine(line, app) {
   return line;
 }
 
-export function formatRelayMessage(message, app) {
+export function formatRelayMessage(message: SystemTextRow | null | undefined, app: App) {
   // Relay rows keep resource markers: the renderer turns them into attachment cards.
   return String(message?.text ?? "")
     .replace(/<at>@all<\/at>/g, `@${app.t("allMembers")}`)
     .replace(/<at>([\s\S]*?)<\/at>/g, "$1");
 }
 
-export function formatSystemMessage(message, app) {
+export function formatSystemMessage(message: SystemTextRow | null | undefined, app: App) {
   // `<at>@name</at>` is an editor token; system rows and previews show the plain mention.
   let text = String(message?.text ?? "")
     .replace(/<at>@all<\/at>/g, `@${app.t("allMembers")}`)
@@ -54,7 +59,7 @@ export function formatSystemMessage(message, app) {
 }
 
 // Reminders are plain text system rows, so their id is the only stable marker.
-export function systemMessageKind(message) {
+export function systemMessageKind(message: SystemTextRow | null | undefined) {
   if (String(message?.id ?? "").startsWith("reminder:")) return "reminder";
   const line = String(message?.text ?? "").split("; ")[0];
   // Inbound relay lines carry provider ids and read like messages, not notices.
@@ -63,14 +68,14 @@ export function systemMessageKind(message) {
   return "notice";
 }
 
-export function setRoomPreview(entry, message) {
+export function setRoomPreview(entry: PreviewEntry, message: Message) {
   entry.preview = message.text;
   entry.previewAt = message.createdAt;
   entry.previewSenderId = message.senderId;
   entry.previewRecalled = Boolean(message.recalledAt);
 }
 
-export function formatRoomPreview(entry, latest, app) {
+export function formatRoomPreview(entry: PreviewEntry | undefined, latest: Message | undefined, app: App) {
   // A recalled message must not leak its text through the room rail.
   if (entry?.previewRecalled || latest?.recalledAt) return app.t("messageRecalled");
   return formatSystemMessage(entry?.preview ? { senderId: entry.previewSenderId, text: entry.preview } : latest, app);

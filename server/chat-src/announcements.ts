@@ -1,30 +1,42 @@
+import type { App, ChatError } from "./app-types.js";
 import { LS } from "./state.js";
 
-export function initAnnouncements(app) {
-  const $ = app.$, drafts = new Map();
-  const surface = $("#announcementsDialog"), trigger = $("#btnAnnouncements"), list = $("#announcementList");
-  const dialog = $("#announcementDialog"), heading = $("#announcementDialogHeading");
+interface AnnouncementEntry { name: string; content?: string; updatedAt?: number }
+interface AnnouncementDraft { name: string; content: string }
+interface EditorSnapshot { selected: string; revision: number; name: string; content: string }
+interface AnnouncementList { announcements?: AnnouncementEntry[] }
+interface AnnouncementSaved { announcement: AnnouncementEntry }
+
+export function initAnnouncements(app: App) {
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string) => {
+    const node = app.$<T>(selector);
+    if (!node) throw new Error(`Missing ${selector}`);
+    return node;
+  };
+  const drafts = new Map<string, AnnouncementDraft>();
+  const surface = $<HTMLDialogElement>("#announcementsDialog"), trigger = $<HTMLButtonElement>("#btnAnnouncements"), list = $("#announcementList");
+  const dialog = $<HTMLDialogElement>("#announcementDialog"), heading = $("#announcementDialogHeading");
   const panelHeading = $("#announcementHeading"), chatView = $("#chatView");
-  let items = [], selected = "", generation = 0, roomGeneration = 0, editorRevision = 0, saveToken = 0;
-  let opener = null, pendingReopen = false, restoreSurfaceFocus = true;
-  const key = (id, name = selected) => `${id}\0${name ? `item\0${name}` : "new"}`;
+  let items: AnnouncementEntry[] = [], selected = "", generation = 0, roomGeneration = 0, editorRevision = 0, saveToken = 0;
+  let opener: HTMLElement | null = null, pendingReopen = false, restoreSurfaceFocus = true;
+  const key = (id: string, name = selected) => `${id}\0${name ? `item\0${name}` : "new"}`;
   const roomId = () => app.state.room?.id;
-  const currentRoom = (id, request) => roomId() === id && roomGeneration === request;
-  const draft = (id, name = selected) => drafts.get(key(id, name));
+  const currentRoom = (id: string | undefined, request: number) => roomId() === id && roomGeneration === request;
+  const draft = (id: string, name = selected) => drafts.get(key(id, name));
   function storeDraft(id = roomId(), name = selected) {
-    if (id) drafts.set(key(id, name), { name: name || $("#announcementName").value, content: $("#announcementContent").value });
+    if (id) drafts.set(key(id, name), { name: name || $<HTMLInputElement>("#announcementName").value, content: $<HTMLTextAreaElement>("#announcementContent").value });
   }
-  function editorSnapshot() {
-    return { selected, revision: editorRevision, name: $("#announcementName").value, content: $("#announcementContent").value };
+  function editorSnapshot(): EditorSnapshot {
+    return { selected, revision: editorRevision, name: $<HTMLInputElement>("#announcementName").value, content: $<HTMLTextAreaElement>("#announcementContent").value };
   }
-  const editorMatches = (snapshot) => selected === snapshot.selected && editorRevision === snapshot.revision;
-  function clearDraftIfUnchanged(id, name, snapshot) {
+  const editorMatches = (snapshot: EditorSnapshot) => selected === snapshot.selected && editorRevision === snapshot.revision;
+  function clearDraftIfUnchanged(id: string, name: string, snapshot: EditorSnapshot) {
     const saved = draft(id, name);
     if (saved?.name === snapshot.name && saved.content === snapshot.content) drafts.delete(key(id, name));
   }
-  function status(text) { $("#announcementStatus").textContent = text; }
-  function formStatus(text) { $("#announcementDialogStatus").textContent = text; }
-  function count() { $("#announcementCount").textContent = app.t("announcementCount", { count: Array.from($("#announcementContent").value).length }); }
+  function status(text: string) { $("#announcementStatus").textContent = text; }
+  function formStatus(text: string) { $("#announcementDialogStatus").textContent = text; }
+  function count() { $("#announcementCount").textContent = app.t("announcementCount", { count: Array.from($<HTMLTextAreaElement>("#announcementContent").value).length }); }
   const clearPane = () => {
     surface.classList.remove("is-pane");
     if (chatView.dataset.sidePane !== "announcements") return;
@@ -78,12 +90,12 @@ export function initAnnouncements(app) {
     }
     if (!items.length) status(app.t("announcementEmpty"));
   }
-  function select(entry) {
+  function select(entry: AnnouncementEntry | null) {
     const id = roomId(); if (!id) return;
     const next = entry?.name || "";
     if (next !== selected) editorRevision++;
     selected = next;
-    const name = $("#announcementName"), content = $("#announcementContent");
+    const name = $<HTMLInputElement>("#announcementName"), content = $<HTMLTextAreaElement>("#announcementContent");
     name.value = selected; name.readOnly = Boolean(selected);
     const saved = draft(id);
     name.value = selected || saved?.name || "";
@@ -91,7 +103,7 @@ export function initAnnouncements(app) {
     $("#btnDeleteAnnouncement").hidden = !selected;
     render(); count();
   }
-  function openEditor(entry) {
+  function openEditor(entry: AnnouncementEntry | null) {
     select(entry);
     if (entry) { delete heading.dataset.i18n; heading.textContent = entry.name; }
     else { heading.dataset.i18n = "announcementNew"; heading.textContent = app.t("announcementNew"); }
@@ -103,7 +115,7 @@ export function initAnnouncements(app) {
     if (!id) return;
     const request = ++generation, context = roomGeneration; status(app.t("announcementLoading"));
     try {
-      const result = await app.api(`/rooms/${encodeURIComponent(id)}/announcements`);
+      const result = await app.api(`/rooms/${encodeURIComponent(id)}/announcements`) as AnnouncementList;
       if (roomId() !== id || context !== roomGeneration || generation !== request) return;
       items = Array.isArray(result.announcements) ? result.announcements : [];
       status("");
@@ -111,7 +123,7 @@ export function initAnnouncements(app) {
       if (!chosen) {
         const stale = selected && draft(id, selected);
         if (stale) {
-          drafts.set(key(id, ""), { ...stale, name: $("#announcementName").value.trim() || stale.name });
+          drafts.set(key(id, ""), { ...stale, name: $<HTMLInputElement>("#announcementName").value.trim() || stale.name });
           drafts.delete(key(id, selected));
         }
         select(null);
@@ -120,26 +132,26 @@ export function initAnnouncements(app) {
     } catch (error) {
       if (roomId() !== id || context !== roomGeneration || generation !== request) return;
       status(app.t("announcementLoadFailed"));
-      if (error.status === 401) app.openChatSettings();
+      if ((error as ChatError).status === 401) app.openChatSettings();
     }
   }
-  $("#announcementContent").addEventListener("input", () => {
+  $<HTMLTextAreaElement>("#announcementContent").addEventListener("input", () => {
     editorRevision++; count(); storeDraft();
   });
-  $("#announcementName").addEventListener("input", () => {
+  $<HTMLInputElement>("#announcementName").addEventListener("input", () => {
     editorRevision++; storeDraft();
   });
   $("#announcementForm").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const id = roomId(), name = $("#announcementName").value.trim(), content = $("#announcementContent").value;
+    const id = roomId(), name = $<HTMLInputElement>("#announcementName").value.trim(), content = $<HTMLTextAreaElement>("#announcementContent").value;
     if (!id || !name || Array.from(name).length > 64 || Array.from(content).length > 5000) return formStatus(app.t("announcementInvalid"));
     if (!selected && items.some((item) => item.name === name)) return formStatus(app.t("announcementDuplicate"));
-    const context = roomGeneration, captured = editorSnapshot(), draftName = selected, button = $("#btnSaveAnnouncement"), token = ++saveToken;
+    const context = roomGeneration, captured = editorSnapshot(), draftName = selected, button = $<HTMLButtonElement>("#btnSaveAnnouncement"), token = ++saveToken;
     storeDraft(id, draftName); button.disabled = true;
     try {
       const result = await app.api(`/rooms/${encodeURIComponent(id)}/announcements/${encodeURIComponent(name)}`, {
         method: "PUT", body: JSON.stringify({ sessionID: LS.sessionID, content }),
-      });
+      }) as AnnouncementSaved;
       if (currentRoom(id, context)) {
         generation++; items = [...items.filter((item) => item.name !== name), result.announcement]; render();
         clearDraftIfUnchanged(id, draftName, captured);
@@ -149,20 +161,21 @@ export function initAnnouncements(app) {
           drafts.delete(key(id, draftName));
           selected = result.announcement.name;
           heading.textContent = selected; delete heading.dataset.i18n;
-          $("#announcementName").value = selected; $("#announcementName").readOnly = true;
+          $<HTMLInputElement>("#announcementName").value = selected; $<HTMLInputElement>("#announcementName").readOnly = true;
           $("#btnDeleteAnnouncement").hidden = false;
-          drafts.set(key(id, selected), { name: selected, content: $("#announcementContent").value });
+          drafts.set(key(id, selected), { name: selected, content: $<HTMLTextAreaElement>("#announcementContent").value });
           render();
         }
       }
     } catch (error) {
-      if (currentRoom(id, context) && editorMatches(captured)) formStatus(error.status === 403 ? error.message : app.t("announcementLoadFailed"));
+      const failure = error as ChatError;
+      if (currentRoom(id, context) && editorMatches(captured)) formStatus(failure.status === 403 ? failure.message : app.t("announcementLoadFailed"));
     }
     finally { if (token === saveToken) button.disabled = false; }
   });
   $("#btnNewAnnouncement").addEventListener("click", () => openEditor(null));
   $("#btnDeleteAnnouncement").addEventListener("click", async () => {
-    const id = roomId(), name = selected, button = $("#btnDeleteAnnouncement");
+    const id = roomId(), name = selected, button = $<HTMLButtonElement>("#btnDeleteAnnouncement");
     if (!id || !name || button.disabled) return;
     button.disabled = true;
     const context = roomGeneration, captured = editorSnapshot();
@@ -174,7 +187,7 @@ export function initAnnouncements(app) {
         clearDraftIfUnchanged(id, name, captured);
         if (editorMatches(captured)) { select(null); status(app.t("announcementDeleted")); formStatus(""); dialog.close(); }
       }
-    } catch (error) { if (currentRoom(id, context) && editorMatches(captured)) formStatus(error.message); }
+    } catch (error) { if (currentRoom(id, context) && editorMatches(captured)) formStatus((error as ChatError).message); }
     finally { button.disabled = false; }
   });
   $("#btnRefreshAnnouncements").addEventListener("click", () => void load());
@@ -211,7 +224,7 @@ export function initAnnouncements(app) {
     if (dialog.open) dialog.close();
     if (surface.open && !surface.classList.contains("is-pane")) closeSurface(false);
     formStatus("");
-    roomGeneration++; generation++; saveToken++; $("#btnSaveAnnouncement").disabled = false;
+    roomGeneration++; generation++; saveToken++; $<HTMLButtonElement>("#btnSaveAnnouncement").disabled = false;
     selected = ""; items = []; select(null); void load(id);
   });
 }

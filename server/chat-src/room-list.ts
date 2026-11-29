@@ -1,7 +1,8 @@
 import { formatRoomPreview } from "./system-messages.js";
+import type { App, Room } from "./app-types.js";
 
 // The room rows in the rail and the mobile drawer share one renderer.
-export function renderRoomOptions(app, list, rooms) {
+export function renderRoomOptions(app: App, list: Element | null, rooms: Room[]) {
     if (!list) return;
     list.textContent = "";
     const ordered = [...rooms].sort((left, right) => Number(app.state.rooms.has(right.id) || right.joined) - Number(app.state.rooms.has(left.id) || left.joined));
@@ -25,7 +26,7 @@ export function renderRoomOptions(app, list, rooms) {
       const meta = document.createElement("span");
       meta.className = "r-meta";
       const shownRoom = entry?.room || room;
-      meta.textContent = app.t("roomMeta", { members: shownRoom.participants.length, count: shownRoom.messages.length });
+      meta.textContent = app.t("roomMeta", { members: (shownRoom.participants || []).length, count: shownRoom.messages.length });
       const preview = document.createElement("span");
       preview.className = "r-preview";
       preview.textContent = entry ? formatRoomPreview(entry, shownRoom.messages.at(-1), app) : "";
@@ -46,7 +47,7 @@ export function renderRoomOptions(app, list, rooms) {
         button.append(badge);
       }
       button.addEventListener("click", () => {
-        const name = app.state.myName || app.$("#inName").value.trim() || app.t("guest");
+        const name = app.state.myName || app.$<HTMLInputElement>("#inName")?.value.trim() || app.t("guest");
         // A protected room must ask before turning a click into a join request.
         if (!joined && approval && !pending && app.confirmAction) {
           void app.confirmAction(app.t("joinApprovalPrompt", { name: room.name })).then((ok) => { if (ok) void app.joinRoom(room.id, name); });

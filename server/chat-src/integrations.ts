@@ -1,4 +1,5 @@
 // Settings > Integrations: runtime switch, accounts, plugin uploads, and rules.
+import type { App, RequestOptions } from "./app-types.js";
 import { initIntegrationEditor } from "./integration-editor.js";
 import { iconNode } from "./icons.js";
 import { readAccountSchema, renderAccountSchema } from "./integration-account-schema.js";
@@ -10,42 +11,132 @@ const IDENTIFIER = /^[A-Za-z0-9._-]{1,128}$/;
 const PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|mjs|cjs|ts)$/;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+interface IntegrationAccount {
+  id: string;
+  platform: string;
+  pluginId: string;
+  envKeys: string[];
+  storedKeys: string[];
+  envSet: Record<string, string>;
+  envDelete: string[];
+  envClear: boolean;
+  state: string;
+  lastError: string;
+}
 
-export function initIntegrations(app) {
+interface IntegrationPlugin {
+  pluginId: string;
+  name: string;
+  platform: string;
+  displayName?: unknown;
+  account?: { env?: unknown; schema?: unknown };
+}
+
+interface IntegrationData {
+  enabled: boolean;
+  source: string;
+  editable: boolean;
+  accounts: IntegrationAccount[];
+  rules: unknown[];
+  inbound: unknown[];
+  plugins: IntegrationPlugin[];
+}
+
+interface EnvField {
+  key: string;
+  label?: string;
+  description?: string;
+}
+
+type FetchOptions = RequestOptions & { cache?: RequestCache };
+
+const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+function readPlugin(value: Record<string, unknown>): IntegrationPlugin {
+  const account = isRecord(value.account) ? value.account : null;
+  return {
+    ...value,
+    pluginId: String(value.pluginId ?? ""),
+    name: String(value.name ?? ""),
+    platform: String(value.platform ?? ""),
+    account: account ? { env: account.env, schema: account.schema } : undefined,
+  };
+}
+
+function normalizeAccountRow(account: ReturnType<typeof normalizeAccount>): IntegrationAccount {
+  return {
+    id: account.id,
+    platform: account.platform,
+    pluginId: account.pluginId,
+    envKeys: account.envKeys ?? [],
+    storedKeys: account.storedKeys ?? [],
+    envSet: account.envSet ?? {},
+    envDelete: account.envDelete ?? [],
+    envClear: account.envClear ?? false,
+    state: account.state ?? "unknown",
+    lastError: account.lastError ?? "",
+  };
+}
+
+function pluginsOf(data: IntegrationData): IntegrationPlugin[] {
+  return knownPlugins(data).map((plugin: unknown) => readPlugin(isRecord(plugin) ? plugin : {}));
+}
+
+function envFieldsOf(plugin: IntegrationPlugin | undefined): EnvField[] {
+  const account = plugin && isRecord(plugin.account) ? plugin.account : {};
+  const env = Array.isArray(account.env) ? account.env : [];
+  return env.filter(isRecord).map((field) => ({
+    key: String(field.key ?? ""),
+    label: typeof field.label === "string" ? field.label : undefined,
+    description: typeof field.description === "string" ? field.description : undefined,
+  }));
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function initIntegrations(app: App) {
   const $ = app.$;
   const panel = $("#settingsPanelIntegrations"); if (!panel) return;
-  const enabledInput = $("#inIntegrationsEnabled"), statusText = $("#integrationStatus");
+  const enabledInput = $<HTMLInputElement>("#inIntegrationsEnabled"), statusText = $("#integrationStatus");
   const integrationBody = $("#integrationBody"), disabledHint = $("#integrationDisabledHint");
   const panelError = $("#integrationError"), accountsList = $("#integrationAccounts");
-  const externalNotice = $("#integrationExternalNotice"), addAccountButton = $("#btnAddIntegrationAccount");
-  const uploadPluginButton = $("#btnUploadPlugin");
+  const externalNotice = $("#integrationExternalNotice"), addAccountButton = $<HTMLButtonElement>("#btnAddIntegrationAccount");
+  const uploadPluginButton = $<HTMLButtonElement>("#btnUploadPlugin");
   const accountsEmpty = $("#integrationAccountsEmpty"), pluginsList = $("#integrationPlugins");
   const pluginsEmpty = $("#integrationPluginsEmpty");
-  const rulesError = $("#integrationRulesError"), saveButton = $("#btnSaveIntegrations");
-  const accountDialog = $("#integrationAccountDialog"), accountForm = $("#integrationAccountForm");
-  const accountError = $("#integrationAccountError"), accountId = $("#integrationAccountId");
-  const accountPlugin = $("#integrationAccountPlugin");
-  const accountSchema = $("#integrationAccountSchema"), accountSchemaField = $("#integrationAccountSchemaField"), accountAdvanced = $("#integrationAccountAdvanced");
+  const rulesError = $("#integrationRulesError"), saveButton = $<HTMLButtonElement>("#btnSaveIntegrations");
+  const accountDialog = $<HTMLDialogElement>("#integrationAccountDialog"), accountForm = $<HTMLFormElement>("#integrationAccountForm");
+  const accountError = $("#integrationAccountError"), accountId = $<HTMLInputElement>("#integrationAccountId");
+  const accountPlugin = $<HTMLSelectElement>("#integrationAccountPlugin");
+  const accountSchema = $("#integrationAccountSchema"), accountSchemaField = $("#integrationAccountSchemaField"), accountAdvanced = $<HTMLDetailsElement>("#integrationAccountAdvanced");
   const accountEnv = $("#integrationAccountEnv"), accountEnvNote = $("#integrationAccountEnvNote");
-  const accountClear = $("#btnClearAccountEnv"), accountAddEnv = $("#btnAddAccountEnv");
-  const pluginDialog = $("#integrationPluginDialog"), pluginForm = $("#integrationPluginForm");
-  const pluginError = $("#integrationPluginError"), pluginFile = $("#integrationPluginFile");
-  let data = { enabled: false, source: "managed", editable: true, accounts: [], rules: [], inbound: [], plugins: [] };
+  const accountClear = $<HTMLButtonElement>("#btnClearAccountEnv"), accountAddEnv = $<HTMLButtonElement>("#btnAddAccountEnv");
+  const pluginDialog = $<HTMLDialogElement>("#integrationPluginDialog"), pluginForm = $<HTMLFormElement>("#integrationPluginForm");
+  const pluginError = $("#integrationPluginError"), pluginFile = $<HTMLInputElement>("#integrationPluginFile");
+  if (!enabledInput || !statusText || !integrationBody || !disabledHint || !panelError || !accountsList
+    || !accountsEmpty || !pluginsList || !pluginsEmpty || !rulesError || !saveButton
+    || !accountDialog || !accountForm || !accountError || !accountId || !accountPlugin || !accountSchema
+    || !accountSchemaField || !accountAdvanced || !accountEnv || !accountEnvNote || !accountClear || !accountAddEnv
+    || !pluginDialog || !pluginForm || !pluginError || !pluginFile) return;
+  const api = (url: string, options?: FetchOptions) => app.api(url, options);
+  let data: IntegrationData = { enabled: false, source: "managed", editable: true, accounts: [], rules: [], inbound: [], plugins: [] };
   let initialInbound = "[]";
-  let loaded = false, loading = false, saving = false, accountDraft = null, clearEnv = false;
+  let loaded = false, loading = false, saving = false, clearEnv = false;
+  let accountDraft: IntegrationAccount | null = null;
   let pluginUploadSource = "", pluginUploadName = "";
 
-  const text = (key: string, values?: Record<string, string>) => app.t(key, values);
-  const clean = (error) => cleanError(error, text("integrationsLoadFailed"));
-  const showPanelError = (error) => { panelError.textContent = clean(error); panelError.hidden = false; };
+  const text = (key: string, values?: Record<string, string | number>) => app.t(key, values);
+  const clean = (error: unknown) => String(cleanError(error, text("integrationsLoadFailed")));
+  const showPanelError = (error: unknown) => { panelError.textContent = clean(error); panelError.hidden = false; };
   const hidePanelError = () => { panelError.hidden = true; };
-  const showStatus = (value) => { statusText.textContent = value; };
-  const showAccountError = (error) => { accountError.textContent = clean(error); accountError.hidden = false; };
+  const showStatus = (value: string) => { statusText.textContent = value; };
+  const showAccountError = (error: unknown) => { accountError.textContent = clean(error); accountError.hidden = false; };
   const hideAccountError = () => { accountError.hidden = true; };
-  const showPluginError = (error) => { pluginError.textContent = clean(error); pluginError.hidden = false; };
+  const showPluginError = (error: unknown) => { pluginError.textContent = clean(error); pluginError.hidden = false; };
   const hidePluginError = () => { pluginError.hidden = true; };
-  const showRulesError = (value) => { rulesError.textContent = value; rulesError.hidden = false; };
+  const showRulesError = (value: string) => { rulesError.textContent = value; rulesError.hidden = false; };
   const hideRulesError = () => { rulesError.hidden = true; };
   const rulesSection = initIntegrationEditor(app, {
     kind: "rules",
@@ -70,7 +161,7 @@ export function initIntegrations(app) {
     getAccounts: () => data.accounts,
   });
 
-  function applyEditableState() {
+  const applyEditableState = () => {
     const editable = data.editable !== false;
     if (externalNotice) externalNotice.hidden = editable;
     saveButton.disabled = saving || !editable;
@@ -80,32 +171,32 @@ export function initIntegrations(app) {
     inboundSection.setEditable(editable);
   }
 
-  function applyEnabledState() {
+  const applyEnabledState = () => {
     const enabled = enabledInput.checked;
     integrationBody.hidden = !enabled;
     disabledHint.hidden = enabled;
   }
 
-  const pluginNameOf = (pluginId) => knownPlugins(data).find((plugin) => plugin.pluginId === pluginId)?.name || pluginId;
+  const pluginNameOf = (pluginId: string): string => String(pluginsOf(data).find((plugin) => plugin.pluginId === pluginId)?.name || pluginId);
 
-  function adopt(snapshot) {
+  function adopt(snapshot: unknown) {
     const raw = isRecord(snapshot) ? snapshot : {};
     data = {
       enabled: raw.enabled === true,
       source: typeof raw.source === "string" ? raw.source : "managed",
       editable: raw.editable !== false,
-      accounts: Array.isArray(raw.accounts) ? raw.accounts.filter(isRecord).map(normalizeAccount) : [],
+      accounts: Array.isArray(raw.accounts) ? raw.accounts.filter(isRecord).map((account) => normalizeAccountRow(normalizeAccount(account))) : [],
       rules: Array.isArray(raw.rules) ? raw.rules : [],
       inbound: Array.isArray(raw.inbound) ? raw.inbound : data.inbound,
       plugins: Array.isArray(raw.plugins)
-        ? raw.plugins.filter((plugin) => isRecord(plugin) && typeof plugin.pluginId === "string" && typeof plugin.name === "string" && typeof plugin.platform === "string")
+        ? raw.plugins.filter(isRecord).filter((plugin) => typeof plugin.pluginId === "string" && typeof plugin.name === "string" && typeof plugin.platform === "string").map(readPlugin)
         : data.plugins,
     };
     initialInbound = JSON.stringify(data.inbound);
     loaded = true;
   }
 
-  function renderAccounts() {
+  const renderAccounts = () => {
     accountsList.textContent = "";
     for (const account of data.accounts) {
       const row = document.createElement("li");
@@ -163,8 +254,8 @@ export function initIntegrations(app) {
     inboundSection.setAccounts(data.accounts);
   }
 
-  function renderPlugins() {
-    const plugins = knownPlugins(data);
+  const renderPlugins = () => {
+    const plugins = pluginsOf(data);
     pluginsList.textContent = "";
     for (const plugin of plugins) {
       const row = document.createElement("li");
@@ -188,7 +279,7 @@ export function initIntegrations(app) {
     pluginsEmpty.hidden = plugins.length > 0;
   }
 
-  async function downloadPlugin(plugin, button) {
+  async function downloadPlugin(plugin: IntegrationPlugin, button: HTMLButtonElement) {
     if (button.disabled) return;
     button.disabled = true;
     try {
@@ -214,7 +305,7 @@ export function initIntegrations(app) {
     hideRulesError();
   }
 
-  function renderAll() {
+  const renderAll = () => {
     enabledInput.checked = data.enabled;
     renderAccounts();
     renderPlugins();
@@ -231,7 +322,7 @@ export function initIntegrations(app) {
     hidePanelError();
     showStatus(text("integrationsLoading"));
     try {
-      adopt(await app.api("/channeld/integration", { cache: "no-store" }));
+      adopt(await api("/channeld/integration", { cache: "no-store" }));
       renderAll();
       showStatus("");
     } catch (error) {
@@ -241,7 +332,7 @@ export function initIntegrations(app) {
   }
   app.loadIntegrations = () => { void load(true); };
 
-  function setSaving(busy) {
+  const setSaving = (busy: boolean) => {
     saving = busy;
     saveButton.disabled = busy || data.editable === false;
     enabledInput.disabled = busy;
@@ -249,20 +340,20 @@ export function initIntegrations(app) {
 
   let envMenuSerial = 0;
 
-  function envFields() {
-    const plugin = knownPlugins(data).find((item) => item.pluginId === accountPlugin.value);
-    return (plugin?.account?.env ?? []).filter((field) => ENV_KEY.test(field.key));
+  const envFields = () => {
+    const plugin = pluginsOf(data).find((item) => item.pluginId === accountPlugin.value);
+    return envFieldsOf(plugin).filter((field) => ENV_KEY.test(field.key));
   }
 
-  function closeEnvMenus(except?: Element) {
-    for (const menu of accountEnv.querySelectorAll(".integration-env-menu")) {
+  const closeEnvMenus = (except?: Element) => {
+    for (const menu of accountEnv.querySelectorAll<HTMLElement>(".integration-env-menu")) {
       if (menu === except) continue;
       menu.hidden = true;
       menu.parentElement?.querySelector(".integration-env-key")?.setAttribute("aria-expanded", "false");
     }
   }
 
-  function addEnvRow(container, entry: { key?: string } = {}, existing = false, onRemove = null) {
+  function addEnvRow(container: HTMLElement, entry: { key?: string } = {}, existing = false, onRemove: ((key: string, existing: boolean) => void) | null = null) {
     const row = document.createElement("div");
     row.className = `integration-env-row${existing ? " is-stored" : ""}`;
     const key = document.createElement("input");
@@ -296,14 +387,14 @@ export function initIntegrations(app) {
         menu.hidden = true;
         key.setAttribute("aria-expanded", "false");
       };
-      const choose = (option) => {
-        key.value = option.dataset.key;
+      const choose = (option: HTMLButtonElement) => {
+        key.value = option.dataset.key ?? "";
         hide();
         value.focus();
       };
       const renderMenu = () => {
         closeEnvMenus(menu);
-        const used = new Set([...container.querySelectorAll(".integration-env-key")]
+        const used = new Set([...container.querySelectorAll<HTMLInputElement>(".integration-env-key")]
           .map((input) => input.value.trim())
           .filter(Boolean));
         const query = key.value.trim().toLowerCase();
@@ -389,11 +480,14 @@ export function initIntegrations(app) {
     return row;
   }
 
-  function readEnv(container) {
-    const values = {};
-    for (const row of container.querySelectorAll(".integration-env-row")) {
-      const key = row.querySelector(".integration-env-key").value.trim();
-      const value = row.querySelector(".integration-env-value").value;
+  function readEnv(container: HTMLElement): Record<string, string> {
+    const values: Record<string, string> = {};
+    for (const row of container.querySelectorAll<HTMLElement>(".integration-env-row")) {
+      const keyNode = row.querySelector<HTMLInputElement>(".integration-env-key");
+      const valueNode = row.querySelector<HTMLInputElement>(".integration-env-value");
+      if (!keyNode || !valueNode) continue;
+      const key = keyNode.value.trim();
+      const value = valueNode.value;
       if (!key && !value) continue;
       if (!ENV_KEY.test(key) || Object.hasOwn(values, key)) throw new Error(text("integrationsEnvInvalid"));
       if (value !== "") values[key] = value;
@@ -401,9 +495,9 @@ export function initIntegrations(app) {
     return values;
   }
 
-  function fillPlugins(selected) {
+  const fillPlugins = (selected: string) => {
     accountPlugin.textContent = "";
-    const plugins = knownPlugins(data);
+    const plugins = pluginsOf(data);
     if (!plugins.length) {
       const option = document.createElement("option");
       option.value = ""; option.textContent = text("integrationsPluginFirst");
@@ -419,23 +513,23 @@ export function initIntegrations(app) {
   }
 
   /** Stable once saved; a blank ID is only a convenience for new accounts. */
-  function newAccountId(plugin) {
+  function newAccountId(plugin: IntegrationPlugin | undefined) {
     const prefix = String(plugin?.platform || "account").replace(/[^A-Za-z0-9._-]/g, "") || "account";
     const bytes = crypto.getRandomValues(new Uint8Array(4));
     return `${prefix}-${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
   }
 
-  function setClearEnv(next) {
+  const setClearEnv = (next: boolean) => {
     clearEnv = next;
     accountClear.textContent = text(next ? "integrationsKeepEnv" : "integrationsClearEnv");
     accountEnvNote.hidden = !next;
     accountEnvNote.textContent = next ? text("integrationsClearEnvActive") : "";
     accountAddEnv.disabled = next;
-    for (const control of accountEnv.querySelectorAll("input, button")) control.disabled = next;
-    for (const control of accountSchema.querySelectorAll("input, select, button")) control.disabled = next;
+    for (const control of accountEnv.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) control.disabled = next;
+    for (const control of accountSchema.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")) control.disabled = next;
   }
 
-  function removeStoredKey(key) {
+  function removeStoredKey(key: string) {
     if (!key || !accountDraft) return;
     if ((accountDraft.storedKeys || []).includes(key) && !accountDraft.envDelete.includes(key)) {
       accountDraft.envDelete.push(key);
@@ -444,8 +538,8 @@ export function initIntegrations(app) {
     if (accountDraft.envSet) delete accountDraft.envSet[key];
   }
 
-  function syncAccountSchema() {
-    const plugin = knownPlugins(data).find((item) => item.pluginId === accountPlugin.value);
+  const syncAccountSchema = () => {
+    const plugin = pluginsOf(data).find((item) => item.pluginId === accountPlugin.value);
     closeEnvMenus();
     renderAccountSchema(accountSchema, plugin, accountDraft?.id ? accountDraft : null, text);
     accountSchemaField.hidden = accountSchema.hidden;
@@ -454,9 +548,9 @@ export function initIntegrations(app) {
     accountAdvanced.open = accountSchema.hidden;
   }
 
-  function openAccount(account = null, presetPlugin = "") {
+  const openAccount = (account: IntegrationAccount | null = null, presetPlugin = "") => {
     if (data.editable === false) return;
-    if (!knownPlugins(data).length) { showPanelError(text("integrationsPluginFirst")); return; }
+    if (!pluginsOf(data).length) { showPanelError(text("integrationsPluginFirst")); return; }
     accountDraft = account ? {
       ...account,
       storedKeys: [...(account.storedKeys || account.envKeys || [])],
@@ -477,51 +571,53 @@ export function initIntegrations(app) {
     accountPlugin.focus();
   }
 
-  function closeAccount() {
+  const closeAccount = () => {
     if (accountDialog.open) accountDialog.close();
     accountDraft = null;
   }
 
   accountForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!accountDraft) return;
+    const draft = accountDraft;
+    if (!draft) return;
     hideAccountError();
     const pluginId = accountPlugin.value;
-    const plugin = knownPlugins(data).find((item) => item.pluginId === pluginId);
+    const plugin = pluginsOf(data).find((item) => item.pluginId === pluginId);
     if (!plugin) return showAccountError(text("integrationsAccountInvalid"));
-    const id = accountDraft.id || accountId.value.trim() || newAccountId(plugin);
+    const id = draft.id || accountId.value.trim() || newAccountId(plugin);
     if (!IDENTIFIER.test(id)) return showAccountError(text("integrationsAccountInvalid"));
-    if (data.accounts.some((item) => item.id === id && item.id !== accountDraft.id)) {
+    if (data.accounts.some((item) => item.id === id && item.id !== draft.id)) {
       return showAccountError(text("integrationsDuplicateAccount"));
     }
-    let values;
+    let values: Record<string, string>;
     try { values = clearEnv ? {} : readEnv(accountEnv); }
     catch (error) { return showAccountError(error); }
     let schema;
     try { schema = readAccountSchema(accountSchema, text); }
     catch (error) { return showAccountError(error); }
     // A schema field and a free-form env row can name the same key: the schema wins.
-    for (const key of schema.keys) delete values[key];
+    const schemaKeys = [...schema.keys].filter((key): key is string => typeof key === "string");
+    for (const key of schemaKeys) delete values[key];
     const schemaValues = clearEnv ? {} : schema.values;
-    const envSet = clearEnv ? {} : { ...(accountDraft.envSet || {}), ...values, ...schemaValues };
-    const deleted = new Set<string>(clearEnv ? [] : accountDraft.envDelete || []);
+    const envSet = clearEnv ? {} : { ...(draft.envSet || {}), ...values, ...schemaValues };
+    const deleted = new Set<string>(clearEnv ? [] : draft.envDelete || []);
     for (const key of Object.keys(values)) deleted.delete(key);
     for (const key of Object.keys(schemaValues)) deleted.delete(key);
-    const remaining = (accountDraft.envKeys || []).filter((key) => !deleted.has(key));
+    const remaining = (draft.envKeys || []).filter((key) => !deleted.has(key));
     const next = {
       id,
       platform: plugin.platform,
       pluginId: plugin.pluginId,
-      state: accountDraft.state,
-      lastError: accountDraft.lastError,
+      state: draft.state,
+      lastError: draft.lastError,
       envKeys: clearEnv ? [] : [...new Set([...remaining, ...Object.keys(envSet)])],
-      storedKeys: accountDraft.storedKeys || [],
+      storedKeys: draft.storedKeys || [],
       envSet,
       envDelete: clearEnv ? [] : [...deleted].filter((key) => !Object.hasOwn(envSet, key)),
       envClear: clearEnv,
     };
-    data.accounts = accountDraft.id
-      ? data.accounts.map((item) => item.id === accountDraft.id ? next : item)
+    data.accounts = draft.id
+      ? data.accounts.map((item) => item.id === draft.id ? next : item)
       : [...data.accounts, next];
     renderAccounts();
     renderPlugins();
@@ -529,7 +625,7 @@ export function initIntegrations(app) {
     showStatus(text("integrationsAccountSaved"));
   });
 
-  async function save() {
+  const save = async () => {
     if (saving || data.editable === false) return;
     if (data.enabled && !enabledInput.checked && !(await app.confirmAction(text("integrationsDisableConfirm")))) {
       enabledInput.checked = true;
@@ -540,29 +636,31 @@ export function initIntegrations(app) {
     hideRulesError();
     if (!data.accounts.length) return showPanelError(text("integrationsNeedAccount"));
     const rulesState = rulesSection.current();
-    let rules;
+    let rules: unknown;
     if (rulesState.editor) {
       if (rulesState.errors.length) return;
-      try { rules = checkRules(rulesState.value, data.accounts, text); }
-      catch (error) { return rulesSection.showMessage(error.message); }
+      const editorValue: unknown = Reflect.get(rulesState, "value");
+      try { rules = checkRules(editorValue, data.accounts, text); }
+      catch (error) { return rulesSection.showMessage(errorText(error)); }
     } else {
       try { rules = parseRules(rulesState.text, data.accounts, text); }
-      catch (error) { return showRulesError(error.message); }
+      catch (error) { return showRulesError(errorText(error)); }
     }
     const inboundState = inboundSection.current();
-    let inbound;
+    let inbound: unknown;
     if (inboundState.editor) {
       if (inboundState.errors.length) return;
-      try { inbound = checkInbound(inboundState.value, data.accounts); }
-      catch (error) { return inboundSection.showMessage(error.message); }
+      const editorValue: unknown = Reflect.get(inboundState, "value");
+      try { inbound = checkInbound(editorValue, data.accounts); }
+      catch (error) { return inboundSection.showMessage(errorText(error)); }
     } else {
       try { inbound = parseInbound(inboundState.text, data.accounts, text); }
-      catch (error) { return inboundSection.showMessage(error.message); }
+      catch (error) { return inboundSection.showMessage(errorText(error)); }
     }
     const inboundChanged = JSON.stringify(inbound) !== initialInbound;
     setSaving(true);
     try {
-      adopt(await app.api("/channeld/integration", {
+      adopt(await api("/channeld/integration", {
         method: "PUT",
         body: JSON.stringify({
           enabled: enabledInput.checked,
@@ -578,7 +676,7 @@ export function initIntegrations(app) {
     finally { setSaving(false); }
   }
 
-  function openUpload() {
+  const openUpload = () => {
     if (data.editable === false) return;
     pluginForm.reset();
     pluginUploadSource = "";
@@ -608,19 +706,20 @@ export function initIntegrations(app) {
     if (!PLUGIN_NAME.test(name)) return showPluginError(text("integrationsNameRequired"));
     if (!source.trim()) return showPluginError(text("integrationsSourceRequired"));
     if (new TextEncoder().encode(source).length > MAX_SOURCE) return showPluginError(text("integrationsSourceTooLarge"));
-    const submit = $("#btnSaveIntegrationPlugin");
+    const submit = $<HTMLButtonElement>("#btnSaveIntegrationPlugin");
+    if (!submit) return;
     submit.disabled = true;
     try {
-      const result = await app.api("/channeld/plugins", {
+      const result = await api("/channeld/plugins", {
         method: "POST",
         body: JSON.stringify({ name, source }),
       });
-      const plugin = {
-        pluginId: result.pluginId,
-        name: result.name,
-        platform: result.platform,
-        ...(result.displayName ? { displayName: result.displayName } : {}),
-        ...(result.account ? { account: result.account } : {}),
+      if (!isRecord(result)) return;
+      const plugin: IntegrationPlugin = {
+        ...result,
+        pluginId: String(result.pluginId ?? ""),
+        name: String(result.name ?? ""),
+        platform: String(result.platform ?? ""),
       };
       data.plugins = [...data.plugins.filter((item) => item.pluginId !== plugin.pluginId), plugin];
       renderPlugins();
@@ -631,18 +730,18 @@ export function initIntegrations(app) {
     finally { submit.disabled = false; }
   });
 
-  $("#btnAddAccountEnv").addEventListener("click", () => addEnvRow(accountEnv).querySelector<HTMLInputElement>(".integration-env-key").focus());
+  accountAddEnv.addEventListener("click", () => addEnvRow(accountEnv).querySelector<HTMLInputElement>(".integration-env-key")?.focus());
   accountPlugin.addEventListener("change", syncAccountSchema);
   accountClear.addEventListener("click", () => setClearEnv(!clearEnv));
   enabledInput.addEventListener("change", applyEnabledState);
-  addAccountButton.addEventListener("click", () => openAccount(null));
-  uploadPluginButton.addEventListener("click", openUpload);
-  $("#btnRefreshIntegrations").addEventListener("click", () => void load(true));
+  addAccountButton?.addEventListener("click", () => openAccount(null));
+  uploadPluginButton?.addEventListener("click", openUpload);
+  $("#btnRefreshIntegrations")?.addEventListener("click", () => void load(true));
   saveButton.addEventListener("click", () => void save());
-  $("#btnCloseIntegrationAccount").addEventListener("click", closeAccount);
-  $("#btnCancelIntegrationAccount").addEventListener("click", closeAccount);
+  $("#btnCloseIntegrationAccount")?.addEventListener("click", closeAccount);
+  $("#btnCancelIntegrationAccount")?.addEventListener("click", closeAccount);
   accountDialog.addEventListener("cancel", (event) => { event.preventDefault(); closeAccount(); });
-  $("#btnCloseIntegrationPlugin").addEventListener("click", () => pluginDialog.close());
-  $("#btnCancelIntegrationPlugin").addEventListener("click", () => pluginDialog.close());
+  $("#btnCloseIntegrationPlugin")?.addEventListener("click", () => pluginDialog.close());
+  $("#btnCancelIntegrationPlugin")?.addEventListener("click", () => pluginDialog.close());
   pluginDialog.addEventListener("cancel", (event) => { event.preventDefault(); pluginDialog.close(); });
 }

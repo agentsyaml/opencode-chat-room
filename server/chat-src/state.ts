@@ -1,5 +1,10 @@
 import { extraLocales } from "./locales/index.js";
-import type { App, ChatError, I18nElement, ReadingPosition, RequestOptions, TranslationTable } from "./app-types.js";
+import type { App, BrowserIdentity, ChatError, I18nElement, ReadingPosition, RequestOptions } from "./app-types.js";
+
+// Locale dictionaries declare a stricter argument shape than a plain
+// function type admits under strictFunctionTypes; method bivariance accepts both.
+type TranslationEntry = string | { bivarianceHack(values: Record<string, string | number>): string }["bivarianceHack"];
+type TranslationDictionary = Record<string, TranslationEntry>;
 
 // Upper bound on messages kept in memory per open room; older pages load on scroll.
 export const LOADED_MESSAGE_LIMIT = 5000;
@@ -23,6 +28,12 @@ export const app = {
   copyTimer: 0,
   failedRenderIds: new Set(),
 } as App;
+
+const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => {
+  const element = app.$<T>(selector);
+  if (!element) throw new Error(`Missing element: ${selector}`);
+  return element;
+};
 
 // Phones and tablets lack the hardware keyboard the shortcut hint assumes.
 // iPadOS reports a desktop Macintosh UA, so touch points identify it there.
@@ -48,23 +59,28 @@ const clearMediaCache = () => {
   try { globalThis.navigator?.serviceWorker?.controller?.postMessage({ type: "CLEAR_MEDIA_CACHE" }); } catch { /* Cache cleanup is best effort. */ }
 };
 
-export function createAuth(storage, fetcher, translate: (key: string, values?: Record<string, string | number>) => string = (key) => key, sessionStore?) {
-  const memory = Object.create(null);
-  let browserIdentity, identityPersistent = false, identityConflict = false;
+export function createAuth(
+  storage: Storage | undefined,
+  fetcher: typeof globalThis.fetch | undefined,
+  translate: (key: string, values?: Record<string, string | number>) => string = (key) => key,
+  sessionStore?: Storage,
+) {
+  const memory: Record<string, string | null> = Object.create(null);
+  let browserIdentity: BrowserIdentity | undefined, identityPersistent = false, identityConflict = false;
   const identityKey = "chat.browserIdentity";
-  const validSessionID = (id) => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
-  const parseIdentity = (value) => {
+  const validSessionID = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+  const parseIdentity = (value: string | null): BrowserIdentity | undefined => {
     try {
-      const identity = JSON.parse(value);
+      const identity = JSON.parse(value ?? "null");
       return validSessionID(identity?.sessionID) && typeof identity.name === "string" && identity.name.length <= 64
         ? { sessionID: identity.sessionID, name: identity.name } : undefined;
     } catch { return undefined; }
   };
-  const read = (key) => {
+  const read = (key: string): string | null => {
     if (Object.hasOwn(memory, key)) return memory[key];
     try { return (storage ?? globalThis.localStorage).getItem(key); } catch { return null; }
   };
-  const write = (key, value) => {
+  const write = (key: string, value: string | null) => {
     const stored = value == null ? null : String(value);
     try {
       const store = storage ?? globalThis.localStorage;
@@ -73,19 +89,19 @@ export function createAuth(storage, fetcher, translate: (key: string, values?: R
       delete memory[key];
     } catch { memory[key] = stored; }
   };
-  const readSession = (key) => {
+  const readSession = (key: string): string | null => {
     try { return (sessionStore ?? globalThis.sessionStorage).getItem(key); } catch { return null; }
   };
-  const writeSession = (key, value) => {
+  const writeSession = (key: string, value: string | null) => {
     try {
       const store = sessionStore ?? globalThis.sessionStorage;
       if (value == null) store.removeItem(key);
       else store.setItem(key, value);
     } catch { /* Tab-scoped state is best effort. */ }
   };
-  const syncTabIdentity = () => {
-    writeSession("chat.sessionID", browserIdentity.sessionID);
-    writeSession("chat.name", browserIdentity.name || null);
+  const syncTabIdentity = (identity: BrowserIdentity) => {
+    writeSession("chat.sessionID", identity.sessionID);
+    writeSession("chat.name", identity.name || null);
   };
   const ensureIdentity = () => {
     if (browserIdentity) return browserIdentity;
@@ -98,13 +114,13 @@ export function createAuth(storage, fetcher, translate: (key: string, values?: R
         browserIdentity = canonical;
         identityPersistent = true;
         if (priorID && priorID !== canonical.sessionID) { clearMediaCache(); void postMediaIdentity(); }
-        syncTabIdentity();
+        syncTabIdentity(canonical);
         return canonical;
       }
     } catch { /* Keep this tab's identity in memory when storage is blocked. */ }
     browserIdentity = { sessionID: validSessionID(priorID) ? priorID : createRandomId(), name: validSessionID(priorID) ? (readSession("chat.name") || "").slice(0, 64) : "" };
     if (priorID && priorID !== browserIdentity.sessionID) { clearMediaCache(); void postMediaIdentity(); }
-    syncTabIdentity();
+    syncTabIdentity(browserIdentity);
     try {
       store ||= storage ?? globalThis.localStorage;
       store.setItem(identityKey, JSON.stringify(browserIdentity));
@@ -120,28 +136,29 @@ export function createAuth(storage, fetcher, translate: (key: string, values?: R
     return error;
   };
   const assertIdentity = () => {
-    ensureIdentity();
+    const identity = ensureIdentity();
     if (identityConflict) throw identityError();
     try {
       const current = parseIdentity((storage ?? globalThis.localStorage).getItem(identityKey));
-      if (current && current.sessionID !== browserIdentity.sessionID || identityPersistent && !current) {
+      if (current && current.sessionID !== identity.sessionID || identityPersistent && !current) {
         identityConflict = true;
         throw identityError();
       }
       if (current) identityPersistent = true;
     } catch (error) {
-      if (error?.identityConflict) throw error;
+      if (error instanceof Error && "identityConflict" in error && error.identityConflict) throw error;
       identityPersistent = false;
     }
   };
   const saveIdentity = () => {
-    if (!identityPersistent) return;
+    if (!identityPersistent || !browserIdentity) return;
+    const identity = browserIdentity;
     try {
       const store = storage ?? globalThis.localStorage;
       const current = parseIdentity(store.getItem(identityKey));
-      if (current?.sessionID !== browserIdentity.sessionID) { identityConflict = true; return; }
-      store.setItem(identityKey, JSON.stringify(browserIdentity));
-      if (parseIdentity(store.getItem(identityKey))?.sessionID !== browserIdentity.sessionID) identityConflict = true;
+      if (current?.sessionID !== identity.sessionID) { identityConflict = true; return; }
+      store.setItem(identityKey, JSON.stringify(identity));
+      if (parseIdentity(store.getItem(identityKey))?.sessionID !== identity.sessionID) identityConflict = true;
     } catch { /* Keep the preferred name in memory when persistence is blocked. */ }
   };
   const auth = {
@@ -157,7 +174,7 @@ export function createAuth(storage, fetcher, translate: (key: string, values?: R
     },
     set roomId(value) { writeSession("chat.roomId", value || null); write("chat.roomId", null); },
     get name() { return ensureIdentity().name; },
-    set name(value) { ensureIdentity(); browserIdentity.name = String(value ?? "").slice(0, 64); writeSession("chat.name", browserIdentity.name || null); saveIdentity(); },
+    set name(value: string) { const identity = ensureIdentity(); identity.name = String(value ?? "").slice(0, 64); writeSession("chat.name", identity.name || null); saveIdentity(); },
     get token() { return read("chat.token") || ""; }, set token(value) { write("chat.token", value || null); },
     get locale() { return read("chat.locale") || "en"; }, set locale(value) { write("chat.locale", value || null); },
     get theme() { return read("chat.theme") || "system"; }, set theme(value) { write("chat.theme", value || null); },
@@ -201,7 +218,7 @@ export function createAuth(storage, fetcher, translate: (key: string, values?: R
     },
     set failedMessages(value) { writeSession("chat.failedMessages", JSON.stringify(value)); },
   };
-  const saveToken = (value) => {
+  const saveToken = (value: string) => {
     const next = String(value ?? "").trim();
     const changed = next !== auth.token;
     auth.token = next;
@@ -210,7 +227,7 @@ export function createAuth(storage, fetcher, translate: (key: string, values?: R
     if (changed) { clearMediaCache(); void postMediaIdentity(); }
     return auth.token;
   };
-  const apiResponse = async (url, options: RequestOptions = {}) => {
+  const apiResponse = async (url: string, options: RequestOptions = {}) => {
     assertIdentity();
     const headers = { ...options.headers };
     if (typeof options.body === "string" && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
@@ -232,18 +249,18 @@ export function createAuth(storage, fetcher, translate: (key: string, values?: R
     }
     return response;
   };
-  const api = async (url, options) => {
+  const api = async (url: string, options?: RequestOptions) => {
     const response = await apiResponse(url, options), data = await response.json().catch(() => ({}));
     assertIdentity(); return data;
   };
-  const apiBlob = async (url, options) => {
+  const apiBlob = async (url: string, options?: RequestOptions) => {
     const response = await apiResponse(url, options), blob = await response.blob();
     assertIdentity(); return blob;
   };
   return { LS: auth, saveToken, api, apiBlob };
 }
 
-export const messages: TranslationTable = {
+export const messages: Record<string, TranslationDictionary> = {
   en: {
     brand: "OC Chat", documentTitle: "OC Chat",
     roomTitle: ({ name }) => `${name} · OC Chat`,
@@ -662,10 +679,10 @@ for (const dictionary of Object.values(messages)) {
   }
 }
 
-app.t = (key, values: Record<string, string> = {}) => {
+app.t = (key: string, values: Record<string, string | number> = {}) => {
   const entry = messages[app.locale][key] ?? messages.en[key] ?? key;
   const text = typeof entry === "function" ? entry(values) : entry;
-  return String(text).replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
+  return String(text).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
 };
 export const { LS, saveToken, api, apiBlob } = createAuth(undefined, undefined, (key, values) => app.t(key, values));
 app.LS = LS;
@@ -686,7 +703,7 @@ async function postMediaIdentity() {
 }
 app.postMediaIdentity = postMediaIdentity;
 export const SUPPORTED_LOCALES = ["en", "zh-CN", "ja", "ko", "fr", "de", "es", "it"];
-const intlLocales = { en: "en-US", "zh-CN": "zh-CN", ja: "ja-JP", ko: "ko-KR", fr: "fr-FR", de: "de-DE", es: "es-ES", it: "it-IT" };
+const intlLocales: Record<string, string> = { en: "en-US", "zh-CN": "zh-CN", ja: "ja-JP", ko: "ko-KR", fr: "fr-FR", de: "de-DE", es: "es-ES", it: "it-IT" };
 app.locale = messages[LS.locale] ? LS.locale : "en";
 app.state.joinedIds = new Set(LS.joinedRoomIds);
 app.state.drafts = new Map(Object.entries(LS.drafts));
@@ -733,18 +750,19 @@ app.applyLocale = () => {
   document.querySelectorAll<I18nElement>("[data-i18n]").forEach((element) => {
     const text = element._flashKey
       ? app.t(element._flashKey)
-      : app.t(element.dataset.i18n, element._i18nValues || {});
+      : app.t(element.dataset.i18n ?? "", element._i18nValues || {});
     // Controls with icons keep the graphic and swap only the text label.
     const label = element.querySelector(":scope > .i18n-label");
     if (label) label.textContent = text; else element.textContent = text;
   });
   for (const attribute of ["aria-label", "aria-placeholder", "title", "placeholder"]) {
     document.querySelectorAll<I18nElement>(`[data-i18n-${attribute}]`).forEach((element) => {
-      element.setAttribute(attribute, app.t(element.getAttribute(`data-i18n-${attribute}`), element._i18nValues || {}));
+      element.setAttribute(attribute, app.t(element.getAttribute(`data-i18n-${attribute}`) ?? "", element._i18nValues || {}));
     });
   }
   document.querySelectorAll<HTMLSelectElement>(".locale-select").forEach((select) => { select.value = app.locale; });
-  app.autoGrow?.(app.$<HTMLTextAreaElement>("#msgInput"));
+  const msgInput = app.$<HTMLTextAreaElement>("#msgInput");
+  if (msgInput) app.autoGrow?.(msgInput);
   app.updateDraftCount?.();
   app.updateMentionList?.();
   app.renderFailedMessages?.();
@@ -789,10 +807,10 @@ app.flash = (button, key) => {
     if (button._flashKey !== key) return;
     delete button._flashKey;
     if (output) {
-      delete output._flashKey; output.hidden = true; output.textContent = app.t(output.dataset.i18n, output._i18nValues || {});
+      delete output._flashKey; output.hidden = true; output.textContent = app.t(output.dataset.i18n ?? "", output._i18nValues || {});
       button.classList.remove("is-flashing");
       if (button.dataset.i18nAriaLabel) button.setAttribute("aria-label", app.t(button.dataset.i18nAriaLabel));
-    } else button.textContent = app.t(button.dataset.i18n, button._i18nValues || {});
+    } else button.textContent = app.t(button.dataset.i18n ?? "", button._i18nValues || {});
   }, 1200);
 };
 app.updateTitle = () => {
@@ -803,25 +821,25 @@ app.updateTitle = () => {
   document.title = total ? `(${total}) ${title}` : title;
 };
 app.setOnline = (online) => {
-  app.$("#connBar").hidden = online;
+  $("#connBar").hidden = online;
   // A recovered connection makes the network send warning stale, but an auth
   // or validation error still needs the user's attention.
   if (online) app.hideSendError("sendNetwork");
 };
 app.showSendError = (key, values = {}) => {
-  const node = app.$("#sendError");
+  const node = $("#sendError");
   app.setText(node, key, values);
   node.dataset.errorKey = key;
   node.hidden = false;
 };
 app.hideSendError = (key) => {
-  const node = app.$("#sendError");
+  const node = $("#sendError");
   if (key && node.dataset.errorKey !== key) return;
   node.hidden = true;
   delete node.dataset.errorKey;
 };
 app.showJoinError = (key, values = {}) => {
-  app.setText(app.$("#joinError"), key, values);
-  app.$("#joinError").hidden = false;
+  app.setText($("#joinError"), key, values);
+  $("#joinError").hidden = false;
 };
-app.hideJoinError = () => { app.$("#joinError").hidden = true; };
+app.hideJoinError = () => { $("#joinError").hidden = true; };

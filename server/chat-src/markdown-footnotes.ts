@@ -1,6 +1,22 @@
 // Code masking keeps footnote syntax literal inside fences and inline spans.
-function maskCode(value, nonce) {
-  const blocks = [];
+interface MaskedCode {
+  masked: string;
+  maskIndented: (text: string) => string;
+  restore: (text: string) => string;
+}
+
+export interface FootnoteNotes {
+  source: string;
+  definitions: Map<string, string>;
+  references: Map<string, number>;
+  tokens: string[];
+  tokenLabels: string[];
+  refIds: Map<string, string[]>;
+  idPrefix: string;
+}
+
+function maskCode(value: string, nonce: string): MaskedCode {
+  const blocks: string[] = [];
   const token = () => `CHATCODETOKEN${nonce}${blocks.length}END`;
   let masked = String(value).replace(/^(```|~~~)[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm, (block) => {
     const key = token(); blocks.push(block); return key;
@@ -10,16 +26,16 @@ function maskCode(value, nonce) {
   });
   return {
     masked,
-    maskIndented: (text) => text.replace(/^(?: {4}|\t).*$/gm, (line) => {
+    maskIndented: (text: string) => text.replace(/^(?: {4}|\t).*$/gm, (line) => {
       const key = token(); blocks.push(line); return key;
     }),
-    restore: (text) => text.replace(new RegExp(`CHATCODETOKEN${nonce}(\\d+)END`, "g"), (_, index) => blocks[Number(index)]),
+    restore: (text: string) => text.replace(new RegExp(`CHATCODETOKEN${nonce}(\\d+)END`, "g"), (_, index) => blocks[Number(index)]),
   };
 }
 
-export function prepareFootnotes(value, nonce) {
+export function prepareFootnotes(value: string, nonce: string): FootnoteNotes {
   const code = maskCode(value, nonce);
-  const lines = code.masked.split("\n"), definitions = new Map(), kept = [];
+  const lines = code.masked.split("\n"), definitions = new Map<string, string>(), kept: string[] = [];
   for (let index = 0; index < lines.length; index++) {
     const match = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*(.*)$/.exec(lines[index]);
     if (!match) { kept.push(lines[index]); continue; }
@@ -31,7 +47,7 @@ export function prepareFootnotes(value, nonce) {
     definitions.set(match[1], code.restore(body));
     kept.push("");
   }
-  const references = new Map(), tokens = [], tokenLabels = [];
+  const references = new Map<string, number>(), tokens: string[] = [], tokenLabels: string[] = [];
   let source = code.maskIndented(kept.join("\n")).replace(/\[\^([^\]\s]+)\]/g, (literal, label) => {
     if (!definitions.has(label)) return literal;
     if (!references.has(label)) references.set(label, references.size + 1);
@@ -45,12 +61,12 @@ export function prepareFootnotes(value, nonce) {
   return { source, definitions, references, tokens, tokenLabels, refIds: new Map(), idPrefix: `fn-${nonce}` };
 }
 
-export function replaceFootnoteTokens(fragment, notes) {
+export function replaceFootnoteTokens(fragment: DocumentFragment, notes: FootnoteNotes) {
   if (!notes.tokens.length) return;
   const labels = new Map(notes.tokens.map((token, index) => [token, notes.tokenLabels[index]]));
   const pattern = new RegExp(`(${notes.tokens.join("|")})`, "g");
-  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT), nodes = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode);
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT), nodes: ChildNode[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as ChildNode);
   for (const node of nodes) {
     if (node.parentElement?.closest("code, pre, a")) continue;
     const pieces = (node.nodeValue || "").split(pattern);
@@ -72,7 +88,7 @@ export function replaceFootnoteTokens(fragment, notes) {
   }
 }
 
-export function appendFootnotes(fragment, notes) {
+export function appendFootnotes(fragment: DocumentFragment, notes: FootnoteNotes) {
   if (!notes.references.size) return;
   const section = document.createElement("section"), list = document.createElement("ol");
   section.className = "footnotes"; section.setAttribute("role", "doc-endnotes");
@@ -94,7 +110,7 @@ export function appendFootnotes(fragment, notes) {
   section.append(list); fragment.append(section);
 }
 
-export function decorateLinks(fragment) {
+export function decorateLinks(fragment: DocumentFragment) {
   fragment.querySelectorAll("a").forEach((link) => {
     const href = link.getAttribute("href") || "";
     if (href.startsWith("#")) return;

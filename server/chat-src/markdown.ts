@@ -6,26 +6,26 @@ import { docPreviewFormat } from "./resource-format.js";
 import { copyTextToClipboard } from "./clipboard.js";
 import { enhanceCodeElement } from "./shiki.js";
 import { appendFootnotes, decorateLinks, prepareFootnotes, replaceFootnoteTokens } from "./markdown-footnotes.js";
-import type { I18nElement } from "./app-types.js";
+import type { App, ChatError, I18nElement, Resource } from "./app-types.js";
 
-interface MentionToken {
-  token: string;
-  name: string;
-  literal: string;
-}
-
+interface MentionToken { token: string; name: string; literal: string }
+interface ResourceCard extends HTMLElement { _resourceUrl?: string; _previewElement?: HTMLElement }
+interface ResourceCardRef { card: ResourceCard; roomId?: string } interface ResourcePayload { resource: Resource }
+interface CopyToolButton extends HTMLButtonElement { _feedbackTimer?: number }
+interface CodeBlockElement extends HTMLDivElement { _codeScrollLeft?: number }
+type PreviewKind = "img" | "audio" | "video" | ""; type PreviewMedia = HTMLImageElement | HTMLAudioElement | HTMLVideoElement;
 export { copyTextToClipboard };
 
 const mentionPattern = /<at>@([^<]+)<\/at>/g;
 const resourcePattern = /\[\[resource:([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})\]\]/gi;
-const previewUrls = new Map();
-const sanitizerTags = new Map();
-let previewObserver;
+const previewUrls = new Map<Element, string>();
+const sanitizerTags = new Map<string, boolean>();
+let previewObserver: MutationObserver | null = null;
 
 // Raw HTML is not a formatting surface here: unknown tags must stay visible as
 // text instead of disappearing inside the sanitizer. Known safe tags still pass
 // through, and DOMPurify remains the final gate.
-function preserveRawHtml(value) {
+function preserveRawHtml(value: string): string {
   return String(value).replace(/<[^>]*>/g, (tag) => {
     const name = /^<\/?([A-Za-z][\w:-]*)/.exec(tag)?.[1];
     return name && sanitizerKeepsTag(name) ? tag : escapeHtmlText(tag);
@@ -33,9 +33,10 @@ function preserveRawHtml(value) {
 }
 
 const SANITIZER_TAG_CACHE_MAX = 256;
-function sanitizerKeepsTag(name) {
+function sanitizerKeepsTag(name: string): boolean {
   const key = name.toLowerCase();
-  if (sanitizerTags.has(key)) return sanitizerTags.get(key);
+  const kept = sanitizerTags.get(key);
+  if (kept !== undefined) return kept;
   // A message with endless distinct tag names must not probe DOMPurify forever;
   // past the cap, unknown tags simply stay literal text.
   if (sanitizerTags.size >= SANITIZER_TAG_CACHE_MAX) return false;
@@ -45,23 +46,23 @@ function sanitizerKeepsTag(name) {
   return keeps;
 }
 
-function escapeHtmlText(value) {
-  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+function escapeHtmlText(value: string): string {
+  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[char]);
 }
 
 /**
  * Render plain text that may contain resource markers into attachment cards.
  * System relay rows use this instead of textContent so inbound files stay openable.
  */
-export function renderResourceText(root, text, app) {
+export function renderResourceText(root: HTMLElement, text: string, app: App) {
   root.textContent = text;
   for (const resource of replaceResourceMarkers(root, app)) {
-    void loadResourceCard(resource.card, resource.roomId, app);
+    void loadResourceCard(resource.card, resource.roomId ?? "", app);
   }
 }
 
-export function renderMarkdown(root, text, app) {
-  const mentions: MentionToken[] = [], diagrams = new Map();
+export function renderMarkdown(root: HTMLElement, text: string, app: App) {
+  const mentions: MentionToken[] = [], diagrams = new Map<string, string>();
   const nonce = createRandomId();
   const notes = prepareFootnotes(text, nonce);
   const source = notes.source.replace(mentionPattern, (_, name) => {
@@ -86,7 +87,7 @@ export function renderMarkdown(root, text, app) {
   const resources = replaceResourceMarkers(fragment, app);
   const diagramNodes = [...fragment.querySelectorAll<HTMLElement>("[data-chat-mermaid]")];
   for (const node of diagramNodes) {
-    const source = diagrams.get(node.dataset.chatMermaid);
+    const source = diagrams.get(node.dataset.chatMermaid ?? "");
     node.removeAttribute("data-chat-mermaid"); node.className = "mermaid-diagram";
     if (source !== undefined) {
       const unsafe = isUnsafeDiagram(source);
@@ -97,7 +98,7 @@ export function renderMarkdown(root, text, app) {
   decorateLinks(fragment);
   wrapTables(fragment);
   fragment.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((input) => { input.disabled = true; });
-  const codeBlocks = [...fragment.querySelectorAll("pre > code")];
+  const codeBlocks = [...fragment.querySelectorAll<HTMLElement>("pre > code")];
   for (const code of codeBlocks) decorateCodeBlock(code, app);
   root.appendChild(fragment);
   // Highlight after insertion: the escaped text is readable while the bundle loads.
@@ -106,11 +107,11 @@ export function renderMarkdown(root, text, app) {
     const source = diagrams.get(`CHATDIAGRAM${nonce}${i}END`);
     if (!isUnsafeDiagram(source)) void renderDiagram(diagramNodes[i], source, app);
   }
-  for (const resource of resources) void loadResourceCard(resource.card, resource.roomId, app);
+  for (const resource of resources) void loadResourceCard(resource.card, resource.roomId ?? "", app);
 }
 
 // A narrow screen scrolls the table inside a frame instead of widening the message.
-function wrapTables(fragment) {
+function wrapTables(fragment: DocumentFragment | HTMLElement) {
   for (const table of fragment.querySelectorAll("table")) {
     const wrapper = document.createElement("div");
     wrapper.className = "markdown-table";
@@ -119,10 +120,10 @@ function wrapTables(fragment) {
   }
 }
 
-function decorateCodeBlock(code, app) {
+function decorateCodeBlock(code: HTMLElement, app: App) {
   const pre = code.parentElement;
   if (!pre || pre.closest(".mermaid-diagram") || pre.parentElement?.classList.contains("code-block")) return;
-  const block = document.createElement("div"), head = document.createElement("div");
+  const block: CodeBlockElement = document.createElement("div"), head = document.createElement("div");
   block.className = "code-block";
   head.className = "code-block-head";
   pre.replaceWith(block);
@@ -149,7 +150,7 @@ function decorateCodeBlock(code, app) {
   block.append(head, pre);
 }
 
-function codeToolbar(code, pre, block, app) {
+function codeToolbar(code: HTMLElement, pre: HTMLElement, block: CodeBlockElement, app: App) {
   const toolbar = document.createElement("div");
   toolbar.className = "code-toolbar";
   const wrap = codeToolButton("code-wrap-toggle", "wrapCode", app, wrapIcon());
@@ -174,7 +175,7 @@ function codeToolbar(code, pre, block, app) {
   return toolbar;
 }
 
-function codeToolButton(className, key, app, ...icons) {
+function codeToolButton(className: string, key: string, app: App, ...icons: SVGElement[]): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `code-tool-button ${className}`;
@@ -190,8 +191,8 @@ const wrapIcon = () => iconNode("text_wrap", "code-tool-icon code-wrap-icon");
 const copyIcon = () => iconNode("copy", "code-tool-icon code-copy-icon");
 const checkIcon = () => iconNode("checkmark", "code-tool-icon code-check-icon");
 
-async function copyCode(button, code, app) {
-  const copied = await copyTextToClipboard(code.textContent);
+async function copyCode(button: CopyToolButton, code: HTMLElement, app: App) {
+  const copied = await copyTextToClipboard(code.textContent ?? "");
   clearTimeout(button._feedbackTimer);
   button.classList.toggle("is-copied", copied);
   button.classList.toggle("is-copy-failed", !copied);
@@ -206,13 +207,13 @@ async function copyCode(button, code, app) {
 }
 
 // A rendered diagram is a button: click, Enter, or Space opens the readable overlay.
-function activateDiagram(node, source, app) {
+function activateDiagram(node: HTMLElement, source: string, app: App) {
   node.tabIndex = 0;
   node.setAttribute("role", "button");
   node.dataset.i18nAriaLabel = "openDiagram";
   node.setAttribute("aria-label", app.t("openDiagram"));
   rememberDiagramSource(node, source);
-  const open = (event) => {
+  const open = (event: Event) => {
     const svg = node.querySelector("svg");
     if (!svg || !app.openDiagram) return;
     event.preventDefault();
@@ -227,8 +228,8 @@ function activateDiagram(node, source, app) {
   });
 }
 
-function replaceResourceMarkers(fragment, app) {
-  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT), nodes = [], cards = [], roomId = app.state.room?.id;
+function replaceResourceMarkers(fragment: DocumentFragment | HTMLElement, app: App): ResourceCardRef[] {
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT), nodes: Node[] = [], cards: ResourceCardRef[] = [], roomId = app.state.room?.id;
   while (walker.nextNode()) nodes.push(walker.currentNode);
   for (const node of nodes) {
     if (node.parentElement?.closest("code, pre, a")) continue;
@@ -237,20 +238,20 @@ function replaceResourceMarkers(fragment, app) {
     resourcePattern.lastIndex = 0;
     while ((match = resourcePattern.exec(value))) {
       replacement.append(document.createTextNode(value.slice(last, match.index)));
-      const card = document.createElement("span"), status = document.createElement("span");
+      const card: ResourceCard = document.createElement("span"), status = document.createElement("span");
       card.className = "chat-resource"; card.dataset.resourceId = match[1]; card.setAttribute("role", "group");
       status.className = "resource-status"; status.setAttribute("role", "status");
       status.textContent = app.t("resourceLoading"); card.append(status); replacement.append(card);
       cards.push({ card, roomId }); last = resourcePattern.lastIndex;
     }
-    if (last) { replacement.append(document.createTextNode(value.slice(last))); node.replaceWith(replacement); }
+    if (last) { replacement.append(document.createTextNode(value.slice(last))); node.parentNode?.replaceChild(replacement, node); }
   }
   return cards;
 }
-async function loadResourceCard(card, roomId, app) {
+async function loadResourceCard(card: ResourceCard, roomId: string, app: App) {
   try {
-    const id = card.dataset.resourceId;
-    const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/resources/${encodeURIComponent(id)}`);
+    const id = card.dataset.resourceId ?? "";
+    const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/resources/${encodeURIComponent(id)}`) as ResourcePayload;
     if (!card.isConnected) return;
     const resource = result.resource, type = String(resource.mimeType).split(";")[0].toLowerCase();
     card.setAttribute("aria-label", resource.name);
@@ -262,7 +263,7 @@ async function loadResourceCard(card, roomId, app) {
     const download = resourceButton("resourceDownload", resource.name, () => downloadResource(card, roomId, id, resource, app, status, download), app);
     download.classList.add("resource-download");
     if (isRoomAdmin(app)) {
-      let remove;
+      let remove: HTMLButtonElement;
       remove = resourceMenuItem("resourceDelete", () => deleteResource(card, roomId, id, resource, app, status, remove), app);
       actions.append(resourceSplit(app, resource, download, remove));
     } else actions.append(download);
@@ -276,15 +277,15 @@ async function loadResourceCard(card, roomId, app) {
       // Media you sent yourself is shown inline; other people's media stays collapsed.
       if (!docFormat && card.closest(".msg.own")) void previewResource(card, roomId, id, resource, type, preview, app, status);
     }
-  } catch (error) { if (card.isConnected) setResourceError(card, app, error?.status === 404 ? "resourceDeleted" : "resourceFailed"); }
+  } catch (error) { if (card.isConnected) setResourceError(card, app, error instanceof Error && (error as ChatError).status === 404 ? "resourceDeleted" : "resourceFailed"); }
 }
-function setResourceButton(button, key, name, app) {
+function setResourceButton(button: HTMLButtonElement, key: string, name: string, app: App) {
   button.dataset.i18n = key;
   const label = button.querySelector(".i18n-label");
   if (label) label.textContent = app.t(key); else button.textContent = app.t(key);
   button.setAttribute("aria-label", `${app.t(key)}: ${name}`);
 }
-function resourceButton(key, name, action, app) {
+function resourceButton(key: string, name: string, action: () => void, app: App): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button"; button.className = "btn ghost small resource-button";
   const label = document.createElement("span");
@@ -294,7 +295,7 @@ function resourceButton(key, name, action, app) {
   setResourceButton(button, key, name, app);
   return button;
 }
-function resourceMenuItem(key, action, app) {
+function resourceMenuItem(key: string, action: () => void, app: App): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button"; button.className = "menu-action danger-text"; button.setAttribute("role", "menuitem");
   button.dataset.i18n = key;
@@ -303,7 +304,7 @@ function resourceMenuItem(key, action, app) {
   button.append(iconNode("delete"), label);
   button.addEventListener("click", action); return button;
 }
-function resourceSplit(app, resource, download, item) {
+function resourceSplit(app: App, resource: Resource, download: HTMLButtonElement, item: HTMLButtonElement): HTMLElement {
   const group = document.createElement("span"), toggle = document.createElement("button"), menu = document.createElement("span");
   group.className = "resource-split";
   toggle.type = "button"; toggle.className = "btn ghost small resource-button resource-split-toggle";
@@ -325,7 +326,7 @@ function resourceSplit(app, resource, download, item) {
     menu.hidden = false; toggle.setAttribute("aria-expanded", "true");
     document.addEventListener("click", outside); item.focus();
   }
-  function outside(event) { if (!group.isConnected || !group.contains(event.target)) close(); }
+  function outside(event: MouseEvent) { if (!group.isConnected || !group.contains(event.target as Node)) close(); }
   item.addEventListener("click", () => close(), { capture: true });
   toggle.addEventListener("click", () => { if (menu.hidden) open(); else close(true); });
   toggle.addEventListener("keydown", (event) => {
@@ -344,7 +345,7 @@ function resourceSplit(app, resource, download, item) {
   group.addEventListener("focusout", (event) => { if (!menu.hidden && !group.contains(event.relatedTarget as Node)) close(); });
   return group;
 }
-async function deleteResource(card, roomId, id, resource, app, status, button) {
+async function deleteResource(card: ResourceCard, roomId: string, id: string, resource: Resource, app: App, status: HTMLElement, button: HTMLButtonElement) {
   if (!(await app.confirmAction(app.t("resourceDeleteConfirm", { name: resource.name })))) return;
   button.disabled = true;
   status.textContent = app.t("resourceDeleting");
@@ -367,7 +368,7 @@ async function deleteResource(card, roomId, id, resource, app, status, button) {
     if (card.isConnected) { status.textContent = app.t("resourceDeleteFailed"); button.disabled = false; }
   }
 }
-async function downloadResource(card, roomId, id, resource, app, status, button) {
+async function downloadResource(card: ResourceCard, roomId: string, id: string, resource: Resource, app: App, status: HTMLElement, button: HTMLButtonElement) {
   if (!card.isConnected || button.disabled) return;
   button.disabled = true;
   status.textContent = app.t("resourceLoading");
@@ -381,23 +382,26 @@ async function downloadResource(card, roomId, id, resource, app, status, button)
   } catch { if (card.isConnected) status.textContent = app.t("resourceFailed"); }
   finally { if (card.isConnected) button.disabled = false; }
 }
-async function previewResource(card, roomId, id, resource, type, button, app, status) {
+async function previewResource(card: ResourceCard, roomId: string, id: string, resource: Resource, type: string, button: HTMLButtonElement, app: App, status: HTMLElement) {
   if (!card.isConnected || button.disabled) return;
   button.disabled = true;
-  if (card._previewElement) {
+  const current = card._previewElement;
+  if (current) {
     try {
       await app.preserveReadingLayout(() => {
-        card._previewElement.remove();
+        current.remove();
         setResourceButton(button, "resourcePreview", resource.name, app); button.disabled = false;
       });
-      URL.revokeObjectURL(card._resourceUrl); previewUrls.delete(card); delete card._resourceUrl; delete card._previewElement;
+      if (card._resourceUrl) URL.revokeObjectURL(card._resourceUrl);
+      previewUrls.delete(card); delete card._resourceUrl; delete card._previewElement;
     } catch {
       if (!card.isConnected) return;
     } finally { if (card.isConnected) button.disabled = false; }
     return;
   }
   status.textContent = app.t("resourceLoading");
-  let url, media;
+  let url: string | undefined;
+  let media: PreviewMedia | undefined;
   const fail = () => {
     media?.remove(); media = undefined;
     if (url) { URL.revokeObjectURL(url); url = undefined; }
@@ -407,47 +411,48 @@ async function previewResource(card, roomId, id, resource, type, button, app, st
   try {
     const blob = await app.apiBlob(`/rooms/${encodeURIComponent(roomId)}/resources/${encodeURIComponent(id)}/content`);
     if (!card.isConnected) return;
-    url = URL.createObjectURL(blob);
-    const kind = previewKind(type);
-    media = document.createElement(kind);
-    const ready = waitForMediaSize(media, kind);
-    if (kind === "img") media.alt = resource.name;
-    else { media.controls = true; media.preload = "metadata"; }
-    media.addEventListener("error", fail, { once: true });
-    media.src = url;
+    const objectUrl = URL.createObjectURL(blob), kind = previewKind(type), element = createPreviewMedia(kind, resource.name);
+    url = objectUrl; media = element;
+    const ready = waitForMediaSize(element, kind);
+    element.addEventListener("error", fail, { once: true });
+    element.src = objectUrl;
     // Update the control inside the layout step: a stalled animation frame must not
     // leave the preview open with a disabled button.
     await app.preserveReadingLayout(async () => {
-      status.textContent = ""; card.append(media);
+      status.textContent = ""; card.append(element);
       setResourceButton(button, "resourceHide", resource.name, app); button.disabled = false;
       await ready;
     });
     if (!card.isConnected) { fail(); return; }
-    card._resourceUrl = url; card._previewElement = media; previewUrls.set(card, url); watchPreviewRemoval();
+    card._resourceUrl = objectUrl; card._previewElement = element; previewUrls.set(card, objectUrl); watchPreviewRemoval();
   } catch { fail(); }
   finally { if (card.isConnected) button.disabled = false; }
 }
-function waitForMediaSize(media, kind) {
+function createPreviewMedia(kind: PreviewKind, name: string): PreviewMedia {
+  if (kind === "img") { const image = document.createElement("img"); image.alt = name; return image; }
+  const element = document.createElement(kind === "audio" ? "audio" : "video"); element.controls = true; element.preload = "metadata"; return element;
+}
+function waitForMediaSize(media: PreviewMedia, kind: PreviewKind) {
   const event = kind === "img" ? "load" : "loadedmetadata";
-  if (kind === "img" && media.complete && media.naturalWidth) return Promise.resolve();
-  if (kind !== "img" && media.readyState >= 1) return Promise.resolve();
+  if (media instanceof HTMLImageElement && media.complete && media.naturalWidth) return Promise.resolve();
+  if (media instanceof HTMLMediaElement && media.readyState >= 1) return Promise.resolve();
   return new Promise((resolve, reject) => {
     media.addEventListener(event, resolve, { once: true });
     media.addEventListener("error", reject, { once: true });
   });
 }
-function previewKind(type) {
+function previewKind(type: string): PreviewKind {
   if (["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"].includes(type)) return "img";
   if (["audio/mpeg", "audio/ogg", "audio/wav", "audio/webm", "audio/mp4"].includes(type)) return "audio";
   if (["video/mp4", "video/webm", "video/ogg"].includes(type)) return "video";
   return "";
 }
-export function formatBytes(value) {
+export function formatBytes(value: unknown): string {
   const bytes = Math.max(0, Number(value) || 0);
   if (bytes < 1024) return `${bytes} B`;
   return bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
 }
-function setResourceError(card, app, key = "resourceFailed") {
+function setResourceError(card: ResourceCard, app: App, key = "resourceFailed") {
   card.textContent = "";
   const status = document.createElement("span"); status.className = "resource-status";
   status.setAttribute("role", "status"); status.textContent = app.t(key); card.append(status);
@@ -467,10 +472,10 @@ function watchPreviewRemoval() {
   previewObserver.observe(list, { childList: true, subtree: true });
 }
 
-function replaceMentionTokens(fragment, mentions: MentionToken[], app) {
+function replaceMentionTokens(fragment: DocumentFragment, mentions: MentionToken[], app: App) {
   const names = new Map(mentions.map((item): [string, MentionToken] => [item.token, item]));
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
-  const nodes = [];
+  const nodes: Node[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode);
   for (const node of nodes) {
     const pieces = (node.nodeValue || "").split(/(CHATMENTION[\da-f-]+\d+END)/g);
@@ -490,6 +495,6 @@ function replaceMentionTokens(fragment, mentions: MentionToken[], app) {
       chip.textContent = `@${mention.name === "all" ? app.t("allMembers") : mention.name}`;
       replacement.appendChild(chip);
     }
-    node.replaceWith(replacement);
+    node.parentNode?.replaceChild(replacement, node);
   }
 }

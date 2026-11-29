@@ -1,14 +1,20 @@
 // Markdown resources open in a reading pane on wide screens, or in a modal overlay
 // when the window is too narrow or too short to give the chat a usable column.
+import type { App, Resource } from "./app-types.js";
 import { formatBytes, renderMarkdown } from "./markdown.js";
 import { docPreviewFormat, OFFICE_KINDS, OFFICE_PREVIEW_LIMIT, TEXT_PREVIEW_LIMIT } from "./resource-format.js";
 import { createCopyButton, copyResourceText } from "./copy-action.js";
 
+type DocFormat = { kind: string; language: string; label: string };
+type DocPreviewTarget = { roomId: string; resource: Resource };
+type DocEditor = { dispose: () => void };
+type MonacoModule = { createCodePreviewEditor: (options: { container: HTMLElement; value: string; language: string }) => DocEditor };
+
 const PANE_QUERY = "(min-width: 1100px) and (min-height: 560px)";
 const MONACO_BUNDLE_URL = "/assets/monaco/integration-rules.js";
 const MONACO_STYLES_URL = "/assets/monaco/integration-rules.css";
-let monacoPromise = null;
-let codeEditor = null;
+let monacoPromise: Promise<MonacoModule> | null = null;
+let codeEditor: DocEditor | null = null;
 
 function loadMonaco() {
   if (!monacoPromise) {
@@ -33,7 +39,7 @@ function loadMonaco() {
 }
 
 // Fallback for a failed Monaco import: the same plain block the preview used before.
-function plainCode(text, format) {
+function plainCode(text: string, format: DocFormat) {
   const pre = document.createElement("pre");
   pre.className = "code-block doc-code";
   const code = document.createElement("code");
@@ -43,19 +49,25 @@ function plainCode(text, format) {
   return pre;
 }
 
-export function initDocPreview(app) {
-  const dialog = app.$("#docPreview");
+export function initDocPreview(app: App) {
+  const dialog = app.$<HTMLDialogElement>("#docPreview");
   if (!dialog) return;
-  const title = app.$("#docPreviewTitle"), size = app.$("#docPreviewSize");
-  const status = app.$("#docPreviewStatus"), body = app.$("#docPreviewBody");
-  const empty = app.$("#docPreviewEmpty"), download = app.$("#btnDocPreviewDownload");
-  const languageLabel = app.$("#docPreviewLanguage"), notice = app.$("#docPreviewNotice");
-  const eyebrow = app.$("#docPreviewEyebrow");
-  const fullscreenButton = app.$("#btnDocPreviewFullscreen");
-  const chatView = app.$("#chatView"), pane = matchMedia(PANE_QUERY);
-  let current = null, blob = null, objectUrl = null, token = 0, opener = null, openerResourceID = null, restoreOnClose = true;
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => {
+    const element = app.$<T>(selector);
+    if (!element) throw new Error(`Missing element: ${selector}`);
+    return element;
+  };
+  const title = $("#docPreviewTitle"), size = $("#docPreviewSize");
+  const status = $("#docPreviewStatus"), body = $("#docPreviewBody");
+  const empty = $("#docPreviewEmpty"), download = $<HTMLButtonElement>("#btnDocPreviewDownload");
+  const languageLabel = $("#docPreviewLanguage"), notice = $("#docPreviewNotice");
+  const eyebrow = $("#docPreviewEyebrow");
+  const fullscreenButton = app.$<HTMLButtonElement>("#btnDocPreviewFullscreen");
+  const chatView = $("#chatView"), pane = matchMedia(PANE_QUERY);
+  let current: DocPreviewTarget | null = null, blob: Blob | null = null, objectUrl: string | null = null, token = 0;
+  let opener: HTMLElement | null = null, openerResourceID: string | null = null, restoreOnClose = true;
   let rawText = "", fullscreen = false, paneMode = false;
-  let officeKind = null, officeRender = 0, pptxWidth = 0, pptxTimer = 0;
+  let officeKind: string | null = null, officeRender = 0, pptxWidth = 0, pptxTimer = 0;
 
   const copyButton: HTMLButtonElement & { _copyFeedbackTimer?: number } = createCopyButton(app, "doc-preview-copy");
   copyButton.id = "btnDocPreviewCopy";
@@ -106,7 +118,7 @@ export function initDocPreview(app) {
 
   // Full screen is always a modal so the chat behind it stays inert; leaving it
   // returns to the pane or the plain modal according to the current window.
-  const setFullscreen = (next) => {
+  const setFullscreen = (next: boolean) => {
     if (!dialog.open || fullscreen === next) return;
     fullscreen = next;
     document.body.classList.toggle("doc-preview-fullscreen", next);
@@ -131,7 +143,7 @@ export function initDocPreview(app) {
     title.focus({ preventScroll: true });
   };
 
-  const contentPath = (roomId, id) => `/rooms/${encodeURIComponent(roomId)}/resources/${encodeURIComponent(id)}/content`;
+  const contentPath = (roomId: string, id: string) => `/rooms/${encodeURIComponent(roomId)}/resources/${encodeURIComponent(id)}/content`;
 
   const clearFrame = () => {
     codeEditor?.dispose();
@@ -140,7 +152,7 @@ export function initDocPreview(app) {
     dialog.classList.remove("is-pdf", "is-office", "is-code");
   };
 
-  const renderText = async (text, format, request) => {
+  const renderText = async (text: string, format: DocFormat, request: number) => {
     copyButton.hidden = false;
     languageLabel.textContent = format.label || "";
     languageLabel.hidden = !format.label;
@@ -168,7 +180,7 @@ export function initDocPreview(app) {
     }
   };
 
-  const showTooLarge = (format) => {
+  const showTooLarge = (format: DocFormat) => {
     clearFrame();
     const office = OFFICE_KINDS.has(format.kind);
     copyButton.hidden = office;
@@ -188,7 +200,7 @@ export function initDocPreview(app) {
     download.disabled = false;
   };
 
-  const renderOfficeDocument = async (kind, data, request, width = 0) => {
+  const renderOfficeDocument = async (kind: string, data: Blob, request: number, width = 0) => {
     officeKind = kind;
     const render = ++officeRender;
     dialog.classList.add("is-office");
@@ -231,7 +243,7 @@ export function initDocPreview(app) {
   };
   if (typeof ResizeObserver === "function") new ResizeObserver(resizePptx).observe(body);
 
-  const renderPdf = (resource, data) => {
+  const renderPdf = (resource: Resource, data: Blob) => {
     copyButton.hidden = true;
     const pdf = data.type === "application/pdf" ? data : data.slice(0, data.size, "application/pdf");
     objectUrl = URL.createObjectURL(pdf);
@@ -256,7 +268,7 @@ export function initDocPreview(app) {
     download.disabled = false;
   };
 
-  const open = async (roomId, resource, source) => {
+  const open = async (roomId: string, resource: Resource, source: unknown) => {
     opener = source instanceof HTMLElement ? source : null;
     openerResourceID = source instanceof HTMLElement ? source.dataset.previewResource || null : null;
     restoreOnClose = true;
@@ -347,7 +359,7 @@ export function initDocPreview(app) {
     // briefly, but never steal focus if the reader has already clicked elsewhere.
     const active = document.activeElement;
     if (active && active !== document.body && active.id !== "msgInput") return;
-    if (performance.now() < focusReplacement.until) {
+    if (performance.now() < (focusReplacement.until ?? 0)) {
       requestAnimationFrame(() => focusReplacement(resourceID, allowComposer));
       return;
     }
@@ -398,7 +410,7 @@ export function initDocPreview(app) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  app.openDocPreview = (roomId, resource, source) => { void open(roomId, resource, source); };
+  app.openDocPreview = (roomId: string, resource: Resource, source: HTMLElement | null) => { void open(roomId, resource, source); };
   app.closeDocPreview = (restoreFocus = true) => close(restoreFocus);
   app.registerDismissibleSurface?.("docPreview", { element: dialog, close: (restore = true) => close(restore) });
   updateFullscreenButton();
@@ -414,8 +426,10 @@ export function initDocPreview(app) {
     if (event.target === dialog && dismissPress && !fullscreen && !dialog.classList.contains("is-pane")) close();
     dismissPress = false;
   });
-  const escapePreview = (event) => {
-    if (!event || event.altKey || event.key !== "Escape" || !dialog.open) return;
+  const escapePreview = (event: Event | null) => {
+    const key = event && "key" in event && typeof event.key === "string" ? event.key : "";
+    const altKey = Boolean(event && "altKey" in event && event.altKey);
+    if (!event || altKey || key !== "Escape" || !dialog.open) return;
     event.preventDefault();
     event.stopPropagation();
     // The first Esc leaves full screen; the next one closes the preview.

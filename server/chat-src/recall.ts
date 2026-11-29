@@ -4,17 +4,42 @@ import { isOwnMessage } from "./messages.js";
 import { isRoomAdmin } from "./admin-badge.js";
 import { formatSystemMessage, setRoomPreview } from "./system-messages.js";
 import { icon } from "./icons.js";
+import type { App, ChatError, Message, RecallEvent, RoomEntry } from "./app-types.js";
 
 const RECALL_ICON = icon("arrow_undo", "message-recall-icon");
 const RECALLED_ICON = icon("arrow_undo", "recalled-icon");
 
+type RecallEntry = RoomEntry & {
+  historySync?: boolean;
+  previewSenderId?: string;
+  previewRecalled?: boolean;
+};
+type Composer = HTMLDivElement & {
+  draftValue: string;
+  value: string;
+  setCaret?: (offset: number) => void;
+};
+type RecallResponse = {
+  messageID?: unknown;
+  recalledAt?: unknown;
+  recalledBy?: unknown;
+  message?: { recalledAt?: unknown; recalledBy?: unknown } | null;
+};
+
+const chatError = (error: unknown): ChatError => error instanceof Error ? error as ChatError : new Error(String(error));
+const closestElement = (target: EventTarget | null, selector: string): HTMLElement | null => {
+  const element = target instanceof Element ? target.closest(selector) : null;
+  return element instanceof HTMLElement ? element : null;
+};
+
 // Recall is a soft hide: the server keeps the text and members may reveal it.
-export function initRecall(app) {
+export function initRecall(app: App) {
   const $ = app.$, base = app.renderMessage;
 
   app.canRecallMessage = (message) => {
     if (!message || message.recalledAt || message.pending) return false;
-    const self = app.state.memberSessions.get(app.state.room?.id)?.find((member) => member.sessionID === LS.sessionID);
+    const room = app.state.room;
+    const self = room ? app.state.memberSessions.get(room.id)?.find((member) => member.sessionID === LS.sessionID) : undefined;
     // Member data may not have loaded yet; the server re-checks the real membership.
     const humanAdmin = (!self || self.type === "human") && isRoomAdmin(app);
     if (message.senderId === "system") return false;
@@ -31,23 +56,25 @@ export function initRecall(app) {
     return row;
   };
 
-  $("#msgList").addEventListener("click", (event) => {
-    const recallTarget = event.target.closest?.("[data-recall-message]");
+  const msgList = $("#msgList");
+  if (!msgList) return;
+  msgList.addEventListener("click", (event) => {
+    const recallTarget = closestElement(event.target, "[data-recall-message]");
     if (recallTarget && app.state.room) {
       const message = app.state.room.messages.find((item) => item.id === recallTarget.dataset.recallMessage);
-      if (message) void recall(message, recallTarget, app);
+      if (message) void recall(message, recallTarget as HTMLButtonElement, app);
       return;
     }
-    const revealTarget = event.target.closest?.("[data-reveal-message]");
+    const revealTarget = closestElement(event.target, "[data-reveal-message]");
     if (revealTarget && app.state.room) {
       const message = app.state.room.messages.find((item) => item.id === revealTarget.dataset.revealMessage);
-      if (message) void toggleOriginal(revealTarget, message, app);
+      if (message) void toggleOriginal(revealTarget as HTMLButtonElement, message, app);
       return;
     }
-    const reeditTarget = event.target.closest?.("[data-reedit-message]");
+    const reeditTarget = closestElement(event.target, "[data-reedit-message]");
     if (reeditTarget && app.state.room) {
       const message = app.state.room.messages.find((item) => item.id === reeditTarget.dataset.reeditMessage);
-      if (message) void reedit(message, reeditTarget, app);
+      if (message) void reedit(message, reeditTarget as HTMLButtonElement, app);
     }
   });
 
@@ -58,10 +85,10 @@ export function initRecall(app) {
 // A recall version only tells us something changed; older loaded pages are outside
 // the newest room payload, so walk every loaded page and hide recalled text already
 // in memory. The page budget is derived from the loaded seq span, never a fixed cap.
-async function syncLoadedHistory(roomId, generation, app) {
-  const entry = app.state.rooms.get(roomId), room = entry?.room;
+async function syncLoadedHistory(roomId: string, generation: number, app: App) {
+  const entry = app.state.rooms.get(roomId) as RecallEntry | undefined, room = entry?.room;
   if (!entry || !room || entry.historySync) return false;
-  const seqs = room.messages.map((message) => message.seq).filter(Number.isSafeInteger);
+  const seqs = room.messages.map((message) => message.seq).filter((seq): seq is number => Number.isSafeInteger(seq));
   if (seqs.length < 2) return false;
   const oldest = Math.min(...seqs), newest = Math.max(...seqs);
   const maxPages = Math.ceil((newest - oldest + 1) / 200) + 1;
@@ -69,10 +96,10 @@ async function syncLoadedHistory(roomId, generation, app) {
   entry.historySync = true;
   try {
     for (let page = 0; page < maxPages && cursor > oldest; page++) {
-      const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/history?beforeSeq=${cursor}&limit=200`);
+      const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/history?beforeSeq=${cursor}&limit=200`) as { messages?: Message[]; hasMore?: unknown };
       if (app.state.room?.id !== roomId || app.state.pollGeneration !== generation) return changed;
       const messages = Array.isArray(result.messages) ? result.messages : [];
-      const next = Math.min(...messages.map((message) => message.seq).filter(Number.isSafeInteger));
+      const next = Math.min(...messages.map((message) => message.seq).filter((seq): seq is number => Number.isSafeInteger(seq)));
       for (const message of messages) {
         if (!message.recalledAt) continue;
         const local = room.messages.find((item) => item.id === message.id);
@@ -89,8 +116,8 @@ async function syncLoadedHistory(roomId, generation, app) {
   return changed;
 }
 
-function applyRecall(roomId, event, app) {
-  const entry = app.state.rooms.get(roomId), messageID = event?.messageID || event?.id;
+function applyRecall(roomId: string, event: RecallEvent, app: App) {
+  const entry = app.state.rooms.get(roomId) as RecallEntry | undefined, messageID = event?.messageID || event?.id;
   if (!entry || typeof messageID !== "string") return false;
   const message = entry.room.messages.find((item) => item.id === messageID);
   if (!message) return false;
@@ -102,15 +129,16 @@ function applyRecall(roomId, event, app) {
   if (entry.previewAt === message.createdAt) refreshPreview(entry);
   if (app.replyTargetFor?.(roomId)?.id === messageID) app.setReplyTarget(roomId, null);
   if (app.state.room?.id === roomId) {
-    const row = app.$("#msgList").querySelector(`[data-msg-id="${CSS.escape(messageID)}"]`);
+    const list = app.$("#msgList");
+    const row = list?.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(messageID)}"]`);
     if (row) {
       const keepFocus = row.contains(document.activeElement);
       renderTombstone(row, message, app, changed);
       // The recall button just vanished under the caret; land on the new control.
-      if (keepFocus) row.querySelector("[data-reveal-message]")?.focus({ preventScroll: true });
+      if (keepFocus) row.querySelector<HTMLElement>("[data-reveal-message]")?.focus({ preventScroll: true });
     }
     // Replies that quoted this message must not keep showing its text.
-    const quote = app.$("#msgList").querySelector(`.reply-quote[data-reply-target-id="${CSS.escape(messageID)}"]`);
+    const quote = list?.querySelector(`.reply-quote[data-reply-target-id="${CSS.escape(messageID)}"]`);
     if (quote) quote.textContent = app.t("replyOriginalRecalled");
     if (hadUnread || changed) {
       app.state.unread = entry.unreadIds.size + (entry.unreadOverflow ? 100 : 0);
@@ -119,20 +147,22 @@ function applyRecall(roomId, event, app) {
     }
   }
   if (hadUnread || changed) {
-    app.renderRoomOptions?.(app.$("#roomList"), app.state.availableRooms || []);
-    app.renderRoomOptions?.(app.$("#roomListChat"), app.state.availableRooms || []);
+    for (const selector of ["#roomList", "#roomListChat"]) {
+      const list = app.$(selector);
+      if (list) app.renderRoomOptions?.(list, app.state.availableRooms || []);
+    }
   }
   return changed;
 }
 
 // The rail preview must not keep showing text the room already hid.
-function refreshPreview(entry) {
+function refreshPreview(entry: RecallEntry) {
   const latest = [...entry.room.messages].reverse().find((item) => !item.recalledAt);
   if (latest) setRoomPreview(entry, latest);
   else { entry.preview = ""; entry.previewSenderId = ""; entry.previewRecalled = true; }
 }
 
-function recallButton(message, app) {
+function recallButton(message: Message, app: App) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "message-recall";
@@ -146,7 +176,7 @@ function recallButton(message, app) {
 
 
 
-async function recall(message, button, app) {
+async function recall(message: Message, button: HTMLButtonElement, app: App) {
   const roomId = app.state.room?.id;
   if (!roomId || button.disabled) return;
   const own = isOwnMessage(message, app);
@@ -156,22 +186,23 @@ async function recall(message, button, app) {
   try {
     const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/messages/${encodeURIComponent(message.id)}/recall`, {
       method: "POST", body: JSON.stringify({ sessionID: LS.sessionID }),
-    });
-    const detail = result?.message ?? {};
+    }) as RecallResponse;
+    const detail = result?.message;
     app.applyRecall(roomId, {
       messageID: typeof result?.messageID === "string" ? result.messageID : message.id,
-      recalledAt: Number(result?.recalledAt ?? detail.recalledAt) || Date.now(),
+      recalledAt: Number(result?.recalledAt ?? detail?.recalledAt) || Date.now(),
       recalledBy: typeof result?.recalledBy === "string" ? result.recalledBy
-        : typeof detail.recalledBy === "string" ? detail.recalledBy : app.state.myName,
+        : typeof detail?.recalledBy === "string" ? detail.recalledBy : app.state.myName,
     });
   } catch (error) {
+    const failure = chatError(error);
     button.disabled = false;
-    if (error.status === 401) app.openChatSettings();
-    app.showSendError(error.status === 401 ? "sendAuth" : "recallFailed", { message: error.message });
+    if (failure.status === 401) app.openChatSettings();
+    app.showSendError(failure.status === 401 ? "sendAuth" : "recallFailed", { message: failure.message });
   }
 }
 
-function renderTombstone(row, message, app, live) {
+function renderTombstone(row: HTMLElement, message: Message, app: App, live?: boolean) {
   if (message.senderId === "system") return renderSystemTombstone(row, message, app, live);
   row.dataset.recalled = "true";
   row.querySelector(".message-actions")?.remove();
@@ -211,7 +242,7 @@ function renderTombstone(row, message, app, live) {
 }
 
 // Room notices keep their centered line, so their tombstone is a chip plus controls.
-function renderSystemTombstone(row, message, app, live) {
+function renderSystemTombstone(row: HTMLElement, message: Message, app: App, live?: boolean) {
   row.dataset.recalled = "true";
   row.classList.add("recalled");
   row.classList.remove("has-recall");
@@ -237,7 +268,7 @@ function renderSystemTombstone(row, message, app, live) {
   return row;
 }
 
-function reeditButton(message, app) {
+function reeditButton(message: Message, app: App) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "recalled-reedit";
@@ -246,20 +277,21 @@ function reeditButton(message, app) {
   return button;
 }
 
-function fillRevealed(body, message, text, app) {
+function fillRevealed(body: HTMLElement, message: Message, text: string, app: App) {
   body.textContent = "";
   if (message.senderId === "system") body.textContent = formatSystemMessage({ senderId: "system", text }, app);
-  else renderMarkdown(body, text, app);
+  // app-types declares markdown's preview/layout callbacks narrower than the runtime ones.
+  else renderMarkdown(body, text, app as Parameters<typeof renderMarkdown>[2]);
 }
 
-function setRevealButton(button, shown, app) {
+function setRevealButton(button: HTMLButtonElement, shown: boolean, app: App) {
   button.textContent = app.t(shown ? "hideRecalled" : "showRecalled");
   button.setAttribute("aria-expanded", String(shown));
 }
 
-async function toggleOriginal(button, message, app) {
+async function toggleOriginal(button: HTMLButtonElement, message: Message, app: App) {
   if (button.disabled) return;
-  const body = button.closest(".msg-text, .sys")?.querySelector(".recalled-body");
+  const body = button.closest<HTMLElement>(".msg-text, .sys")?.querySelector<HTMLElement>(".recalled-body");
   if (!body) return;
   if (message._revealedText !== undefined) {
     message._revealed = !message._revealed;
@@ -282,18 +314,19 @@ async function toggleOriginal(button, message, app) {
   }
 }
 
-async function loadOriginalText(message, app) {
+async function loadOriginalText(message: Message, app: App): Promise<string> {
   if (message._revealedText !== undefined) return message._revealedText;
   const roomId = app.state.room?.id;
-  const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/messages/${encodeURIComponent(message.id)}/content?sessionID=${encodeURIComponent(LS.sessionID)}`);
+  if (!roomId) throw new Error(app.t("revealFailed"));
+  const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/messages/${encodeURIComponent(message.id)}/content?sessionID=${encodeURIComponent(LS.sessionID)}`) as { message?: { text?: unknown } | null; text?: unknown };
   const text = typeof result?.message?.text === "string" ? result.message.text : typeof result?.text === "string" ? result.text : undefined;
   if (text === undefined) throw new Error(app.t("revealFailed"));
   message._revealedText = text;
   return text;
 }
 
-async function reedit(message, button, app) {
-  const roomId = app.state.room?.id, input = app.$("#msgInput");
+async function reedit(message: Message, button: HTMLButtonElement, app: App) {
+  const roomId = app.state.room?.id, input = app.$<Composer>("#msgInput");
   if (!roomId || !input || button.disabled || !isOwnMessage(message, app)) return;
   if (input.draftValue.trim() && !(await app.confirmAction(app.t("reeditReplaceDraft")))) return;
   button.disabled = true;
@@ -302,17 +335,18 @@ async function reedit(message, button, app) {
     if (app.state.room?.id !== roomId) return;
     input.draftValue = text;
     app.saveDraft(roomId, text);
-    app.autoGrow(input);
-    app.updateDraftCount();
-    app.updateSendState();
+    (app.autoGrow as ((editor: HTMLElement) => void) | undefined)?.(input);
+    app.updateDraftCount?.();
+    app.updateSendState?.();
     // A click is explicit intent, so focus the editor even on touch layouts.
     if (!app.focusChatComposer({ force: true })) {
       input.focus({ preventScroll: true });
       input.setCaret?.(input.value.length);
     }
   } catch (error) {
-    if (error.status === 401) app.openChatSettings();
-    app.showSendError(error.status === 401 ? "sendAuth" : "revealFailed", { message: error.message });
+    const failure = chatError(error);
+    if (failure.status === 401) app.openChatSettings();
+    app.showSendError(failure.status === 401 ? "sendAuth" : "revealFailed", { message: failure.message });
   } finally {
     button.disabled = false;
   }

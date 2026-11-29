@@ -33,7 +33,19 @@ const STATIC = [
   "/manifest.webmanifest",
 ];
 const VERSIONED = new Set(STATIC.filter((path) => path.endsWith(".css") || /^\/assets\/(?:marked|dompurify|mermaid)-/.test(path)));
-const versioned = (path) => `${path}?v=${VERSION}`;
+const versioned = (path: string) => `${path}?v=${VERSION}`;
+
+type PrecachePhase = "downloading" | "ready" | "failed";
+type PrecacheDetail = { total?: number; pending?: number; pendingPaths?: string[] };
+type MediaEntry = {
+  key: string;
+  url: string;
+  identity: string;
+  size: number;
+  usedAt: number;
+  revalidatedAt: number;
+};
+type MediaState = "hit" | "miss" | "bypass";
 
 // Recently viewed images live in their own cache: a release upgrades CACHE, but a photo
 // should survive until the person changes identity, it ages out, or the caps evict it.
@@ -49,25 +61,25 @@ self.__MEDIA_LIMITS__ = MEDIA_LIMITS;
 
 // The page owns the identity (a hash of its token and session ID); this worker only
 // partitions the cache by it. Unknown identity means network-only.
-let mediaIdentity;
-let mediaQueue = Promise.resolve();
-const queueMedia = (task) => {
+let mediaIdentity: string | null | undefined;
+let mediaQueue: Promise<unknown> = Promise.resolve();
+const queueMedia = (task: () => Promise<unknown>) => {
   const run = mediaQueue.then(task, task);
   mediaQueue = run.catch(() => {});
   return run;
 };
 
-self.addEventListener("install", (event) => {
+self.addEventListener("install", (event: Event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    const report = async (phase, detail = {}) => {
+    const report = async (phase: PrecachePhase, detail: PrecacheDetail = {}) => {
       const clients = await self.clients.matchAll({ includeUncontrolled: true });
       for (const client of clients) client.postMessage({ type: "OC_PRECACHE", phase, ...detail });
     };
     // One bad optional asset must not fail the whole release: try each twice, report
     // it as pending, then let a runtime miss fetch it. The shell and the chat module
     // graph are critical: offline start breaks without them, so they fail the install.
-    const grab = async (url) => {
+    const grab = async (url: string): Promise<Response | null> => {
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const response = await fetch(url, { cache: "no-store" });
@@ -86,7 +98,7 @@ self.addEventListener("install", (event) => {
       if (!shell) throw new Error("precache: shell unavailable");
       await cache.put(SHELL, shell).catch(() => {});
       let pending = 0;
-      const pendingPaths = [];
+      const pendingPaths: string[] = [];
       await Promise.all(targets.map(async (url) => {
         const response = await grab(url);
         if (!response) { pending += 1; pendingPaths.push(url); return; }
@@ -94,9 +106,9 @@ self.addEventListener("install", (event) => {
       }));
       // The shell is a module graph, so an offline start needs the imports too. Walk them
       // from the entry point instead of keeping a list that drifts with every new module.
-      const queue = ["/assets/chat/index.js"], seen = new Set();
+      const queue: string[] = ["/assets/chat/index.js"], seen = new Set<string>();
       while (queue.length) {
-        const url = queue.pop();
+        const url = queue.pop() as string;
         if (seen.has(url)) continue;
         seen.add(url);
         const response = await grab(url);
@@ -118,7 +130,7 @@ self.addEventListener("install", (event) => {
   })());
 });
 
-self.addEventListener("message", (event) => {
+self.addEventListener("message", (event: MessageEvent) => {
   if (event.data?.type === "SKIP_WAITING") {
     event.waitUntil(self.skipWaiting());
     return;
@@ -133,7 +145,7 @@ self.addEventListener("message", (event) => {
   else if (event.data?.type === "CLEAR_MEDIA_CACHE") event.waitUntil(clearMedia().catch(() => {}));
 });
 
-self.addEventListener("activate", (event) => {
+self.addEventListener("activate", (event: Event) => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) {
       if (key !== CACHE && key !== MEDIA_CACHE && key.startsWith("oc-chat-")) await caches.delete(key);
@@ -144,7 +156,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(pruneMedia().catch(() => {}));
 });
 
-self.addEventListener("fetch", (event) => {
+self.addEventListener("fetch", (event: SwFetchEvent) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
@@ -192,42 +204,42 @@ self.addEventListener("fetch", (event) => {
 
 // Cache Storage drops URL fragments, so the partition rides a reserved query parameter.
 // The index keeps the readable `${url}#${identity}` form.
-const mediaBodyKey = (url, identity) => `${url}${url.includes("?") ? "&" : "?"}__media_identity__=${identity}`;
-const mediaIndexKey = (url, identity) => `${url}#${identity}`;
+const mediaBodyKey = (url: string, identity: string) => `${url}${url.includes("?") ? "&" : "?"}__media_identity__=${identity}`;
+const mediaIndexKey = (url: string, identity: string) => `${url}#${identity}`;
 
-const isMediaEntry = (item) => Boolean(item)
-  && typeof item.url === "string" && typeof item.key === "string" && typeof item.identity === "string"
-  && Number.isFinite(item.size) && item.size >= 0
-  && Number.isFinite(item.usedAt) && Number.isFinite(item.revalidatedAt);
+const isMediaEntry = (item: MediaEntry | null | undefined): item is MediaEntry => Boolean(item)
+  && typeof item!.url === "string" && typeof item!.key === "string" && typeof item!.identity === "string"
+  && Number.isFinite(item!.size) && item!.size >= 0
+  && Number.isFinite(item!.usedAt) && Number.isFinite(item!.revalidatedAt);
 
-const isCacheable = (response) => response.status !== 206
+const isCacheable = (response: Response) => response.status !== 206
   && response.ok && response.type === "basic"
   && (response.headers.get("content-type") || "").startsWith("image/");
 
-const tagged = (response, state) => {
+const tagged = (response: Response, state: MediaState) => {
   const headers = new Headers(response.headers);
   headers.set("X-Media-Cache", state);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 };
 
-async function loadMediaIdentity() {
+async function loadMediaIdentity(): Promise<string | null | undefined> {
   if (mediaIdentity !== undefined) return mediaIdentity;
   mediaIdentity = null;
   try {
     const cache = await caches.open(MEDIA_CACHE);
     const response = await cache.match(MEDIA_IDENTITY);
-    const value = response ? await response.json() : null;
+    const value: { identity?: unknown } | null = response ? await response.json() : null;
     if (typeof value?.identity === "string" && IDENTITY_PATTERN.test(value.identity)) mediaIdentity = value.identity;
   } catch { /* No stored identity means network-only media. */ }
   return mediaIdentity;
 }
 
-async function saveMediaIdentity(identity) {
+async function saveMediaIdentity(identity: string): Promise<void> {
   const cache = await caches.open(MEDIA_CACHE);
   await cache.put(MEDIA_IDENTITY, new Response(JSON.stringify({ identity }), { headers: { "Content-Type": "application/json" } }));
 }
 
-async function setMediaIdentity(identity) {
+async function setMediaIdentity(identity: unknown): Promise<void> {
   if (typeof identity !== "string" || !IDENTITY_PATTERN.test(identity)) return;
   await queueMedia(async () => {
     const previous = await loadMediaIdentity();
@@ -250,7 +262,7 @@ async function clearMedia() {
   });
 }
 
-async function readIndex(cache) {
+async function readIndex(cache: Cache): Promise<MediaEntry[]> {
   const response = await cache.match(MEDIA_INDEX);
   if (!response) return [];
   try {
@@ -268,14 +280,14 @@ async function readIndex(cache) {
   }
 }
 
-const writeIndex = (cache, items) => cache.put(MEDIA_INDEX, new Response(JSON.stringify(items), { headers: { "Content-Type": "application/json" } }));
+const writeIndex = (cache: Cache, items: MediaEntry[]) => cache.put(MEDIA_INDEX, new Response(JSON.stringify(items), { headers: { "Content-Type": "application/json" } }));
 
-async function applyLimits(cache, items) {
+async function applyLimits(cache: Cache, items: MediaEntry[]) {
   const kept = [...items].sort((a, b) => a.usedAt - b.usedAt);
   let bytes = kept.reduce((sum, item) => sum + item.size, 0);
-  const evicted = [];
+  const evicted: MediaEntry[] = [];
   while (kept.length > MEDIA_LIMITS.entries || (bytes > MEDIA_LIMITS.bytes && kept.length)) {
-    const item = kept.shift();
+    const item = kept.shift() as MediaEntry;
     bytes -= item.size;
     evicted.push(item);
   }
@@ -283,7 +295,7 @@ async function applyLimits(cache, items) {
   await writeIndex(cache, kept);
 }
 
-async function storeMedia(url, identity, response) {
+async function storeMedia(url: string, identity: string, response: Response) {
   const blob = await response.blob();
   await queueMedia(async () => {
     // An identity switch queued between fetch and put must not resurrect old bytes.
@@ -299,7 +311,7 @@ async function storeMedia(url, identity, response) {
   });
 }
 
-const touchMedia = (url, identity) => queueMedia(async () => {
+const touchMedia = (url: string, identity: string) => queueMedia(async () => {
   const cache = await caches.open(MEDIA_CACHE);
   const items = await readIndex(cache);
   const item = items.find((entry) => entry.url === url && entry.identity === identity);
@@ -308,8 +320,8 @@ const touchMedia = (url, identity) => queueMedia(async () => {
   await writeIndex(cache, items);
 });
 
-const revalidating = new Set();
-function revalidateMedia(request, url, identity) {
+const revalidating = new Set<string>();
+function revalidateMedia(request: Request, url: string, identity: string): Promise<void> {
   const key = mediaIndexKey(url, identity);
   if (revalidating.has(key)) return Promise.resolve();
   revalidating.add(key);
@@ -332,7 +344,7 @@ function revalidateMedia(request, url, identity) {
   })();
 }
 
-async function pruneMedia() {
+async function pruneMedia(): Promise<void> {
   await queueMedia(async () => {
     const cache = await caches.open(MEDIA_CACHE);
     const items = await readIndex(cache);
@@ -343,7 +355,7 @@ async function pruneMedia() {
   });
 }
 
-async function mediaResponse(event) {
+async function mediaResponse(event: SwFetchEvent): Promise<Response> {
   try {
     return await serveMedia(event);
   } catch {
@@ -353,7 +365,7 @@ async function mediaResponse(event) {
   }
 }
 
-async function serveMedia(event) {
+async function serveMedia(event: SwFetchEvent): Promise<Response> {
   const request = event.request;
   const identity = await loadMediaIdentity();
   if (!identity) {

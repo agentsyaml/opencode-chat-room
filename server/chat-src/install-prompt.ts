@@ -1,18 +1,28 @@
 // A one-time install recommendation for phones. The browser prompt itself is deferred
 // until the Install button gesture; desktop, standalone, installed, and recent dissent
 // all stay silent. Local storage is optional: blocked storage falls back to this tab.
+import type { App } from "./app-types.js";
+
 const DISMISS_MS = 30 * 24 * 60 * 60 * 1000;
 const DISMISS_KEY = "chat.installDismissedAt";
 const INSTALLED_KEY = "chat.installedApp";
-const memory = new Map();
+const memory = new Map<string, string>();
 
-function read(key) {
+interface InstallPromptEvent extends Event {
+  prompt: () => Promise<{ outcome?: string } | null>;
+}
+
+function installPromptEvent(event: Event): event is InstallPromptEvent {
+  return "prompt" in event && typeof event.prompt === "function";
+}
+
+function read(key: string): string | null {
   try { return localStorage.getItem(key); } catch { /* Try the tab next. */ }
   try { return sessionStorage.getItem(key); } catch { /* Use memory. */ }
   return memory.get(key) ?? null;
 }
 
-function write(key, value) {
+function write(key: string, value: string): void {
   try { localStorage.setItem(key, value); return; } catch { /* Try the tab next. */ }
   try { sessionStorage.setItem(key, value); } catch { memory.set(key, value); }
 }
@@ -22,28 +32,29 @@ function isIos() {
 }
 
 function isStandalone() {
-  return matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  return matchMedia("(display-mode: standalone)").matches
+    || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
-export function initInstallPrompt(app) {
+export function initInstallPrompt(app: App) {
   const card = app.$("#installPrompt"), installButton = app.$("#btnInstallApp"), guideButton = app.$("#btnInstallGuide"), guide = app.$("#installGuide"), dismissButton = app.$("#btnDismissInstall");
   const rail = app.$("#railInstall"), railInstall = app.$("#btnRailInstall"), railGuide = app.$("#railInstallGuide");
   if (!card || !installButton || !guideButton || !guide || !dismissButton || !rail || !railInstall || !railGuide) return;
   const eligible = () => matchMedia("(max-width: 760px)").matches && window.isSecureContext;
   const suppressed = () => read(INSTALLED_KEY) === "1" || Number(read(DISMISS_KEY) || 0) > Date.now() - DISMISS_MS;
-  let deferred = null;
+  let deferred: InstallPromptEvent | null = null;
 
-  function hide() {
+  const hide = () => {
     const fromCard = card.contains(document.activeElement), fromRail = rail.contains(document.activeElement);
     card.hidden = true;
     rail.hidden = true;
     if (fromCard) app.$("#inName")?.focus({ preventScroll: true });
     else if (fromRail) app.$("#btnSettings")?.focus({ preventScroll: true });
-  }
+  };
 
   // The join card explains itself; the room drawer carries the same offer for people
   // who restore straight into a room and never see the join page.
-  function render(mode) {
+  const render = (mode: string | null) => {
     const visible = Boolean(mode) && eligible() && !isStandalone() && !suppressed();
     card.hidden = rail.hidden = !visible;
     if (!visible) return;
@@ -55,7 +66,7 @@ export function initInstallPrompt(app) {
   }
 
   window.addEventListener("beforeinstallprompt", (event) => {
-    if (!eligible() || isStandalone() || suppressed()) return;
+    if (!installPromptEvent(event) || !eligible() || isStandalone() || suppressed()) return;
     event.preventDefault();
     deferred = event;
     render("prompt");

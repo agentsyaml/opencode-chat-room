@@ -1,8 +1,15 @@
+import type { App, Message } from "./app-types.js";
 import { LOADED_MESSAGE_LIMIT } from "./state.js";
+
+interface HistoryPage {
+  messages?: Message[];
+  hasMore?: boolean;
+  nextBeforeSeq?: number | null;
+}
 
 // IM-style upward pagination: near the top of the thread, fetch the previous
 // history page and prepend it without moving the reader's viewport.
-export function initHistoryLoader(app) {
+export function initHistoryLoader(app: App) {
   const $ = app.$;
   let loading = false;
   const spinner = document.createElement("li");
@@ -16,12 +23,13 @@ export function initHistoryLoader(app) {
   label.textContent = app.t("loadingHistory");
   spinner.append(wheel, label);
 
-  const prependOlder = (older, thread, list) => {
+  const prependOlder = (older: Message[], thread: HTMLElement, list: HTMLElement) => {
     // The loading spinner can be the first child; only a day separator at the
     // boundary is a duplicate to drop.
-    const tailSep = list.firstElementChild?.classList.contains("day-sep") ? list.firstElementChild : null;
+    const first = list.firstElementChild;
+    const tailSep = first instanceof HTMLElement && first.classList.contains("day-sep") ? first : null;
     const fragment = document.createDocumentFragment();
-    let day = null;
+    let day: string | null = null;
     for (const message of older) {
       const messageDay = new Date(message.createdAt).toDateString();
       if (messageDay !== day) {
@@ -38,7 +46,8 @@ export function initHistoryLoader(app) {
     }
     const beforeHeight = thread.scrollHeight, beforeTop = thread.scrollTop;
     list.prepend(fragment);
-    if (tailSep?.classList.contains("day-sep") && new Date(older.at(-1).createdAt).toDateString() === tailSep.dataset.day) tailSep.remove();
+    const last = older.at(-1), tailDay = last && new Date(last.createdAt).toDateString();
+    if (tailSep?.classList.contains("day-sep") && tailDay === tailSep.dataset.day) tailSep.remove();
     app.cancelThreadScrollAnimation?.();
     thread.scrollTop = beforeTop + (thread.scrollHeight - beforeHeight);
     app.queueReceiptRefresh?.();
@@ -47,11 +56,11 @@ export function initHistoryLoader(app) {
   app.loadOlderHistory = async () => {
     const room = app.state.room, entry = room && app.state.rooms.get(room.id);
     const thread = $("#thread"), list = $("#msgList");
-    if (!room || !entry || loading) return;
+    if (!room || !entry || !thread || !list || loading) return;
     loading = true;
     const generation = app.state.pollGeneration;
     try {
-      const firstRow = list.querySelector("[data-msg-id]");
+      const firstRow = list.querySelector<HTMLElement>("[data-msg-id]");
       const cachedIndex = firstRow ? entry.room.messages.findIndex((message) => message.id === firstRow.dataset.msgId) : -1;
       if (cachedIndex > 0) {
         prependOlder(entry.room.messages.slice(Math.max(0, cachedIndex - 100), cachedIndex), thread, list);
@@ -59,7 +68,7 @@ export function initHistoryLoader(app) {
       }
       if (entry.historyComplete || entry.historyBeforeSeq == null) return;
       list.prepend(spinner);
-      const page = await app.api(`/rooms/${encodeURIComponent(room.id)}/history?beforeSeq=${entry.historyBeforeSeq}&limit=100`);
+      const page = await app.api(`/rooms/${encodeURIComponent(room.id)}/history?beforeSeq=${entry.historyBeforeSeq}&limit=100`) as HistoryPage;
       if (app.state.room?.id !== room.id || app.state.pollGeneration !== generation) return;
       const known = new Set(entry.room.messages.map((message) => message.id));
       const older = (page.messages || []).filter((message) => !known.has(message.id));

@@ -153,6 +153,8 @@ export type PendingAction =
   | { type: "join"; roomId: string; name: string }
   | { type: "create"; name: string; roomName: string; fromChat: boolean; joinPolicy: string };
 
+export type CreateRoomInput = { name?: string; roomName?: string; fromChat?: boolean; joinPolicy?: string };
+
 export interface MentionState {
   active: boolean;
   start: number;
@@ -302,7 +304,7 @@ export interface App {
   saveJoinedIds: () => void;
   saveRoomNames: () => void;
   renderFailedMessages?: () => void;
-  autoGrow?: (textarea: HTMLTextAreaElement) => void;
+  autoGrow?: (editor: HTMLElement) => void;
   updateDraftCount?: () => void;
   updateSendState?: () => void;
   renderMessages: (live?: boolean, tailLimit?: number) => { skipped: number };
@@ -334,7 +336,7 @@ export interface App {
   ensureJoinedRoom: (room: Room, name: string) => void;
   activateRoom: (roomId: string, preserveRoomListGeneration?: boolean) => void;
   joinRoom: (roomId: string, name: string) => Promise<void>;
-  createRoom: (pending?: PendingAction) => Promise<void>;
+  createRoom: (pending?: CreateRoomInput) => Promise<void>;
   setJoinBusy: (busy: boolean) => void;
   leaveRoom: (silent?: boolean) => Promise<void>;
   removeJoinedRoom: (roomId: string, options?: { leaveServer?: boolean; reason?: boolean; reconcile?: boolean }) => Promise<void>;
@@ -385,7 +387,7 @@ export interface App {
   closeCreateRoomDialog: (restore?: boolean) => void;
   showCreateRoomError: (key: string, values?: Record<string, string | number>) => void;
   hideCreateRoomError: () => void;
-  openDocPreview: (roomId: string, resource: Resource, source: string | null) => void;
+  openDocPreview: (roomId: string, resource: Resource, source: HTMLElement | null) => void;
   closeDocPreview?: (restoreFocus?: boolean) => void;
   openDiagram: (sourceSvg: SVGElement, sourceText: string) => void;
   openTokenBox: () => void;
@@ -408,7 +410,7 @@ export interface App {
   focusChatComposer: (options?: { force?: boolean }) => boolean;
   focusComposer?: () => void;
   captureReadingPosition: () => void;
-  preserveReadingLayout: (change: () => Promise<void>) => Promise<void>;
+  preserveReadingLayout: (change: () => unknown) => Promise<void>;
   restoreReadingPosition: () => void;
   loadOlderHistory?: () => Promise<void>;
   loadIntegrations: () => void;
@@ -419,7 +421,7 @@ export interface App {
   answerQuestionFromReply: (roomId: string, questionId: string, text: string) => Promise<void>;
   canRecallMessage: (message: Message) => boolean;
   applyRecall: (roomId: string, event: RecallEvent) => boolean;
-  syncLoadedHistory: (roomId: string, generation: number) => Promise<void>;
+  syncLoadedHistory: (roomId: string, generation: number) => Promise<boolean>;
   searchMessages: (query: string, scope?: string) => Promise<SearchHit[]>;
   openSearchHit: (hit: SearchHit) => Promise<boolean>;
   cancelThreadScrollAnimation?: () => void;

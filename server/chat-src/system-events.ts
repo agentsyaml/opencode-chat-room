@@ -1,9 +1,10 @@
 // Room notices are inline events: a small icon, a tinted chip, and the time.
+import type { App, Message } from "./app-types.js";
 import { iconNode } from "./icons.js";
 import { formatRelayMessage, formatSystemMessage, systemMessageKind } from "./system-messages.js";
 import { renderMarkdown, renderResourceText } from "./markdown.js";
 
-const icons = {
+const icons: Record<string, string> = {
   join: "add",
   leave: "arrow_exit",
   remove: "delete",
@@ -16,7 +17,7 @@ const icons = {
 // Notices are Markdown and switch from a pill to a card once they pass three
 // rendered lines; relays always keep the message-card shape because they carry
 // attachments.
-function markNoticeShape(row) {
+function markNoticeShape(row: HTMLElement) {
   if (row.dataset.kind === "relay") return;
   const text = row.querySelector(".sys-text");
   if (!text || !text.isConnected) return;
@@ -29,21 +30,22 @@ function bindNoticeResize() {
   if (resizeBound) return;
   resizeBound = true;
   window.addEventListener("resize", () => {
-    for (const row of document.querySelectorAll('.sys[data-kind]:not([data-kind="relay"])')) markNoticeShape(row);
+    for (const row of document.querySelectorAll<HTMLElement>('.sys[data-kind]:not([data-kind="relay"])')) markNoticeShape(row);
   }, { passive: true });
 }
 
-export function renderSystemRow(row, message, app) {
+export function renderSystemRow(row: HTMLElement, message: Message, app: App) {
   row.className = "sys";
-  row.dataset.kind = systemMessageKind(message);
+  const kind = systemMessageKind(message);
+  row.dataset.kind = kind;
   const event = document.createElement("span"), mark = document.createElement("span");
   const text = document.createElement("span"), time = document.createElement("time");
   event.className = "sys-event";
   event.setAttribute("role", "note");
   mark.className = "sys-icon";
-  mark.append(iconNode(icons[row.dataset.kind] || icons.notice, "sys-icon-glyph"));
+  mark.append(iconNode(icons[kind] || icons.notice, "sys-icon-glyph"));
   text.className = "sys-text";
-  if (row.dataset.kind === "relay") renderResourceText(text, formatRelayMessage(message, app), app);
+  if (kind === "relay") renderResourceText(text, formatRelayMessage(message, app), app);
   else renderMarkdown(text, formatSystemMessage(message, app), app);
   time.className = "sys-time";
   time.dateTime = new Date(message.createdAt).toISOString();

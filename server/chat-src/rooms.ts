@@ -3,15 +3,21 @@ import { isUnreadMessage } from "./messages.js";
 import { formatRoomPreview, setRoomPreview } from "./system-messages.js";
 import { watchRoom } from "./room-watcher.js";
 import { cacheRoomSoon, deleteCachedRoom, loadCachedRooms } from "./message-cache.js";
-import type { Room } from "./app-types.js";
+import type { App, Member, Room, RoomEntry } from "./app-types.js";
 import { renderRoomOptions } from "./room-list.js";
 import { initPanels } from "./panels.js";
 
-export function initRooms(app) {
-  const $ = app.$;
+type Composer = HTMLTextAreaElement & { draftValue: string };
+
+const statusOf = (error: unknown) => error instanceof Error && "status" in error ? error.status : undefined;
+const messageOf = (error: unknown) => error instanceof Error ? error.message : "";
+const isNetworkError = (error: unknown) => error instanceof Error && "network" in error && Boolean(error.network);
+
+export function initRooms(app: App) {
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string) => app.$<T>(selector)!;
   initPanels(app);
   let roomListGeneration = 0;
-  let autoRefresh;
+  let autoRefresh: { generation: number; promise: Promise<void> } | undefined;
   const invalidateRoomList = () => { autoRefresh = undefined; return ++roomListGeneration; };
 
   app.cacheRoomSoon = (roomId) => cacheRoomSoon(app, roomId);
@@ -30,7 +36,7 @@ export function initRooms(app) {
   app.showJoin = (refresh = true, preserveRoomListGeneration = false) => {
     if (!preserveRoomListGeneration) invalidateRoomList();
     document.documentElement.classList.remove("session-restore");
-    if (!$("#inName").value) $("#inName").value = LS.name;
+    if (!$<HTMLInputElement>("#inName").value) $<HTMLInputElement>("#inName").value = LS.name;
     $("#chatView").hidden = true;
     $("#restoreView").hidden = true;
     $("#joinView").hidden = false;
@@ -38,7 +44,7 @@ export function initRooms(app) {
     if (refresh) void app.refreshRoomList();
     // A late restore must not steal the caret from someone already typing in the join form.
     const active = document.activeElement;
-    if (!active || active === document.body || !active.closest?.("#joinView, dialog")) $("#inRoomId").focus();
+    if (!active || active === document.body || !active.closest?.("#joinView, dialog")) $<HTMLInputElement>("#inRoomId").focus();
   };
   app.showChat = () => {
     document.documentElement.classList.remove("session-restore");
@@ -47,20 +53,22 @@ export function initRooms(app) {
     $("#chatView").hidden = false;
   };
   app.renderHead = () => {
-    $("#roomName").textContent = app.state.room.name;
-    $("#roomIdShort").textContent = app.state.room.id.slice(0, 8);
-    $("#btnCopyId").title = app.t("copyRoomIdTitle", { id: app.state.room.id });
+    const room = app.state.room;
+    if (!room) return;
+    $("#roomName").textContent = room.name;
+    $("#roomIdShort").textContent = room.id.slice(0, 8);
+    $("#btnCopyId").title = app.t("copyRoomIdTitle", { id: room.id });
     $("#btnCopyId").setAttribute("aria-label", app.t("copyRoomId"));
     $("#railIdentity").textContent = app.state.myName;
     $("#profileAvatar").textContent = Array.from<string>(app.state.myName.trim())[0]?.toLocaleUpperCase() || "?";
-    const description = app.state.room.description || "";
+    const description = room.description || "";
     $("#roomDescription").textContent = description;
     $("#roomDescription").hidden = !description;
-    $("#roomPolicy").hidden = app.state.room.joinPolicy !== "approval";
+    $("#roomPolicy").hidden = room.joinPolicy !== "approval";
     // Everyone sees the settings entry; people who cannot manage the room get a
     // secondary style and an explanation. Dissolving the room stays the owner's call.
-    const owner = app.state.myName === app.state.room.ownerId;
-    const admin = owner || (app.state.room.adminIds ?? []).includes(app.state.myName);
+    const owner = app.state.myName === room.ownerId;
+    const admin = owner || (room.adminIds ?? []).includes(app.state.myName);
     $("#btnEditRoom").classList.toggle("menu-secondary", !admin);
     $("#btnDeleteRoom").hidden = !owner;
     app.updateTitle();
@@ -82,7 +90,7 @@ export function initRooms(app) {
 
   app.ensureJoinedRoom = (room, name) => {
     const existing = app.state.rooms.get(room.id);
-    const entry = existing || { unreadIds: new Map(), unreadOverflow: false, preview: "", previewAt: 0, position: 0, readTs: 0, receivedTs: room.messages.at(-1)?.createdAt ?? 0, recallVersion: 0 };
+    const entry: RoomEntry = existing || { room, name, unreadIds: new Map(), unreadOverflow: false, preview: "", previewAt: 0, position: 0, readTs: 0, receivedTs: room.messages.at(-1)?.createdAt ?? 0, recallVersion: 0 };
     entry.unreadIds ||= new Map();
     entry.unreadOverflow ||= false;
     const latest = room.messages.at(-1), savedReadTs = app.state.lastReadTs.get(room.id) ?? (typeof room.lastReadTs === "number" ? room.lastReadTs : undefined);
@@ -128,7 +136,7 @@ export function initRooms(app) {
     app.cancelThreadScrollAnimation?.();
     if (!preserveRoomListGeneration) invalidateRoomList();
     if (app.state.room) {
-      app.saveDraft(app.state.room.id, $("#msgInput").draftValue);
+      app.saveDraft(app.state.room.id, $<Composer>("#msgInput").draftValue);
       app.captureReadingPosition?.();
     }
     app.stopPolling();
@@ -148,7 +156,7 @@ export function initRooms(app) {
     // Cached history can hold thousands of messages. Render the newest window
     // first so switching stays immediate; older rows are prepended on demand.
     app.renderMessages(false, 300);
-    app.restoreReadingPosition?.(roomId);
+    app.restoreReadingPosition?.();
     app.state.readAnchorGuard = null;
     app.startPolling();
     if (entry.recallStale) {
@@ -158,9 +166,9 @@ export function initRooms(app) {
     app.renderMembers();
     $("#msgInput").contentEditable = "true";
     $("#msgInput").setAttribute("aria-disabled", "false"); $("#msgInput").tabIndex = 0;
-    $("#msgInput").draftValue = app.state.drafts.get(roomId) || ""; app.renderReplyPreview?.();
-    app.renderFailedMessages();
-    app.autoGrow($("#msgInput"));
+    $<Composer>("#msgInput").draftValue = app.state.drafts.get(roomId) || ""; app.renderReplyPreview?.();
+    app.renderFailedMessages?.();
+    app.autoGrow?.($<HTMLTextAreaElement>("#msgInput"));
     // A restored draft and late layout can resize the composer after the initial bottom
     // pin. Keep following for a few frames instead of sampling one fragile moment.
     let settleFrames = 0;
@@ -171,8 +179,8 @@ export function initRooms(app) {
       if (++settleFrames < 30) requestAnimationFrame(settleBottom);
     };
     requestAnimationFrame(settleBottom);
-    app.updateDraftCount();
-    app.updateSendState();
+    app.updateDraftCount?.();
+    app.updateSendState?.();
     app.hideSendError();
     app.updateBadge();
     app.updateJump();
@@ -196,67 +204,68 @@ export function initRooms(app) {
       const room = await app.api(`/rooms/${encodeURIComponent(roomId)}/join`, {
         method: "POST",
         body: JSON.stringify({ sessionID: LS.sessionID, participantId: name, participantName: name }),
-      });
+      }) as Room & { status?: string };
       invalidateRoomList();
       LS.name = name;
       if (room?.status === "pending") { app.showJoinPending(roomId, name); return; }
       app.enterRoom(room, name, intent);
     } catch (error) {
-      if (error.status === 401) {
+      if (statusOf(error) === 401) {
         app.state.pendingAction = { type: "join", roomId, name };
         if (app.state.room) { app.openChatSettings(); app.showSendError("sendAuth"); }
         else { app.openTokenBox(); app.showJoinError("authRetry"); }
-      } else if (error.status === 409) { app.showJoinError("joinNameTaken"); void app.refreshRoomList(); }
-      else { app.showJoinError(error.network ? "networkRetry" : "joinFailed", { message: error.message }); void app.refreshRoomList(); }
+      } else if (statusOf(error) === 409) { app.showJoinError("joinNameTaken"); void app.refreshRoomList(); }
+      else { app.showJoinError(isNetworkError(error) ? "networkRetry" : "joinFailed", { message: messageOf(error) }); void app.refreshRoomList(); }
     } finally { app.setJoinBusy(false); }
   };
 
   app.createRoom = async (pending) => {
     if (app.state.joinBusy) return;
-    const fromChat = pending?.fromChat ?? Boolean(app.state.room);
-    const name = pending?.name || (fromChat ? app.state.myName : $("#inName").value.trim()) || LS.name || app.t("guest");
-    const roomName = pending?.roomName || $(fromChat ? "#inRoomNameChat" : "#inRoomName").value.trim();
-    const joinPolicy = pending?.joinPolicy ?? ((fromChat ? $("#inApprovalRequiredChat").checked : $("#inApprovalRequired").checked) ? "approval" : "open");
+    const action = pending;
+    const fromChat = action?.fromChat ?? Boolean(app.state.room);
+    const name = action?.name || (fromChat ? app.state.myName : $<HTMLInputElement>("#inName").value.trim()) || LS.name || app.t("guest");
+    const roomName = action?.roomName || $<HTMLInputElement>(fromChat ? "#inRoomNameChat" : "#inRoomName").value.trim();
+    const joinPolicy = action?.joinPolicy ?? ((fromChat ? $<HTMLInputElement>("#inApprovalRequiredChat").checked : $<HTMLInputElement>("#inApprovalRequired").checked) ? "approval" : "open");
     if (!roomName) {
       if (!fromChat) return app.showJoinError("roomNameRequired");
-      app.showCreateRoomError("roomNameRequired"); $("#inRoomNameChat").focus(); return;
+      app.showCreateRoomError("roomNameRequired"); $<HTMLInputElement>("#inRoomNameChat").focus(); return;
     }
     const intent = ++app.state.navigationGeneration; invalidateRoomList();
     app.setJoinBusy(true);
     app.hideJoinError();
     app.state.pendingAction = null;
-    if (fromChat) { app.hideCreateRoomError(); $("#btnCreateChatRoom").disabled = true; }
+    if (fromChat) { app.hideCreateRoomError(); $<HTMLButtonElement>("#btnCreateChatRoom").disabled = true; }
     try {
       const room = await app.api("/rooms", {
         method: "POST",
         body: JSON.stringify({ name: roomName, ownerId: name, sessionID: LS.sessionID, joinPolicy }),
-      });
+      }) as Room;
       invalidateRoomList();
       LS.name = name;
-      $("#inApprovalRequired").checked = false;
-      $("#inApprovalRequiredChat").checked = false;
-      if (fromChat) { $("#inRoomNameChat").value = ""; app.closeCreateRoomDialog(false); }
+      $<HTMLInputElement>("#inApprovalRequired").checked = false;
+      $<HTMLInputElement>("#inApprovalRequiredChat").checked = false;
+      if (fromChat) { $<HTMLInputElement>("#inRoomNameChat").value = ""; app.closeCreateRoomDialog(false); }
       app.enterRoom(room, name, intent);
     } catch (error) {
-      if (error.status === 401) {
+      if (statusOf(error) === 401) {
         app.state.pendingAction = { type: "create", name, roomName, fromChat, joinPolicy };
         if (fromChat) { app.closeCreateRoomDialog(false); app.openChatSettings(); app.showSendError("sendAuth"); }
         else { app.openTokenBox(); app.showJoinError("authRetry"); }
       } else if (fromChat) {
-        if ($("#createRoomDialog")?.open) app.showCreateRoomError("createFailed", { message: error.message });
-        else app.showSendError("createFailed", { message: error.message });
+        if ($<HTMLDialogElement>("#createRoomDialog")?.open) app.showCreateRoomError("createFailed", { message: messageOf(error) });
+        else app.showSendError("createFailed", { message: messageOf(error) });
         void app.refreshRoomList();
-      } else { app.showJoinError("createFailed", { message: error.message }); void app.refreshRoomList(); }
+      } else { app.showJoinError("createFailed", { message: messageOf(error) }); void app.refreshRoomList(); }
     } finally {
       app.setJoinBusy(false);
-      $("#btnCreateChatRoom").disabled = false;
+      $<HTMLButtonElement>("#btnCreateChatRoom").disabled = false;
     }
   };
 
   app.setJoinBusy = (busy) => {
     app.state.joinBusy = busy;
-    $("#btnJoin").disabled = busy;
-    $("#btnCreate").disabled = busy;
+    $<HTMLButtonElement>("#btnJoin").disabled = busy;
+    $<HTMLButtonElement>("#btnCreate").disabled = busy;
   };
 
   app.leaveRoom = async (silent = false) => {
@@ -273,7 +282,7 @@ export function initRooms(app) {
     app.disposeRoomAttachments?.(roomId);
     if (active) {
       app.state.navigationGeneration++;
-      app.saveDraft(roomId, $("#msgInput").draftValue);
+      app.saveDraft(roomId, $<Composer>("#msgInput").draftValue);
       app.captureReadingPosition?.();
       app.stopPolling();
       app.closeMention();
@@ -286,7 +295,7 @@ export function initRooms(app) {
       $("#msgList").textContent = "";
       $("#msgInput").contentEditable = "false";
       $("#msgInput").setAttribute("aria-disabled", "true"); $("#msgInput").tabIndex = -1;
-      $("#btnSend").disabled = true;
+      $<HTMLButtonElement>("#btnSend").disabled = true;
     }
     app.state.rooms.delete(roomId);
     app.state.availableRooms = (app.state.availableRooms || []).filter((room) => room.id !== roomId);
@@ -340,10 +349,10 @@ export function initRooms(app) {
     return promise;
   };
 
-  async function loadRoomList(generation) {
+  async function loadRoomList(generation: number) {
     const empty = $("#roomListEmpty"), chatEmpty = $("#roomListChatEmpty");
     try {
-      const rooms = await app.api(`/rooms?sessionID=${encodeURIComponent(LS.sessionID)}`);
+      const rooms = await app.api(`/rooms?sessionID=${encodeURIComponent(LS.sessionID)}`) as Room[];
       if (generation !== roomListGeneration) return;
       app.state.restoreRetry = false;
       app.state.availableRooms = rooms;
@@ -359,7 +368,7 @@ export function initRooms(app) {
       chatEmpty.hidden = rooms.length > 0;
     } catch (error) {
       if (generation !== roomListGeneration) return;
-      if (error.status === 401) {
+      if (statusOf(error) === 401) {
         if (!app.state.room && !app.state.restored) { app.showJoin(false); app.openTokenBox(); app.showJoinError("authRetry"); }
         else app.state.room ? app.openChatSettings() : app.openTokenBox();
       }
@@ -372,7 +381,7 @@ export function initRooms(app) {
       }
       if (!app.state.restored) {
         app.state.restoreRetry = true;
-        app.state.restorePending = new Set([...app.state.joinedIds, LS.roomId].filter(Boolean));
+        app.state.restorePending = new Set([...app.state.joinedIds, LS.roomId].filter((id): id is string => Boolean(id)));
         app.startRoomWatcher();
       }
     }
@@ -385,16 +394,16 @@ export function initRooms(app) {
     try {
     const activeId = LS.roomId;
     const directIds = rooms.filter((room) => room.kind === "direct" && room.directSessionIDs?.includes(LS.sessionID)).map((room) => room.id);
-    const candidates = [...new Set([activeId, ...rooms.filter((room) => room.joined).map((room) => room.id), ...app.state.joinedIds, ...directIds].filter(Boolean))];
-    const valid = new Set();
-    const unresolved = new Set();
+    const candidates = [...new Set([activeId, ...rooms.filter((room) => room.joined).map((room) => room.id), ...app.state.joinedIds, ...directIds].filter((id): id is string => Boolean(id)))];
+    const valid = new Set<string>();
+    const unresolved = new Set<string>();
     let authFailed = false;
     await bounded(candidates, 3, async (roomId) => {
       if (generation !== roomListGeneration) return;
       try {
-        const room = rooms.find((item) => item.id === roomId) || await app.api(`/rooms/${encodeURIComponent(roomId)}`);
+        const room = rooms.find((item) => item.id === roomId) || await app.api(`/rooms/${encodeURIComponent(roomId)}`) as Room;
         if (generation !== roomListGeneration) return;
-        const members = await app.api(`/rooms/${encodeURIComponent(roomId)}/members`);
+        const members = await app.api(`/rooms/${encodeURIComponent(roomId)}/members`) as Member[];
         if (generation !== roomListGeneration) return;
         const me = members.find((member) => member.sessionID === LS.sessionID);
         if (!me) return;
@@ -402,10 +411,10 @@ export function initRooms(app) {
         app.ensureJoinedRoom(room, me.name);
       } catch (error) {
         if (generation !== roomListGeneration) return;
-        if (error.status !== 404) {
+        if (statusOf(error) !== 404) {
           unresolved.add(roomId);
-          if (error.status === 401) authFailed = true;
-          if (error.status === 401) app.state.room ? app.openChatSettings() : app.openTokenBox();
+          if (statusOf(error) === 401) authFailed = true;
+          if (statusOf(error) === 401) app.state.room ? app.openChatSettings() : app.openTokenBox();
         }
       }
     });
@@ -435,19 +444,19 @@ export function initRooms(app) {
     await bounded(candidates, 3, async (room) => {
       if (generation !== roomListGeneration) return;
       try {
-        const members = await app.api(`/rooms/${encodeURIComponent(room.id)}/members`);
+        const members = await app.api(`/rooms/${encodeURIComponent(room.id)}/members`) as Member[];
         if (generation !== roomListGeneration) return;
         const me = members.find((member) => member.sessionID === LS.sessionID);
         if (me) app.ensureJoinedRoom(room, me.name);
       } catch (error) {
         if (generation !== roomListGeneration) return;
-        if (error.status !== 404) {
-          app.state.restorePending ||= new Set();
+        if (statusOf(error) !== 404) {
+          app.state.restorePending ||= new Set<string>();
           app.state.restorePending.add(room.id);
           app.state.joinedIds.add(room.id);
           app.saveJoinedIds();
           app.state.restored = false;
-          if (error.status === 401) app.state.room ? app.openChatSettings() : app.openTokenBox();
+          if (statusOf(error) === 401) app.state.room ? app.openChatSettings() : app.openTokenBox();
         }
       }
     });
@@ -468,19 +477,20 @@ export function initRooms(app) {
       app.clearDraft(room.id);
       app.clearPosition(room.id);
       app.saveFailedMessages(room.id, []);
-    } catch (error) { app.showSendError("sendFailed", { message: error.message }); }
+    } catch (error) { app.showSendError("sendFailed", { message: messageOf(error) }); }
   };
 
   app.copyRoomId = async () => {
-    const button = $("#btnCopyId");
+    const button = $<HTMLButtonElement & { _copiedTimer?: number }>("#btnCopyId");
+    const roomId = app.state.room!.id;
     try {
-      await navigator.clipboard.writeText(app.state.room.id);
+      await navigator.clipboard.writeText(roomId);
       // Swap a class so the ID span survives; flash() would overwrite the whole
       // button and then restore it to "undefined" (the button has no data-i18n).
       clearTimeout(button._copiedTimer);
       button.classList.add("copied");
       button._copiedTimer = setTimeout(() => button.classList.remove("copied"), 1200);
-    } catch { app.showSendError("copyFailed", { id: app.state.room.id }); }
+    } catch { app.showSendError("copyFailed", { id: roomId }); }
   };
 
   app.autoJoin = async () => {
@@ -495,7 +505,7 @@ export function initRooms(app) {
   };
 }
 
-async function bounded(items, limit, action) {
+async function bounded<T>(items: T[], limit: number, action: (item: T) => void | Promise<void>) {
   let cursor = 0;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (cursor < items.length) await action(items[cursor++]);
@@ -504,7 +514,7 @@ async function bounded(items, limit, action) {
 
 
 
-function syncCachedRooms(rooms, app) {
+function syncCachedRooms(rooms: Room[], app: App) {
   const remote = new Map<string, Room>((rooms as Room[]).map((room) => [room.id, room] as [string, Room]));
   for (const [roomId, entry] of app.state.rooms) {
     const fresh = remote.get(roomId);

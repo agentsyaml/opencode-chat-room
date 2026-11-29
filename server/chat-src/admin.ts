@@ -1,5 +1,6 @@
 import { LS } from "./state.js";
 import { isRoomAdmin } from "./admin-badge.js";
+import type { App, Room } from "./app-types.js";
 
 interface RegistryAgent {
   name: string;
@@ -10,26 +11,42 @@ interface RegistryAgent {
   host?: string;
 }
 
+type AgentEntry = RegistryAgent & { sessionID: string };
+interface RoomUpdate {
+  name?: string;
+  description?: string;
+  joinPolicy?: string;
+  adminSessionID?: string | null;
+  ownerId?: string;
+  adminIds?: string[];
+  successorId?: string | null;
+  openQuestions?: number;
+}
+
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+
 // Owners and delegated humans manage settings; the agent designation comes from
 // the room payload and room owners manage it here instead of an operator token.
-export function initAdmin(app) {
-  const $ = app.$, dialog = $("#editRoomDialog");
-  let agents = [], people = [], generation = 0, agentsReady = false, rosterReady = false, opener = null;
-  const tabs = [...dialog.querySelectorAll('[role="tab"]')];
+export function initAdmin(app: App) {
+  // The chat shell owns these ids for the page lifetime.
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => app.$<T>(selector) as T;
+  const dialog = $<HTMLDialogElement>("#editRoomDialog");
+  let agents: AgentEntry[] = [], people: RegistryAgent[] = [], generation = 0, agentsReady = false, rosterReady = false, opener: HTMLElement | null = null;
+  const tabs = [...dialog.querySelectorAll<HTMLElement>('[role="tab"]')];
 
   // One tab stop for the visible tabs; arrow keys move selection like a native tab widget.
-  const activateTab = (name, { focus = false } = {}) => {
+  const activateTab = (name: string | undefined, { focus = false }: { focus?: boolean } = {}) => {
     for (const tab of tabs) {
       const selected = tab.dataset.editRoomTab === name;
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
-      const panel = document.getElementById(tab.getAttribute("aria-controls"));
+      const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
       if (panel) panel.hidden = !selected;
       if (selected && focus) tab.focus();
     }
   };
-  const onTabKey = (event) => {
-    const items = tabs.filter((tab) => !tab.hidden), index = items.indexOf(event.target);
+  const onTabKey = (event: KeyboardEvent) => {
+    const items = tabs.filter((tab) => !tab.hidden), index = event.target instanceof HTMLElement ? items.indexOf(event.target) : -1;
     if (index < 0) return;
     const step = event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : 0;
     const target = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : step ? (index + step + items.length) % items.length : -1;
@@ -43,16 +60,16 @@ export function initAdmin(app) {
   }
 
   // Only people can own a room: agents carry a protocol, a host, or a receiver binding.
-  const isPerson = (entry) => Boolean(entry?.name) && !entry.protocol && !entry.host && !entry.receiverOwnerID;
-  function renderOwnerOptions(room) {
-    const select = $("#editRoomOwner");
+  const isPerson = (entry: RegistryAgent) => Boolean(entry?.name) && !entry.protocol && !entry.host && !entry.receiverOwnerID;
+  function renderOwnerOptions(room: Room) {
+    const select = $<HTMLSelectElement>("#editRoomOwner");
     const names = [...new Set(people.map((person) => person.name))];
     if (room.ownerId && !names.includes(room.ownerId)) names.unshift(room.ownerId);
     select.replaceChildren(...names.map((name) => new Option(name, name)));
     select.value = room.ownerId || names[0] || "";
   }
 
-  function renderAdminIds(room) {
+  function renderAdminIds(room: Room) {
     const list = $("#editRoomAdminIds"), chosen = new Set(room.adminIds ?? []);
     const names = [...new Set(people.map((person) => person.name))].filter((name) => name !== room.ownerId);
     list.replaceChildren();
@@ -64,38 +81,38 @@ export function initAdmin(app) {
     $("#editRoomAdminIdsEmpty").hidden = names.length > 0;
   }
 
-  function renderSuccessorOptions(room) {
-    const select = $("#editRoomSuccessor");
+  function renderSuccessorOptions(room: Room) {
+    const select = $<HTMLSelectElement>("#editRoomSuccessor");
     const names = [...new Set(people.map((person) => person.name))].filter((name) => name !== room.ownerId);
     select.replaceChildren(new Option(app.t("successorNone"), ""), ...names.map((name) => new Option(name, name)));
-    select.value = names.includes(room.successorId) ? room.successorId : "";
+    select.value = room.successorId && names.includes(room.successorId) ? room.successorId : "";
   }
 
-  async function loadAgents(gen) {
+  async function loadAgents(gen: number) {
     const room = app.state.room; if (!room) return;
-    const select = $("#editRoomAdmin");
+    const select = $<HTMLSelectElement>("#editRoomAdmin");
     select.replaceChildren(new Option(app.t("noAdminAgent"), ""));
     agentsReady = false;
     try {
-      const registry = await app.api(`/rooms/${encodeURIComponent(room.id)}/registry`);
+      const registry = await app.api(`/rooms/${encodeURIComponent(room.id)}/registry`) as Record<string, RegistryAgent>;
       if (gen !== generation || !dialog.open) return;
-      agents = Object.entries(registry as Record<string, RegistryAgent>).map(([sessionID, value]) => ({ sessionID, ...value }))
+      agents = Object.entries(registry).map(([sessionID, value]) => ({ sessionID, ...value }))
         .filter((agent) => agent.membershipID && (agent.protocol === "v1" || agent.protocol === "v2" || agent.receiverOwnerID || agent.host));
       for (const agent of agents) select.append(new Option(agent.name, agent.sessionID));
-      select.value = agents.some((agent) => agent.sessionID === room.adminSessionID) ? room.adminSessionID : "";
+      select.value = agents.some((agent) => agent.sessionID === room.adminSessionID) ? room.adminSessionID ?? "" : "";
       people = Object.values(registry).filter(isPerson);
       renderOwnerOptions(room);
       renderAdminIds(room);
       renderSuccessorOptions(room);
       agentsReady = true; rosterReady = true;
-    } catch (error) { if (gen === generation) $("#editRoomStatus").textContent = error.message; }
+    } catch (error) { if (gen === generation) $("#editRoomStatus").textContent = errorMessage(error); }
   }
 
   function open() {
     const room = app.state.room; if (!room) return;
-    $("#editRoomName").value = room.name;
-    $("#editRoomDescription").value = room.description || "";
-    $("#editRoomJoinPolicy").checked = room.joinPolicy === "approval";
+    $<HTMLInputElement>("#editRoomName").value = room.name;
+    $<HTMLInputElement>("#editRoomDescription").value = room.description || "";
+    $<HTMLInputElement>("#editRoomJoinPolicy").checked = room.joinPolicy === "approval";
     $("#editRoomStatus").textContent = "";
     people = []; agentsReady = false; rosterReady = false;
     renderOwnerOptions(room);
@@ -112,13 +129,13 @@ export function initAdmin(app) {
     const active = document.activeElement;
     opener = active instanceof HTMLElement && active.getClientRects().length ? active : $("#btnRoomOptions");
     dialog.showModal();
-    $("#editRoomName").focus();
+    $<HTMLInputElement>("#editRoomName").focus();
     void loadAgents(++generation);
   }
 
-  const isOwner = () => Boolean(app.state.room) && app.state.myName === app.state.room.ownerId;
+  const isOwner = () => Boolean(app.state.room) && app.state.myName === app.state.room?.ownerId;
 
-  const ownerDialog = $("#ownerOnlyDialog");
+  const ownerDialog = $<HTMLDialogElement>("#ownerOnlyDialog");
   // The entry never disappears: a member who is neither owner nor admin gets a plain explanation.
   function showOwnerOnly() {
     app.setText($("#ownerOnlyNote"), "roomOwnerOnlyNote", { owner: app.state.room?.ownerId || "" });
@@ -141,23 +158,23 @@ export function initAdmin(app) {
   $("#editRoomForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     const room = app.state.room; if (!room) return;
-    const name = $("#editRoomName").value.trim();
+    const name = $<HTMLInputElement>("#editRoomName").value.trim();
     if (!name) { $("#editRoomStatus").textContent = app.t("roomNameRequired"); return; }
     // Until the registry loads, empty rosters are placeholders, not revocations.
-    const owner = isOwner(), nextOwner = $("#editRoomOwner").value;
-    const checkedAdmins = [...$("#editRoomAdminIds").querySelectorAll("input:checked")].map((input) => input.value);
-    const joinPolicy = $("#editRoomJoinPolicy").checked ? "approval" : "open";
+    const owner = isOwner(), nextOwner = $<HTMLSelectElement>("#editRoomOwner").value;
+    const checkedAdmins = [...$("#editRoomAdminIds").querySelectorAll<HTMLInputElement>("input:checked")].map((input) => input.value);
+    const joinPolicy = $<HTMLInputElement>("#editRoomJoinPolicy").checked ? "approval" : "open";
     if (joinPolicy !== (room.joinPolicy ?? "open") && joinPolicy === "open" && !(await app.confirmAction(app.t("joinPolicyOpenConfirm")))) return;
     const body = {
-      sessionID: LS.sessionID, name, description: $("#editRoomDescription").value.trim(),
+      sessionID: LS.sessionID, name, description: $<HTMLInputElement>("#editRoomDescription").value.trim(),
       ...(joinPolicy !== (room.joinPolicy ?? "open") ? { joinPolicy } : {}),
-      ...(owner && agentsReady ? { adminSessionID: $("#editRoomAdmin").value || null } : {}),
+      ...(owner && agentsReady ? { adminSessionID: $<HTMLSelectElement>("#editRoomAdmin").value || null } : {}),
       ...(owner && nextOwner && nextOwner !== room.ownerId ? { ownerId: nextOwner } : {}),
-      ...(rosterReady ? { adminIds: checkedAdmins, successorId: $("#editRoomSuccessor").value || null } : {}),
+      ...(rosterReady ? { adminIds: checkedAdmins, successorId: $<HTMLSelectElement>("#editRoomSuccessor").value || null } : {}),
     };
-    const button = event.submitter; if (button) button.disabled = true;
+    const button = event.submitter instanceof HTMLButtonElement ? event.submitter : null; if (button) button.disabled = true;
     try {
-      const updated = await app.api(`/rooms/${encodeURIComponent(room.id)}`, { method: "PATCH", body: JSON.stringify(body) });
+      const updated = await app.api(`/rooms/${encodeURIComponent(room.id)}`, { method: "PATCH", body: JSON.stringify(body) }) as RoomUpdate;
       const meta = { name: updated.name, description: updated.description, joinPolicy: updated.joinPolicy ?? "open", adminSessionID: updated.adminSessionID, ownerId: updated.ownerId, adminIds: updated.adminIds ?? [], successorId: updated.successorId ?? null, openQuestions: updated.openQuestions };
       const entry = app.state.rooms.get(room.id);
       if (entry) { Object.assign(entry.room, meta); app.state.room = entry.room; }
@@ -172,7 +189,7 @@ export function initAdmin(app) {
       else app.clearJoinRequests?.();
       app.cacheRoomSoon?.(room.id);
       dialog.close();
-    } catch (error) { $("#editRoomStatus").textContent = error.message; }
+    } catch (error) { $("#editRoomStatus").textContent = errorMessage(error); }
     finally { if (button) button.disabled = false; }
   });
 }

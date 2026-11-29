@@ -1,13 +1,47 @@
 // Lazy Monaco wrapper for one integration rules section. The textarea stays in the
 // page as the no-JS and failed-download fallback, so this module never imports Monaco.
+import type { App } from "./app-types.js";
+
 const BUNDLE_URL = "/assets/monaco/integration-rules.js";
 const STYLES_URL = "/assets/monaco/integration-rules.css";
-let bundlePromise = null;
 
-function loadBundle() {
+interface RuleIssue { line: number; column?: number; path?: string; message: string }
+interface RuleResult { text: string; errors: RuleIssue[] }
+interface RuleEditor {
+  validate(): RuleResult;
+  setValue(value: unknown): void;
+  getFormat(): string;
+  setFormat(format: "yaml" | "json"): void;
+  setReadOnly(readOnly: boolean): void;
+  reveal(line: number, column?: number): void;
+  setAccounts(accounts: unknown): void;
+  dispose(): void;
+}
+interface RuleEditorOptions {
+  kind: string;
+  editor: string;
+  textarea: string;
+  fallback: string;
+  error: string;
+  errors: string;
+  formats: string;
+  getValue(): unknown;
+  getAccounts(): unknown;
+}
+interface RuleEditorModule { createIntegrationRulesEditor(options: {
+  kind: string;
+  container: HTMLElement;
+  value: unknown;
+  accounts: unknown;
+  onChange: (result: RuleResult) => void;
+}): RuleEditor }
+
+let bundlePromise: Promise<RuleEditorModule> | null = null;
+
+function loadBundle(): Promise<RuleEditorModule> {
   if (!bundlePromise) {
     bundlePromise = import(BUNDLE_URL)
-      .then((module) => {
+      .then((module: RuleEditorModule) => {
         if (!document.querySelector("link[data-integration-rules-editor]")) {
           const link = document.createElement("link");
           link.rel = "stylesheet";
@@ -26,32 +60,32 @@ function loadBundle() {
   return bundlePromise;
 }
 
-export function initIntegrationEditor(app, options) {
-  const host = app.$(options.editor);
-  const textarea = app.$(options.textarea);
-  const fallback = app.$(options.fallback);
-  const error = app.$(options.error);
-  const errorList = app.$(options.errors);
-  const formatGroup = app.$(options.formats);
-  let controller = null, loading = null, failed = false, editable = true;
+export function initIntegrationEditor(app: App, options: RuleEditorOptions) {
+  const host = app.$<HTMLElement>(options.editor);
+  const textarea = app.$<HTMLTextAreaElement>(options.textarea);
+  const fallback = app.$<HTMLElement>(options.fallback);
+  const error = app.$<HTMLElement>(options.error);
+  const errorList = app.$<HTMLElement>(options.errors);
+  const formatGroup = app.$<HTMLElement>(options.formats);
+  let controller: RuleEditor | null = null, loading: Promise<void> | null = null, failed = false, editable = true;
 
   if (formatGroup) formatGroup.hidden = true;
 
   const applyEditable = () => {
     host?.setAttribute("data-read-only", String(!editable));
     if (textarea) textarea.readOnly = !editable;
-    for (const button of formatGroup?.querySelectorAll("[data-format]") || []) button.disabled = !editable;
+    for (const button of formatGroup?.querySelectorAll<HTMLButtonElement>("[data-format]") || []) button.disabled = !editable;
     controller?.setReadOnly(!editable);
   };
 
   const updateFormatButtons = () => {
     const active = controller?.getFormat() || "yaml";
-    for (const button of formatGroup?.querySelectorAll("[data-format]") || []) {
+    for (const button of formatGroup?.querySelectorAll<HTMLButtonElement>("[data-format]") || []) {
       button.setAttribute("aria-pressed", String(button.dataset.format === active));
     }
   };
 
-  const render = (result) => {
+  const render = (result: RuleResult) => {
     if (textarea) textarea.value = result.text;
     host?.setAttribute("data-error-count", String(result.errors.length));
     host?.setAttribute("aria-invalid", String(result.errors.length > 0));
@@ -132,7 +166,7 @@ export function initIntegrationEditor(app, options) {
     return { editor: false, text: textarea?.value || "", errors: [] };
   };
 
-  for (const button of formatGroup?.querySelectorAll("[data-format]") || []) {
+  for (const button of formatGroup?.querySelectorAll<HTMLButtonElement>("[data-format]") || []) {
     button.addEventListener("click", () => {
       if (!controller || !editable) return;
       controller.setFormat(button.dataset.format === "yaml" ? "yaml" : "json");
@@ -145,14 +179,14 @@ export function initIntegrationEditor(app, options) {
     ensure,
     refresh,
     current,
-    showMessage: (message) => {
+    showMessage: (message: string) => {
       if (!error) return;
       error.textContent = message;
       error.hidden = false;
       if (errorList) { errorList.hidden = true; errorList.textContent = ""; }
     },
-    setAccounts: (accounts) => controller?.setAccounts(accounts),
-    setEditable: (next) => {
+    setAccounts: (accounts: unknown) => controller?.setAccounts(accounts),
+    setEditable: (next: boolean) => {
       editable = next !== false;
       applyEditable();
     },

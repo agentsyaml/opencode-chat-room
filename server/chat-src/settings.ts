@@ -1,40 +1,43 @@
 // Browser settings shared by the join page and the chat: language, theme, window frame, and the optional token.
+import type { App } from "./app-types.js";
+
 export const THEMES = ["system", "light", "dark", "forest", "sand", "custom"];
 const DEFAULT_CUSTOM_THEME = "#22695c";
-const validColor = (value) => /^#[0-9a-f]{6}$/i.test(value) ? value : DEFAULT_CUSTOM_THEME;
+const validColor = (value: string): string => /^#[0-9a-f]{6}$/i.test(value) ? value : DEFAULT_CUSTOM_THEME;
 // Relative luminance, so a dark choice gets the dark palette instead of dark text on it.
-const isDarkColor = (color) => {
-  const channels = color.slice(1).match(/../g).map((part) => {
+const isDarkColor = (color: string): boolean => {
+  const channels = (color.slice(1).match(/../g) || []).map((part) => {
     const value = parseInt(part, 16) / 255;
     return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2] < 0.4;
 };
 
-export function initSettings(app) {
+export function initSettings(app: App) {
   const $ = app.$;
-  const dialog = $("#chatSettings");
+  const dialog = $<HTMLDialogElement>("#chatSettings");
   if (!dialog) return;
-  const tokenInput = $("#inTokenChat"), tokenHint = $("#tokenHint");
-  const contentInput = $("#inContentTransition");
-  const pageInput = $("#inPageStep"), pageValue = $("#pageStepValue");
-  const frameSelect = $("#inWindowFrame");
-  const panelInputs = [...dialog.querySelectorAll("[data-panel-mode]")];
+  const tokenInput = $<HTMLInputElement>("#inTokenChat"), tokenHint = $("#tokenHint");
+  if (!tokenInput) return;
+  const contentInput = $<HTMLInputElement>("#inContentTransition");
+  const pageInput = $<HTMLInputElement>("#inPageStep"), pageValue = $("#pageStepValue");
+  const frameSelect = $<HTMLSelectElement>("#inWindowFrame");
+  const panelInputs = [...dialog.querySelectorAll<HTMLSelectElement>("[data-panel-mode]")];
   if (document.body.dataset.integrationsAdmin !== "true") {
     $("#settingsTabIntegrations")?.remove();
     $("#settingsPanelIntegrations")?.remove();
   }
-  const tabs = [...dialog.querySelectorAll('[role="tab"]')];
-  const customColorInput = $("#inCustomThemeColor");
+  const tabs = [...dialog.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const customColorInput = $<HTMLInputElement>("#inCustomThemeColor");
   const scheme = matchMedia("(prefers-color-scheme: dark)");
-  let opener = null;
+  let opener: HTMLElement | null = null;
   let customFrame = 0;
   let customPersistTimer = 0;
   let pendingCustomColor = "";
   const CUSTOM_COLOR_PERSIST_DELAY = 300;
 
   const customColor = () => validColor(app.LS.customTheme);
-  const paintCustomColor = (color) => {
+  const paintCustomColor = (color: string) => {
     document.documentElement.style.setProperty("--custom-bg", color);
     document.documentElement.dataset.customDark = String(isDarkColor(color));
     if (customColorInput) customColorInput.value = color;
@@ -52,7 +55,7 @@ export function initSettings(app) {
     customPersistTimer = 0;
     pendingCustomColor = "";
   };
-  const scheduleCustomPaint = (color) => {
+  const scheduleCustomPaint = (color: string) => {
     pendingCustomColor = color;
     if (customFrame) return;
     customFrame = requestAnimationFrame(() => {
@@ -60,7 +63,7 @@ export function initSettings(app) {
       paintCustomColor(pendingCustomColor);
     });
   };
-  const commitCustomColor = (color) => {
+  const commitCustomColor = (color: string) => {
     clearCustomSchedules();
     app.LS.customTheme = color;
     if (document.documentElement.dataset.theme === "custom") {
@@ -77,13 +80,13 @@ export function initSettings(app) {
   };
   const syncThemeInputs = () => {
     const stored = THEMES.includes(app.LS.theme) ? app.LS.theme : "system";
-    for (const input of dialog.querySelectorAll('input[name="theme"]')) input.checked = input.value === stored;
+    for (const input of dialog.querySelectorAll<HTMLInputElement>('input[name="theme"]')) input.checked = input.value === stored;
     if (customColorInput) customColorInput.value = customColor();
   };
   const syncPanelInputs = () => {
-    for (const select of panelInputs) select.value = app.panelMode(select.dataset.panelMode);
+    for (const select of panelInputs) select.value = app.panelMode(select.dataset.panelMode || "");
   };
-  const applyTheme = (value, persist) => {
+  const applyTheme = (value: string, persist: boolean) => {
     clearCustomSchedules();
     const theme = THEMES.includes(value) ? value : "system";
     syncCustomColor();
@@ -96,7 +99,7 @@ export function initSettings(app) {
   app.settingsOpen = () => dialog.open;
 
   const framePreference = () => app.LS.windowFrame === "borderless" ? "borderless" : "framed";
-  const applyWindowFrame = (mode, persist) => {
+  const applyWindowFrame = (mode: "framed" | "borderless", persist: boolean) => {
     const preference = mode === "borderless" ? "borderless" : "framed";
     document.documentElement.dataset.windowFrame = preference;
     if (frameSelect) frameSelect.value = preference;
@@ -106,19 +109,19 @@ export function initSettings(app) {
   app.setWindowFrame = (value) => applyWindowFrame(value, true);
 
   // One tab stop for the whole tablist; arrow keys move selection like a native tab widget.
-  const activateTab = (name, { focus = false } = {}) => {
+  const activateTab = (name: string | undefined, { focus = false }: { focus?: boolean } = {}) => {
     for (const tab of tabs) {
       const selected = tab.dataset.settingsTab === name;
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
-      const panel = document.getElementById(tab.getAttribute("aria-controls"));
+      const panel = document.getElementById(tab.getAttribute("aria-controls") || "");
       if (panel) panel.hidden = !selected;
       if (selected && focus) tab.focus();
     }
     if (name === "integrations") app.loadIntegrations?.();
   };
-  const onTabKey = (event) => {
-    const index = tabs.indexOf(event.target);
+  const onTabKey = (event: KeyboardEvent) => {
+    const index = event.target instanceof HTMLElement ? tabs.indexOf(event.target) : -1;
     if (index < 0) return;
     const step = event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : 0;
     const target = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : step ? (index + step + tabs.length) % tabs.length : -1;
@@ -131,7 +134,7 @@ export function initSettings(app) {
     tab.addEventListener("keydown", onTabKey);
   }
 
-  const open = ({ token = false } = {}) => {
+  const open = ({ token = false }: { token?: boolean } = {}) => {
     app.closePanels?.();
     syncThemeInputs();
     syncPanelInputs();
@@ -166,7 +169,7 @@ export function initSettings(app) {
   $("#btnCloseSettings")?.addEventListener("click", close);
   dialog.addEventListener("cancel", () => opener?.setAttribute("aria-expanded", "false"));
   pageInput?.addEventListener("input", () => {
-    app.LS.pageStep = pageInput.value;
+    app.LS.pageStep = Number(pageInput.value);
     pageInput.value = String(app.LS.pageStep);
     if (pageValue) pageValue.textContent = `${app.LS.pageStep}%`;
   });
@@ -185,13 +188,13 @@ export function initSettings(app) {
   });
   dialog.addEventListener("change", (event) => {
     if (event.target instanceof HTMLInputElement && event.target.name === "theme") app.setTheme(event.target.value);
-    if (event.target === frameSelect) app.setWindowFrame(frameSelect.value);
+    if (frameSelect && event.target === frameSelect) app.setWindowFrame(frameSelect.value === "borderless" ? "borderless" : "framed");
     if (event.target instanceof HTMLSelectElement && event.target.dataset.panelMode) {
-      app.setPanelMode(event.target.dataset.panelMode, event.target.value);
+      app.setPanelMode(event.target.dataset.panelMode, event.target.value as "dialog" | "pane");
     }
-    if (event.target === contentInput) app.LS.contentTransition = contentInput.checked;
-    if (event.target === pageInput) {
-      app.LS.pageStep = pageInput.value;
+    if (contentInput && event.target === contentInput) app.LS.contentTransition = contentInput.checked;
+    if (pageInput && event.target === pageInput) {
+      app.LS.pageStep = Number(pageInput.value);
       pageInput.value = String(app.LS.pageStep);
       if (pageValue) pageValue.textContent = `${app.LS.pageStep}%`;
     }

@@ -1,7 +1,7 @@
 const SPRITE = "/assets/fluent-icons.svg";
 
 // Fluent icons are one local sprite; the class carries size and currentColor fill.
-export function iconNode(name, className = "") {
+export function iconNode(name: string, className = ""): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", `fluent-icon${className ? ` ${className}` : ""}`);
   svg.setAttribute("aria-hidden", "true");
@@ -12,4 +12,4 @@ export function iconNode(name, className = "") {
   return svg;
 }
 
-export const icon = (name, className = "") => iconNode(name, className).outerHTML;
+export const icon = (name: string, className = ""): string => iconNode(name, className).outerHTML;
