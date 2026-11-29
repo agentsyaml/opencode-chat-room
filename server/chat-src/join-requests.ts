@@ -1,23 +1,36 @@
+import type { App } from "./app-types.js";
 import { LS } from "./state.js";
 import { isRoomAdmin } from "./admin-badge.js";
 
+interface JoinRequest { sessionID: string; name: string; isAgent?: boolean; createdAt?: number }
+interface PendingJoin { roomId: string; name: string; status: string; timer: number; generation: number; checking: boolean; cancelling: boolean }
+
+const isJoinRequest = (value: unknown): value is JoinRequest => typeof value === "object" && value !== null
+  && "sessionID" in value && typeof value.sessionID === "string" && value.sessionID.length > 0
+  && "name" in value && typeof value.name === "string";
+const statusOf = (error: unknown) => error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : 0;
+
 // Pending join state is browser-local; the server remains authoritative.
-export function initJoinRequests(app) {
-  const $ = app.$;
+export function initJoinRequests(app: App) {
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => {
+    const element = app.$<T>(selector);
+    if (!element) throw new Error(`Missing element: ${selector}`);
+    return element;
+  };
   const pendingIds = (app.state.pendingJoinIds ??= new Set());
-  let pending = { roomId: "", name: "", status: "", timer: 0, generation: 0, checking: false, cancelling: false };
-  let requests = [], requestsRoomId = "", requestsGeneration = 0, requestsLoading = false, loadingRoomId = "", deniedRoomId = "";
+  let pending: PendingJoin = { roomId: "", name: "", status: "", timer: 0, generation: 0, checking: false, cancelling: false };
+  let requests: JoinRequest[] = [], requestsRoomId = "", requestsGeneration = 0, requestsLoading = false, loadingRoomId = "", deniedRoomId = "";
   let requestSignature = "";
 
   const panel = $("#memberPanel"), section = $("#joinRequests"), list = $("#joinRequestList");
   const card = $("#joinPending"), title = $("#joinPendingTitle"), body = $("#joinPendingBody"), hint = $("#joinPendingHint");
   const notice = $("#joinNotice"), noticeText = $("#joinNoticeText");
-  const roomNameFor = (roomId) => app.state.availableRooms?.find((item) => item.id === roomId)?.name
+  const roomNameFor = (roomId: string) => app.state.availableRooms?.find((item) => item.id === roomId)?.name
     || app.state.rooms.get(roomId)?.room.name || roomId;
-  const approveText = (request) => app.t("joinRequestApproveLabel", { name: request.name });
-  const denyText = (request) => app.t("joinRequestDenyLabel", { name: request.name });
+  const approveText = (request: JoinRequest) => app.t("joinRequestApproveLabel", { name: request.name });
+  const denyText = (request: JoinRequest) => app.t("joinRequestDenyLabel", { name: request.name });
 
-  app.showJoinPending = (roomId, name) => {
+  app.showJoinPending = (roomId: string, name: string) => {
     clearTimeout(pending.timer);
     pending = { roomId, name, status: "pending", timer: 0, generation: pending.generation + 1, checking: false, cancelling: false };
     pendingIds.add(roomId);
@@ -46,8 +59,8 @@ export function initJoinRequests(app) {
     $("#btnJoinPendingAgain").hidden = waiting || gone;
     $("#btnJoinNoticeStop").hidden = !waiting;
     $("#btnJoinNoticeAgain").hidden = waiting || gone;
-    $("#btnJoinPendingStop").disabled = Boolean(pending.cancelling);
-    $("#btnJoinNoticeStop").disabled = Boolean(pending.cancelling);
+    $<HTMLButtonElement>("#btnJoinPendingStop").disabled = Boolean(pending.cancelling);
+    $<HTMLButtonElement>("#btnJoinNoticeStop").disabled = Boolean(pending.cancelling);
   }
 
   function closePending(keepWaiting = false) {
@@ -76,7 +89,7 @@ export function initJoinRequests(app) {
     const generation = pending.generation, roomId = pending.roomId;
     pending.checking = true;
     try {
-      const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/join-requests/status?sessionID=${encodeURIComponent(LS.sessionID)}`);
+      const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/join-requests/status?sessionID=${encodeURIComponent(LS.sessionID)}`) as { status?: string };
       if (generation !== pending.generation) return;
       if (result.status === "joined") {
         const name = pending.name || LS.name;
@@ -103,7 +116,7 @@ export function initJoinRequests(app) {
       rethrowFocus($("#joinView").hidden ? $("#btnJoinNoticeAgain") : $("#btnJoinPendingAgain"));
     } catch (error) {
       if (generation !== pending.generation) return;
-      if (error.status === 404) {
+      if (statusOf(error) === 404) {
         pendingIds.delete(roomId);
         pending.status = "gone";
         app.setText(title, "joinPendingGoneTitle");
@@ -123,7 +136,7 @@ export function initJoinRequests(app) {
     }
   }
 
-  function rethrowFocus(element) {
+  function rethrowFocus(element: HTMLElement | null) {
     if (!element || element.hidden) return;
     element.focus({ preventScroll: true });
   }
@@ -176,16 +189,14 @@ export function initJoinRequests(app) {
     requestsLoading = true;
     loadingRoomId = roomId;
     try {
-      const data = await app.api(`/rooms/${encodeURIComponent(roomId)}/join-requests?sessionID=${encodeURIComponent(LS.sessionID)}`);
+      const data = await app.api(`/rooms/${encodeURIComponent(roomId)}/join-requests?sessionID=${encodeURIComponent(LS.sessionID)}`) as { requests?: unknown };
       if (generation !== requestsGeneration || app.state.room?.id !== roomId) return;
       requestsRoomId = roomId;
-      requests = Array.isArray(data.requests)
-        ? data.requests.filter((request) => request && typeof request.sessionID === "string" && request.sessionID && typeof request.name === "string")
-        : [];
+      requests = Array.isArray(data.requests) ? data.requests.filter(isJoinRequest) : [];
       renderRequests();
     } catch (error) {
       if (generation !== requestsGeneration || app.state.room?.id !== roomId) return;
-      if (error.status === 403) { deniedRoomId = roomId; requests = []; renderRequests(); }
+      if (statusOf(error) === 403) { deniedRoomId = roomId; requests = []; renderRequests(); }
       else $("#joinRequestsStatus").textContent = app.t("joinRequestsLoadFailed");
     } finally {
       if (loadingRoomId === roomId) { requestsLoading = false; loadingRoomId = ""; }
@@ -196,7 +207,7 @@ export function initJoinRequests(app) {
     const room = app.state.room;
     const visible = Boolean(room && room.kind !== "direct" && room.joinPolicy === "approval" && isRoomAdmin(app) && deniedRoomId !== room.id);
     section.hidden = !visible;
-    if (!visible) {
+    if (!room || !visible) {
       list.textContent = ""; requestSignature = "";
       updateBadge(0);
       return;
@@ -220,13 +231,13 @@ export function initJoinRequests(app) {
     for (const request of requests) list.append(requestRow(request));
     if (active) {
       const row = list.querySelector(`[data-request-session="${CSS.escape(active.id || "")}"]`);
-      const target = row?.querySelector(`[data-request-action="${active.action || ""}"]`);
+      const target = row?.querySelector<HTMLElement>(`[data-request-action="${active.action || ""}"]`);
       target?.focus({ preventScroll: true });
     }
     updateBadge(count);
   }
 
-  function requestRow(request) {
+  function requestRow(request: JoinRequest) {
     const item = document.createElement("li"), info = document.createElement("div"), name = document.createElement("span");
     const meta = document.createElement("span"), kind = document.createElement("span"), actions = document.createElement("div");
     item.className = "join-request-item"; item.dataset.requestSession = request.sessionID;
@@ -248,14 +259,14 @@ export function initJoinRequests(app) {
     return item;
   }
 
-  function actionButton(action, label, ariaLabel) {
+  function actionButton(action: string, label: string, ariaLabel: string) {
     const button = document.createElement("button");
     button.type = "button"; button.dataset.requestAction = action;
     button.textContent = label; button.setAttribute("aria-label", ariaLabel);
     return button;
   }
 
-  async function decide(request, action, item, approve, deny) {
+  async function decide(request: JoinRequest, action: string, item: HTMLLIElement, approve: HTMLButtonElement, deny: HTMLButtonElement) {
     const room = app.state.room;
     if (!room) return;
     const index = requests.findIndex((entry) => entry.sessionID === request.sessionID);
@@ -271,30 +282,30 @@ export function initJoinRequests(app) {
       focusAfterRequest(index);
       if (action === "approve") void app.refreshRoomMeta?.();
     } catch (error) {
-      if (error.status === 404) {
+      if (statusOf(error) === 404) {
         requests = requests.filter((entry) => entry.sessionID !== request.sessionID);
         requestSignature = "";
         app.setText($("#joinRequestsStatus"), "joinRequestAlreadyHandled");
         renderRequests();
         focusAfterRequest(index);
-      } else if (error.status === 403) {
+      } else if (statusOf(error) === 403) {
         deniedRoomId = room.id; requests = []; renderRequests();
       } else {
         item.removeAttribute("aria-busy"); approve.disabled = false; deny.disabled = false;
-        app.setText($("#joinRequestsStatus"), "joinRequestActionFailed", { message: error.message });
-        if (error.status === 409) void refreshRequests();
+        app.setText($("#joinRequestsStatus"), "joinRequestActionFailed", { message: error instanceof Error ? error.message : String(error) });
+        if (statusOf(error) === 409) void refreshRequests();
       }
     }
   }
 
-  function focusAfterRequest(index) {
+  function focusAfterRequest(index: number) {
     const rows = [...list.querySelectorAll(".join-request-item")];
     const row = rows[Math.min(index, rows.length - 1)];
-    const target = row?.querySelector('[data-request-action="approve"]') || $("#joinRequestsTitle");
+    const target = row?.querySelector<HTMLElement>('[data-request-action="approve"]') || $("#joinRequestsTitle");
     target?.focus({ preventScroll: true });
   }
 
-  function updateBadge(count) {
+  function updateBadge(count: number) {
     const badge = $("#joinRequestBadge"), button = $("#btnMembers");
     $("#joinRequestBadgeCount").textContent = count > 99 ? "99+" : String(count);
     badge.title = count ? app.t("membersWithRequests", { count }) : "";
@@ -320,7 +331,7 @@ export function initJoinRequests(app) {
       ($("#joinView").hidden ? $("#msgInput") : $("#inRoomId"))?.focus({ preventScroll: true });
     } catch (error) {
       if (generation !== pending.generation) return;
-      if (error.status === 404) {
+      if (statusOf(error) === 404) {
         pendingIds.delete(roomId);
         closePending();
         ($("#joinView").hidden ? $("#msgInput") : $("#inRoomId"))?.focus({ preventScroll: true });

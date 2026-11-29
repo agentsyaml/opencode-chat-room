@@ -13,7 +13,7 @@ export function initWindowControls() {
   const overlay = (navigator as Navigator & { windowControlsOverlay?: WindowControlsOverlay }).windowControlsOverlay;
   if (!overlay) return;
   const root = document.documentElement;
-  let drag = null;
+  let drag: HTMLDivElement | null = null;
 
   const sync = () => {
     if (overlay.visible !== true) {

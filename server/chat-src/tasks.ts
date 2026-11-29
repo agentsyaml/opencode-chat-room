@@ -4,55 +4,101 @@ import { LS } from "./state.js";
 import { isRoomAdmin } from "./admin-badge.js";
 import { TITLE_MAX, buildTaskForm, createStepsEditor, fillAssignees, fillPeople, readPeople } from "./task-form.js";
 import { buildTaskRow } from "./task-row.js";
+import type { App, I18nElement } from "./app-types.js";
 
-const STATUSES = ["todo", "doing", "done"];
-const STATUS_LABELS = { todo: "tasksStatusTodo", doing: "tasksStatusDoing", done: "tasksStatusDone" };
+type TaskStatus = "todo" | "doing" | "done";
+
+interface StepShape {
+  text?: string;
+  done?: boolean;
+}
+
+interface ResolvedStep {
+  text: string;
+  done?: boolean;
+}
+
+interface TaskFields {
+  title: string;
+  status?: string;
+  description?: string;
+  dueDate?: string;
+  assignee?: string;
+  participants?: string[];
+  steps?: StepShape[];
+  conclusion?: string;
+  creatorName?: string;
+  creatorSessionID?: string;
+  roomId?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+interface Task extends TaskFields {
+  id: string;
+}
+
+type EditableTask = TaskFields & { id?: string };
+
+const STATUSES: TaskStatus[] = ["todo", "doing", "done"];
+const STATUS_LABELS: Record<TaskStatus, string> = { todo: "tasksStatusTodo", doing: "tasksStatusDoing", done: "tasksStatusDone" };
 const PANE_QUERY = "(min-width: 1100px) and (min-height: 560px)";
 
-const dateValue = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
-const stepsOf = (task) => (Array.isArray(task.steps) ? task.steps : [])
-  .filter((step) => step && typeof step.text === "string" && step.text.trim())
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const isTask = (value: unknown): value is Task => isRecord(value) && typeof value.id === "string" && typeof value.title === "string";
+const failureStatus = (error: unknown): number | undefined =>
+  error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : undefined;
+const failureMessage = (error: unknown): string => error instanceof Error ? error.message : "";
+
+const dateValue = (value: unknown) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+const stepsOf = (task: { steps?: StepShape[] }): ResolvedStep[] => (Array.isArray(task.steps) ? task.steps : [])
+  .filter((step): step is ResolvedStep => isRecord(step) && typeof step.text === "string" && Boolean(step.text.trim()))
   .map((step) => ({ text: step.text, done: step.done === true }));
-const participantsOf = (task) => (Array.isArray(task.participants) ? task.participants : [])
+const participantsOf = (task: { participants?: string[] }) => (Array.isArray(task.participants) ? task.participants : [])
   .filter((name) => typeof name === "string" && name);
 
-export function initTasks(app) {
-  const dialog = app.$("#tasksDialog");
+export function initTasks(app: App) {
+  const dialog = app.$<HTMLDialogElement>("#tasksDialog");
   if (!dialog) return;
-  const $ = app.$, chatView = $("#chatView"), pane = matchMedia(PANE_QUERY);
-  const trigger = $("#btnTasks"), heading = $("#tasksHeading"), roomName = $("#tasksRoomName");
-  const groups = $("#taskGroups"), empty = $("#tasksEmpty"), summary = $("#tasksSummary");
-  const error = $("#tasksError"), errorText = $("#tasksErrorText"), refresh = $("#btnRefreshTasks");
-  const limitNotice = $("#tasksLimitNotice");
-  const filter = $("#taskFilter"), createDetails = $("#taskCreateDetails"), createForm = $("#taskCreateForm");
-  const titleInput = $("#taskTitle"), descriptionInput = $("#taskDescription"), assigneeSelect = $("#taskAssignee");
-  const dueInput = $("#taskDueDate"), conclusionInput = $("#taskConclusion"), createPeople = $("#taskCreateParticipants");
-  const menuButton = $("#btnTasksMenu"), menu = $("#tasksMenu"), clearButton = $("#btnClearCompleted");
-  const createButton = $("#btnCreateTask");
-  const editDialog = $("#taskEditDialog"), editHeading = $("#taskEditHeading"), editBody = $("#taskEditFormHost");
-  const editError = $("#taskEditError"), editErrorText = $("#taskEditErrorText");
-  if (!editDialog) return;
-  const createSteps = createStepsEditor(app, $("#taskCreateSteps"), $("#btnAddCreateStep"));
-  let items = [], loading = false, failed = false, generation = 0, editingId = "";
-  let taskLimit = null;
-  let opener = null, restoreFocus = true, pendingReopen = false;
+  const $ = app.$, chatView = $<HTMLElement>("#chatView"), pane = matchMedia(PANE_QUERY);
+  const trigger = $<HTMLElement>("#btnTasks"), heading = $<HTMLElement>("#tasksHeading"), roomName = $<HTMLElement>("#tasksRoomName");
+  const groups = $<HTMLElement>("#taskGroups"), empty = $<I18nElement>("#tasksEmpty"), summary = $<HTMLElement>("#tasksSummary");
+  const error = $<HTMLElement>("#tasksError"), errorText = $<I18nElement>("#tasksErrorText"), refresh = $<HTMLButtonElement>("#btnRefreshTasks");
+  const limitNotice = $<I18nElement>("#tasksLimitNotice");
+  const filter = $<HTMLSelectElement>("#taskFilter"), createDetails = $<HTMLDetailsElement>("#taskCreateDetails"), createForm = $<HTMLFormElement>("#taskCreateForm");
+  const titleInput = $<HTMLInputElement>("#taskTitle"), descriptionInput = $<HTMLTextAreaElement>("#taskDescription"), assigneeSelect = $<HTMLSelectElement>("#taskAssignee");
+  const dueInput = $<HTMLInputElement>("#taskDueDate"), conclusionInput = $<HTMLTextAreaElement>("#taskConclusion"), createPeople = $<HTMLElement>("#taskCreateParticipants");
+  const menuButton = $<HTMLElement>("#btnTasksMenu"), menu = $<HTMLElement>("#tasksMenu"), clearButton = $<HTMLButtonElement>("#btnClearCompleted");
+  const createButton = $<HTMLButtonElement>("#btnCreateTask");
+  const editDialog = $<HTMLDialogElement>("#taskEditDialog"), editHeading = $<HTMLElement>("#taskEditHeading"), editBody = $<HTMLElement>("#taskEditFormHost");
+  const editError = $<HTMLElement>("#taskEditError"), editErrorText = $<I18nElement>("#taskEditErrorText");
+  const createStepsHost = $<HTMLElement>("#taskCreateSteps"), createStepsButton = $<HTMLButtonElement>("#btnAddCreateStep");
+  if (!chatView || !editDialog || !trigger || !heading || !roomName || !groups || !empty || !summary
+    || !error || !errorText || !refresh || !filter || !createDetails || !createForm
+    || !titleInput || !descriptionInput || !assigneeSelect || !dueInput || !conclusionInput || !createPeople
+    || !menuButton || !menu || !clearButton || !createButton || !editHeading || !editBody || !editError || !editErrorText
+    || !createStepsHost || !createStepsButton) return;
+  const createSteps = createStepsEditor(app, createStepsHost, createStepsButton);
+  let items: Task[] = [], loading = false, failed = false, generation = 0, editingId = "";
+  let taskLimit: number | null = null;
+  let opener: HTMLElement | null = null, restoreFocus = true, pendingReopen = false;
 
-  const statusOf = (task) => STATUSES.includes(task.status) ? task.status : "todo";
-  const updatedOf = (task) => Number(task.updatedAt || task.createdAt) || 0;
-  const itemURL = (task) => `/rooms/${encodeURIComponent(app.state.room?.id || task.roomId)}/tasks/${encodeURIComponent(task.id)}`;
-  const currentRoom = (roomId) => app.state.room?.id === roomId && dialog.open;
+  const statusOf = (task: Task): TaskStatus => STATUSES.find((status) => status === task.status) ?? "todo";
+  const updatedOf = (task: Task) => Number(task.updatedAt || task.createdAt) || 0;
+  const itemURL = (task: { id?: string; roomId?: string }) => `/rooms/${encodeURIComponent(app.state.room?.id || task.roomId || "")}/tasks/${encodeURIComponent(task.id || "")}`;
+  const currentRoom = (roomId: string) => app.state.room?.id === roomId && dialog.open;
   const isAdmin = () => isRoomAdmin(app);
-  const isCreator = (task) => task.creatorSessionID === LS.sessionID || (!task.creatorSessionID && task.creatorName === app.state.myName);
-  const isAssignee = (task) => Boolean(task.assignee) && task.assignee === app.state.myName;
-  const canEdit = (task) => isAdmin() || isCreator(task);
-  const canStatus = (task) => canEdit(task) || isAssignee(task);
+  const isCreator = (task: Task) => task.creatorSessionID === LS.sessionID || (!task.creatorSessionID && task.creatorName === app.state.myName);
+  const isAssignee = (task: Task) => Boolean(task.assignee) && task.assignee === app.state.myName;
+  const canEdit = (task: Task) => isAdmin() || isCreator(task);
+  const canStatus = (task: Task) => canEdit(task) || isAssignee(task);
 
-  const formatDue = (value) => {
+  const formatDue = (value: string) => {
     const [year, month, day] = value.split("-").map(Number);
     return new Intl.DateTimeFormat(app.intlLocale(), { month: "short", day: "numeric", year: "numeric" })
       .format(new Date(year, month - 1, day));
   };
-  const isOverdue = (task) => {
+  const isOverdue = (task: Task) => {
     const value = dateValue(task.dueDate);
     if (!value || statusOf(task) === "done") return false;
     const [year, month, day] = value.split("-").map(Number);
@@ -65,13 +111,13 @@ export function initTasks(app) {
     roomName.textContent = app.state.room?.name ? ` · ${app.state.room.name}` : "";
   };
   // Errors belong to the edit modal while it is open; the pane error sits behind it.
-  const showError = (key) => {
+  const showError = (key: string) => {
     const inEdit = editDialog.open;
     app.setText(inEdit ? editErrorText : errorText, key);
     (inEdit ? editError : error).hidden = false;
   };
   const hideError = () => { error.hidden = true; editError.hidden = true; };
-  const showText = (message) => {
+  const showText = (message: string) => {
     errorText.textContent = message;
     delete errorText.dataset.i18n;
     delete errorText._i18nValues;
@@ -83,23 +129,23 @@ export function initTasks(app) {
     clearButton.disabled = loading || count === 0;
     clearButton.dataset.count = String(count);
   };
-  const atLimit = () => Number.isInteger(taskLimit) && taskLimit > 0 && items.length >= taskLimit;
+  const atLimit = () => taskLimit !== null && Number.isInteger(taskLimit) && taskLimit > 0 && items.length >= taskLimit;
   const syncLimit = () => {
     const reached = atLimit();
     if (limitNotice) {
       limitNotice.hidden = !reached;
-      if (reached) app.setText(limitNotice, "tasksLimitReached", { limit: taskLimit });
+      if (reached) app.setText(limitNotice, "tasksLimitReached", { limit: taskLimit ?? 0 });
     }
     createButton.disabled = loading || reached;
     if (reached) {
       createButton.setAttribute("aria-describedby", "tasksLimitNotice");
-      createButton.title = app.t("tasksLimitReached", { limit: taskLimit });
+      createButton.title = app.t("tasksLimitReached", { limit: taskLimit ?? 0 });
     } else {
       createButton.removeAttribute("aria-describedby");
       createButton.removeAttribute("title");
     }
   };
-  const setBusy = (busy) => {
+  const setBusy = (busy: boolean) => {
     loading = busy;
     dialog.setAttribute("aria-busy", String(busy));
     // A reload that finishes while an editor is open must not re-enable the
@@ -109,19 +155,19 @@ export function initTasks(app) {
     syncLimit();
   };
 
-  const focusRowControl = (taskId, selector) => {
+  const focusRowControl = (taskId: string, selector: string) => {
     const row = groups.querySelector(`[data-task-id="${CSS.escape(taskId)}"]`);
-    const control = row?.querySelector(selector);
+    const control = row?.querySelector<HTMLElement>(selector);
     control?.focus();
     return Boolean(control);
   };
 
-  const replaceTask = (task) => {
+  const replaceTask = (task: Task) => {
     if (items.some((item) => item.id === task.id)) items = items.map((item) => item.id === task.id ? { ...item, ...task } : item);
     else items = [...items, task];
   };
 
-  const toggleStep = async (task, index, input) => {
+  const toggleStep = async (task: Task, index: number, input: HTMLInputElement) => {
     // render() rebuilds the open edit form; keep unsaved edits alive.
     if (editingId) return;
     const roomId = app.state.room?.id;
@@ -133,7 +179,7 @@ export function initTasks(app) {
         method: "PATCH", body: JSON.stringify({ sessionID: LS.sessionID, steps }),
       });
       if (!currentRoom(roomId)) return;
-      replaceTask(result?.task || { ...task, steps });
+      replaceTask(isRecord(result) && isTask(result.task) ? result.task : { ...task, steps });
       hideError();
       render();
       focusRowControl(task.id, `.task-step-toggle[data-step-index="${index}"]`);
@@ -142,11 +188,11 @@ export function initTasks(app) {
       input.checked = !input.checked;
       input.disabled = false;
       showError("tasksUpdateFailed");
-      if (failure?.status === 403) void load();
+      if (failureStatus(failure) === 403) void load();
     }
   };
 
-  const changeStatus = async (task, select) => {
+  const changeStatus = async (task: Task, select: HTMLSelectElement) => {
     // render() rebuilds the open edit form; keep unsaved edits alive.
     if (editingId) return;
     const roomId = app.state.room?.id, next = select.value;
@@ -157,7 +203,7 @@ export function initTasks(app) {
         method: "PATCH", body: JSON.stringify({ sessionID: LS.sessionID, status: next }),
       });
       if (!currentRoom(roomId)) return;
-      replaceTask(result?.task || { ...task, status: next });
+      replaceTask(isRecord(result) && isTask(result.task) ? result.task : { ...task, status: next });
       hideError();
       render();
       focusRowControl(task.id, ".task-status-select");
@@ -166,11 +212,11 @@ export function initTasks(app) {
       select.value = statusOf(task);
       select.disabled = false;
       showError("tasksUpdateFailed");
-      if (failure?.status === 403) void load();
+      if (failureStatus(failure) === 403) void load();
     }
   };
 
-  const removeTask = async (task) => {
+  const removeTask = async (task: Task) => {
     if (!(await app.confirmAction(app.t("tasksDeleteConfirm", { title: task.title })))) return;
     const roomId = app.state.room?.id;
     if (!roomId) return;
@@ -184,7 +230,7 @@ export function initTasks(app) {
     } catch (failure) {
       if (!currentRoom(roomId)) return;
       showError("tasksDeleteFailed");
-      if (failure?.status === 403) void load();
+      if (failureStatus(failure) === 403) void load();
     }
   };
 
@@ -204,7 +250,7 @@ export function initTasks(app) {
   };
 
   // The modal form owns the draft fields, so pane renders and reloads cannot drop them.
-  const startEdit = (task) => {
+  const startEdit = (task: Task) => {
     if (editDialog.open || !dialog.open) return;
     editingId = task.id;
     hideError();
@@ -213,12 +259,12 @@ export function initTasks(app) {
     editBody.append(buildTaskForm(view, task));
     refresh.disabled = true;
     editDialog.showModal();
-    editBody.querySelector(".task-edit-title")?.focus();
+    editBody.querySelector<HTMLElement>(".task-edit-title")?.focus();
   };
 
   const cancelEdit = () => closeEdit(true);
 
-  const saveEdit = async (task, body) => {
+  const saveEdit = async (task: EditableTask, body: Record<string, unknown>) => {
     const roomId = app.state.room?.id;
     if (!roomId) return false;
     try {
@@ -226,7 +272,7 @@ export function initTasks(app) {
         method: "PATCH", body: JSON.stringify({ sessionID: LS.sessionID, ...body }),
       });
       if (!currentRoom(roomId)) return true;
-      replaceTask(result?.task || { ...task, ...body });
+      replaceTask(isRecord(result) && isTask(result.task) ? result.task : { ...task, id: task.id ?? "", ...body });
       hideError();
       render();
       closeEdit(true);
@@ -234,7 +280,7 @@ export function initTasks(app) {
     } catch (failure) {
       if (!currentRoom(roomId)) return true;
       showError("tasksUpdateFailed");
-      if (failure?.status === 403) {
+      if (failureStatus(failure) === 403) {
         closeEdit(false);
         void load();
       }
@@ -247,7 +293,7 @@ export function initTasks(app) {
     // One open editor owns the board; other rows stay visible but inert.
     isLocked: () => Boolean(editingId),
     onStatus: changeStatus, onEdit: startEdit, onDelete: removeTask, onToggleStep: toggleStep,
-    showError, onCancel: cancelEdit, onSave: saveEdit,
+    showError, onCancel: () => cancelEdit(), onSave: saveEdit,
   };
 
   const render = () => {
@@ -276,7 +322,7 @@ export function initTasks(app) {
       title.append(mark, label, count);
       const list = document.createElement("ul");
       list.className = "task-list";
-      for (const task of bucket) list.append(buildTaskRow(view, task, index++));
+      for (const task of bucket) list.append(buildTaskRow(view, { ...task, steps: stepsOf(task) }, index++));
       section.append(title, list);
       groups.append(section);
     }
@@ -300,9 +346,9 @@ export function initTasks(app) {
       const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/tasks?sessionID=${encodeURIComponent(LS.sessionID)}`);
       if (request !== generation || !currentRoom(roomId)) return;
       failed = false;
-      items = (Array.isArray(result?.tasks) ? result.tasks : [])
-        .filter((task) => task && typeof task.id === "string" && typeof task.title === "string");
-      const limit = Number(result?.limit);
+      const payload = isRecord(result) ? result : {};
+      items = (Array.isArray(payload.tasks) ? payload.tasks : []).filter(isTask);
+      const limit = Number(payload.limit);
       taskLimit = Number.isInteger(limit) && limit > 0 ? limit : null;
       render();
     } catch {
@@ -315,7 +361,7 @@ export function initTasks(app) {
     }
   };
 
-  const setMenu = (open) => {
+  const setMenu = (open: boolean) => {
     menu.hidden = !open;
     menuButton.setAttribute("aria-expanded", String(open));
   };
@@ -458,7 +504,10 @@ export function initTasks(app) {
     const target = opener;
     opener = null;
     if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
-    else if (!app.focusChatComposer?.({ force: true }) && $("#btnRoomOptions")?.isConnected) $("#btnRoomOptions").focus({ preventScroll: true });
+    else {
+      const fallback = $("#btnRoomOptions");
+      if (!app.focusChatComposer?.({ force: true }) && fallback?.isConnected) fallback.focus({ preventScroll: true });
+    }
   });
 
   trigger.addEventListener("click", () => { app.closePanels(); open(); });
@@ -511,7 +560,7 @@ export function initTasks(app) {
         method: "POST", body: JSON.stringify(body),
       });
       if (!currentRoom(roomId)) return;
-      if (result?.task) replaceTask(result.task);
+      if (isRecord(result) && isTask(result.task)) replaceTask(result.task);
       resetCreate();
       createDetails.open = false;
       hideError();
@@ -519,8 +568,8 @@ export function initTasks(app) {
       heading.focus();
     } catch (failure) {
       if (!currentRoom(roomId)) return;
-      const message = String(failure?.message || "");
-      if (failure?.status !== 409 && !/limit|maximum|too many/i.test(message)) {
+      const message = failureMessage(failure);
+      if (failureStatus(failure) !== 409 && !/limit|maximum|too many/i.test(message)) {
         showError("tasksCreateFailed");
         return;
       }

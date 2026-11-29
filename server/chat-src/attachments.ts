@@ -1,3 +1,4 @@
+import type { App, I18nElement, Resource } from "./app-types.js";
 import { LS } from "./state.js";
 import { followsBottom } from "./message-window.js";
 import { persist, forget, recover, forgetTextSource } from "./attachment-store.js";
@@ -7,18 +8,37 @@ const MAX_BUFFERED_BYTES = 32 * 1024 * 1024; // Pasted files are small; larger o
 const TEXT_LIMIT = 5000;
 const previewTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"]);
 
-export function initAttachments(app) {
-  const $ = app.$, input = $("#msgInput"), list = $("#attachmentList"), tray = $("#attachmentTray"), picker = $("#attachmentPicker");
-  const drafts = new Map();
-  const statuses = new Map();
-  app.state.sendingRooms ||= new Set();
-  let limit = null, configRequest = null, activeUploads = 0, eagerQueued = 0;
-  const converting = new Set(), restoring = new Set(), uploadWaiters = new Map();
-  let editorLock = null, unloadGuard = false;
+interface DraftAttachment {
+  file: File; uploadID: string; pasted: boolean; status: "queued" | "uploading" | "uploaded" | "failed";
+  loaded: number; percent: number; cancelled: boolean; retried: boolean; durable?: boolean; errorKey?: string;
+  textSource?: string; textContent?: string; errorValues?: Record<string, string | number> | null;
+  buffer?: ArrayBuffer | null; read?: Promise<ArrayBuffer> | null; readPending?: boolean; released?: boolean;
+  eagerQueued?: boolean; refreshLimit?: boolean; resource?: Resource; previewUrl?: string;
+  xhr?: XMLHttpRequest | null; progressNode?: HTMLProgressElement; detailNode?: HTMLElement;
+}
+type PreparedAttachment = { text: string; ids: string[]; ready: boolean; canConvert: boolean; overLimit: boolean; conversion: DraftAttachment | undefined };
+type UploadFailure = Error & { status?: number; network?: boolean; timeout?: boolean; unreadable?: boolean };
+type UploadConfig = { maxFileSizeBytes?: number };
+type ComposerEditor = HTMLDivElement & { value: string; draftValue: string; getSelectionOffsets?: () => number[]; setSelectionRange?: (start: number, end?: number) => void };
+
+export function initAttachments(app: App) {
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string) => {
+    const node = app.$<T>(selector);
+    if (!node) throw new Error(`Missing ${selector}`);
+    return node;
+  };
+  const input = $<ComposerEditor>("#msgInput"), list = $("#attachmentList"), tray = $("#attachmentTray"), picker = $<HTMLInputElement>("#attachmentPicker");
+  const drafts = new Map<string, DraftAttachment[]>();
+  const statuses = new Map<string, { key: string; error: boolean; values: Record<string, string | number> }>();
+  const sendingRooms = (app.state.sendingRooms ||= new Set<string>());
+  let limit: number | null = null, configRequest: Promise<number> | null = null, activeUploads = 0, eagerQueued = 0;
+  const converting = new Set<string>(), restoring = new Set<string>(), uploadWaiters = new Map<string, Array<(uploaded: boolean) => void>>();
+  let editorLock: { editable: string; disabled: string | null; busy: string | null; selection: number[] | null } | null = null, unloadGuard = false;
   const roomId = () => app.state.room?.id || "";
-  const filesFor = (id) => drafts.get(id) || [];
-  const markers = (items) => items.filter((item) => item.resource).map((item) => `[[resource:${item.resource.id}]]`);
-  const validResource = (resource, id) => /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(resource?.id) && resource.roomID === id;
+  const filesFor = (id: string) => drafts.get(id) || [];
+  const resources = (items: DraftAttachment[]) => items.flatMap((item) => item.resource ? [item.resource] : []);
+  const markers = (items: DraftAttachment[]) => resources(items).map((resource) => `[[resource:${resource.id}]]`);
+  const validResource = (resource: Resource | undefined, id: string) => /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(resource?.id ?? "") && resource?.roomID === id;
   // crypto.randomUUID needs a secure context; the chat also runs on plain-HTTP LANs.
   function newUploadID() {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -30,15 +50,15 @@ export function initAttachments(app) {
   // as a read error, not later as a misleading network error. Eager reads only take
   // the free upload slots; the rest read when they start uploading, so at most
   // MAX_PARALLEL_UPLOADS buffers are held.
-  function releaseEager(item) {
+  function releaseEager(item: DraftAttachment) {
     if (item.eagerQueued) { item.eagerQueued = false; eagerQueued--; }
   }
-  function releaseBuffer(item) {
+  function releaseBuffer(item: DraftAttachment) {
     item.buffer = null;
     if (item.readPending) item.released = true;
     else { item.read = null; releaseEager(item); }
   }
-  function startRead(item, eager = false) {
+  function startRead(item: DraftAttachment, eager = false): Promise<ArrayBuffer> | null {
     if (!item.pasted || item.file.size > MAX_BUFFERED_BYTES) return null;
     if (eager) {
       if (activeUploads + eagerQueued >= MAX_PARALLEL_UPLOADS) return null;
@@ -51,18 +71,18 @@ export function initAttachments(app) {
     void read.then(settle, settle);
     return read;
   }
-  const textFor = (id, caption) => {
+  const textFor = (id: string, caption: string) => {
     const parts = [String(caption || "").trim(), ...markers(filesFor(id))].filter(Boolean);
-    return { text: parts.join("\n\n"), ids: filesFor(id).filter((item) => item.resource).map((item) => item.resource.id) };
+    return { text: parts.join("\n\n"), ids: resources(filesFor(id)).map((resource) => resource.id) };
   };
-  function formatSize(size) {
+  function formatSize(size: number) {
     if (size < 1024) return `${size} B`;
     const units = ["KiB", "MiB", "GiB"];
     let value = size / 1024, index = 0;
     while (value >= 1024 && index < units.length - 1) { value /= 1024; index++; }
     return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[index]}`;
   }
-  function preserveLayout(change) {
+  function preserveLayout(change: () => void) {
     const thread = $("#thread");
     // A follower can sit a few lines above the edge while a restored draft grows the composer.
     const atBottom = Boolean(roomId() && followsBottom(app, 0));
@@ -70,13 +90,13 @@ export function initAttachments(app) {
     else if (roomId() && app.preserveReadingLayout) void app.preserveReadingLayout(change).catch(() => {});
     else change();
   }
-  function setStatus(key = "", error = false, id = roomId(), values = {}) {
+  function setStatus(key = "", error = false, id = roomId(), values: Record<string, string | number> = {}) {
     if (id) statuses.set(id, { key, error, values });
     if (id === roomId()) preserveLayout(() => {
       const node = $("#attachmentStatus"); node.textContent = key ? app.t(key, values) : ""; node.classList.toggle("danger-text", error); if (key) tray.hidden = false;
     });
   }
-  function prepareMessage(id, caption) {
+  function prepareMessage(id: string, caption: string): PreparedAttachment {
     const items = filesFor(id), composed = textFor(id, caption), body = String(caption || "");
     const overLimit = composed.text.length > TEXT_LIMIT, question = Boolean(app.replyTargetFor?.(id)?.isQuestion);
     // A prior attempt can already carry this text; reusing it avoids a second file.
@@ -88,17 +108,17 @@ export function initAttachments(app) {
   }
   const pastedTextName = () => `pasted-text-${new Date().toISOString().slice(0, 19).replace(/\D/g, "")}.txt`;
   // Mentions are stored as editor tokens; the file gets the visible text instead.
-  const plainText = (text) => String(text).replace(/<at>@([^<]+)<\/at>/g, "@$1");
-  const textFile = (text) => new File([text], pastedTextName(), { type: "text/plain" });
-  function persistItem(item, id) {
+  const plainText = (text: string) => String(text).replace(/<at>@([^<]+)<\/at>/g, "@$1");
+  const textFile = (text: string) => new File([text], pastedTextName(), { type: "text/plain" });
+  function persistItem(item: DraftAttachment, id: string) {
     if (!item.pasted) return;
     void persist(item, id).then((ok) => { if (!ok) persistenceFailed(id); });
   }
-  function persistenceFailed(id) {
+  function persistenceFailed(id: string) {
     updateDurability();
     setStatus("attachmentNotPersisted", true, id);
   }
-  function warnUnload(event) { event.preventDefault(); event.returnValue = ""; }
+  function warnUnload(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ""; }
   function updateDurability() {
     const unsafe = [...drafts.values()].flat().some((item) => item.durable === false);
     if (unsafe && !unloadGuard) { window.onbeforeunload = warnUnload; unloadGuard = true; }
@@ -107,7 +127,7 @@ export function initAttachments(app) {
     hint.textContent = app.t(volatile ? "attachmentNotPersisted" : "attachmentVolatile");
     hint.classList.toggle("danger-text", volatile);
   }
-  async function restoreRoom(id) {
+  async function restoreRoom(id: string) {
     if (restoring.has(id)) return;
     restoring.add(id);
     try {
@@ -123,7 +143,7 @@ export function initAttachments(app) {
       if (roomId() === id) { render(); pump(); }
     } finally {
       restoring.delete(id);
-      if (roomId() === id) app.updateSendState();
+      if (roomId() === id) app.updateSendState?.();
     }
   }
   function lockComposer() {
@@ -139,34 +159,37 @@ export function initAttachments(app) {
     const selection = editorLock.selection; editorLock = null;
     if (selection) input.setSelectionRange?.(selection[0], selection[1]);
   }
-  app.prepareMessage = prepareMessage;
+  // The composer keeps the whole draft item as its conversion; PreparedMessage
+  // only advertises a File, so assign through a view that accepts the wider value.
+  (app as Omit<App, "prepareMessage"> & { prepareMessage?: (roomId: string, caption: string) => unknown }).prepareMessage = prepareMessage;
   const baseDraftCount = app.updateDraftCount;
   app.updateDraftCount = () => {
-    if (!roomId()) { $("#draftCount").classList.remove("over-limit"); return baseDraftCount(); }
+    if (!roomId()) { $("#draftCount").classList.remove("over-limit"); return baseDraftCount?.(); }
     const count = textFor(roomId(), input.value).text.length;
-    app.setText($("#draftCount"), "messageCount", { count });
+    app.setText($<I18nElement>("#draftCount"), "messageCount", { count });
     $("#draftCount").classList.toggle("over-limit", count > TEXT_LIMIT);
   };
   app.updateSendState = () => {
-    const id = roomId(), message = id && prepareMessage(id, input.value);
-    $("#btnSend").disabled = !id || !(message?.ready || message?.canConvert) || app.state.sendingRooms.has(id) || converting.has(id) || restoring.has(id);
+    const id = roomId(), message = id ? prepareMessage(id, input.value) : null;
+    $<HTMLButtonElement>("#btnSend").disabled = !id || !(message?.ready || message?.canConvert) || sendingRooms.has(id) || converting.has(id) || restoring.has(id);
   };
   app.completeAttachments = (id, resourceIDs) => {
-    const used = new Set(resourceIDs), items = filesFor(id), removed = items.filter((item) => used.has(item.resource?.id));
+    const used = new Set(resourceIDs), items = filesFor(id), removed = items.filter((item) => used.has(item.resource?.id ?? ""));
     for (const item of removed) { forget(item); if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); }
-    const remaining = items.filter((item) => !used.has(item.resource?.id));
+    const remaining = items.filter((item) => !used.has(item.resource?.id ?? ""));
     if (remaining.length) drafts.set(id, remaining); else { drafts.delete(id); statuses.delete(id); }
     if (roomId() === id) render();
   };
-  app.completeAttachmentsFromText = (id, text) => app.completeAttachments(id, [...String(text).matchAll(/\[\[resource:([\da-f-]{36})\]\]/gi)].map((match) => match[1]));
+  app.completeAttachmentsFromText = (id, text) => app.completeAttachments?.(id, [...String(text).matchAll(/\[\[resource:([\da-f-]{36})\]\]/gi)].map((match) => match[1]));
   const applyLocale = app.applyLocale;
   app.applyLocale = () => { applyLocale(); updateLocale(); };
   function updateLocale() {
     const id = roomId(), items = filesFor(id);
     items.forEach((item, index) => {
       const row = list.children[index]; if (!row) return;
-      const detail = row.querySelector(".attachment-detail"), progress = row.querySelector("progress");
-      detail.textContent = `${formatSize(item.file.size)} · ${item.status === "failed" ? app.t(item.errorKey, item.errorValues || {}) : item.status === "uploaded" ? app.t("uploadReady") : item.status === "uploading" ? app.t("uploadPercent", { percent: item.percent || 0 }) : app.t("uploadQueued")}`;
+      const detail = row.querySelector<HTMLElement>(".attachment-detail"), progress = row.querySelector<HTMLProgressElement>("progress");
+      if (!detail || !progress) return;
+      detail.textContent = `${formatSize(item.file.size)} · ${item.status === "failed" ? app.t(item.errorKey ?? "", item.errorValues || {}) : item.status === "uploaded" ? app.t("uploadReady") : item.status === "uploading" ? app.t("uploadPercent", { percent: item.percent || 0 }) : app.t("uploadQueued")}`;
       const retry = row.querySelector('[data-upload-action="retry"]'); if (retry) { retry.textContent = app.t("retryUpload"); retry.setAttribute("aria-label", retry.textContent); }
       const remove = row.querySelector('[data-upload-action="remove"]'); if (remove) { remove.textContent = app.t("removeFile"); remove.setAttribute("aria-label", remove.textContent); }
       progress.setAttribute("aria-label", app.t("uploadPercent", { percent: item.percent || 0 }));
@@ -184,11 +207,11 @@ export function initAttachments(app) {
       list.replaceChildren();
       items.forEach((item, index) => { const row = renderItem(item); row.dataset.index = String(index); list.append(row); });
       updateDurability();
-      app.updateDraftCount(); app.updateSendState();
+      app.updateDraftCount?.(); app.updateSendState?.();
     });
   }
   app.renderAttachments = render;
-  function renderItem(item) {
+  function renderItem(item: DraftAttachment) {
     const row = document.createElement("li"), preview = document.createElement("span"), info = document.createElement("div"), name = document.createElement("p"), detail = document.createElement("p"), progress = document.createElement("progress"), actions = document.createElement("div");
     row.className = "attachment-item"; preview.className = "attachment-preview";
     if (previewTypes.has(item.file.type) && item.errorKey !== "fileUnreadable") {
@@ -197,7 +220,7 @@ export function initAttachments(app) {
     } else preview.textContent = item.file.name.split(".").at(-1)?.slice(0, 4).toUpperCase() || "FILE";
     info.className = "attachment-file"; name.className = "attachment-name"; name.textContent = item.file.name;
     detail.className = `attachment-detail${item.status === "failed" ? " attachment-over-limit" : ""}`;
-    detail.textContent = `${formatSize(item.file.size)} · ${item.status === "failed" ? app.t(item.errorKey, item.errorValues || {}) : item.status === "uploaded" ? app.t("uploadReady") : item.status === "uploading" ? app.t("uploadPercent", { percent: item.percent || 0 }) : app.t("uploadQueued")}`;
+    detail.textContent = `${formatSize(item.file.size)} · ${item.status === "failed" ? app.t(item.errorKey ?? "", item.errorValues || {}) : item.status === "uploaded" ? app.t("uploadReady") : item.status === "uploading" ? app.t("uploadPercent", { percent: item.percent || 0 }) : app.t("uploadQueued")}`;
     progress.max = item.file.size || 1; progress.value = item.loaded || 0; progress.hidden = item.status !== "uploading";
     progress.setAttribute("aria-label", app.t("uploadPercent", { percent: item.percent || 0 }));
     item.progressNode = progress; item.detailNode = detail;
@@ -206,10 +229,10 @@ export function initAttachments(app) {
     actions.append(action("remove", app.t("removeFile"))); row.append(preview, info, actions);
     return row;
   }
-  function action(kind, label) {
+  function action(kind: string, label: string) {
     const button = document.createElement("button"); button.type = "button"; button.dataset.uploadAction = kind; button.textContent = label; button.setAttribute("aria-label", label); return button;
   }
-  function removeItem(id, item, purge = true) {
+  function removeItem(id: string, item: DraftAttachment, purge = true) {
     item.cancelled = true; item.xhr?.abort(); releaseBuffer(item);
     if (purge) forget(item);
     if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -221,20 +244,21 @@ export function initAttachments(app) {
     if (roomId() === id) render();
     settleUploads(id);
   }
-  function clearRoom(id) {
+  function clearRoom(id: string) {
     for (const item of [...filesFor(id)]) removeItem(id, item, false);
     drafts.delete(id); statuses.delete(id);
     settleUploads(id);
   }
   app.disposeRoomAttachments = clearRoom;
-  function getLimit(refresh = false) {
+  function getLimit(refresh = false): Promise<number> {
     if (refresh) limit = null;
     if (limit !== null) return Promise.resolve(limit);
     if (!configRequest || refresh) {
       const request = app.api("/resources/config").then((data) => {
-        if (!Number.isSafeInteger(data.maxFileSizeBytes) || data.maxFileSizeBytes < 1) throw new Error("Invalid upload limit");
-        if (configRequest === request) limit = data.maxFileSizeBytes;
-        return data.maxFileSizeBytes;
+        const size = (data as UploadConfig).maxFileSizeBytes;
+        if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 1) throw new Error("Invalid upload limit");
+        if (configRequest === request) limit = size;
+        return size;
       }).finally(() => { if (configRequest === request) configRequest = null; });
       configRequest = request;
     }
@@ -249,9 +273,9 @@ export function initAttachments(app) {
       void uploadItem(next.id, next.item);
     }
   }
-  async function uploadItem(id, item) {
+  async function uploadItem(id: string, item: DraftAttachment) {
     try {
-      let max = null;
+      let max: number | null = null;
       try { max = await getLimit(item.refreshLimit); } catch {}
       item.refreshLimit = false;
       if (item.cancelled) return;
@@ -276,9 +300,10 @@ export function initAttachments(app) {
     } catch (error) {
       releaseBuffer(item);
       if (item.cancelled) return;
-      if (error.status === 413) { limit = null; item.errorKey = "fileTooLarge"; }
-      else if (error.unreadable) item.errorKey = "fileUnreadable";
-      else { item.errorKey = "uploadFailed"; item.errorValues = { reason: error.status ? `HTTP ${error.status}` : error.timeout ? "timeout" : error.network ? "network" : error.message }; }
+      const failure = error as UploadFailure;
+      if (failure.status === 413) { limit = null; item.errorKey = "fileTooLarge"; }
+      else if (failure.unreadable) item.errorKey = "fileUnreadable";
+      else { item.errorKey = "uploadFailed"; item.errorValues = { reason: failure.status ? `HTTP ${failure.status}` : failure.timeout ? "timeout" : failure.network ? "network" : failure.message }; }
       item.status = "failed";
       if (roomId() === id) setStatus(item.errorKey, true, id, item.errorValues || {});
     } finally {
@@ -290,10 +315,11 @@ export function initAttachments(app) {
   }
   // One fallback after a network failure: a lost response is recovered by ID, and a
   // file the XHR could not send is retried once from bytes read into memory.
-  async function sendUpload(id, item) {
+  async function sendUpload(id: string, item: DraftAttachment): Promise<Resource | undefined> {
     try { return await upload(id, item); }
     catch (error) {
-      if (!error.network || item.cancelled || item.retried) throw error;
+      const failure = error as UploadFailure;
+      if (!failure.network || item.cancelled || item.retried) throw error;
       item.retried = true; item.loaded = 0; item.percent = 0;
       const existing = await findUploaded(id, item);
       if (item.cancelled) throw error;
@@ -306,7 +332,7 @@ export function initAttachments(app) {
       return upload(id, item);
     }
   }
-  async function findUploaded(id, item) {
+  async function findUploaded(id: string, item: DraftAttachment): Promise<Resource | undefined> {
     try {
       const response = await fetch(`/rooms/${encodeURIComponent(id)}/resources/${item.uploadID}`, { headers: LS.token ? { Authorization: `Bearer ${LS.token}` } : {} });
       if (!response.ok) return undefined;
@@ -314,8 +340,8 @@ export function initAttachments(app) {
       return validResource(resource, id) && resource.name === item.file.name && resource.uploaderSessionID === LS.sessionID ? resource : undefined;
     } catch { return undefined; }
   }
-  function upload(id, item) {
-    return new Promise((resolve, reject) => {
+  function upload(id: string, item: DraftAttachment): Promise<Resource> {
+    return new Promise<Resource>((resolve, reject) => {
       const xhr = new XMLHttpRequest(); item.xhr = xhr;
       xhr.open("POST", `/rooms/${encodeURIComponent(id)}/resources`);
       xhr.setRequestHeader("Content-Type", "application/octet-stream");
@@ -348,19 +374,19 @@ export function initAttachments(app) {
       xhr.send(item.buffer ?? item.file);
     });
   }
-  function addFiles(files, pasted = false, meta = {}) {
+  function addFiles(files: Iterable<File | null>, pasted = false, meta: { textSource?: string; textContent?: string } = {}) {
     const id = roomId(); if (!id) return;
     const accepted = [...files].filter((file) => file instanceof File);
     if (!accepted.length) return;
     const items = filesFor(id);
     accepted.forEach((file, index) => {
-      const item = { file, uploadID: newUploadID(), pasted, buffer: undefined, read: undefined, retried: false, status: "queued", loaded: 0, percent: 0, cancelled: false, ...(index ? {} : meta) };
+      const item: DraftAttachment = { file, uploadID: newUploadID(), pasted, buffer: undefined, read: undefined, retried: false, status: "queued", loaded: 0, percent: 0, cancelled: false, ...(index ? {} : meta) };
       items.push(item);
       if (pasted) { startRead(item, true); persistItem(item, id); }
     });
     drafts.set(id, items); setStatus(""); render(); pump();
   }
-  function settleUploads(id) {
+  function settleUploads(id: string) {
     const waiters = uploadWaiters.get(id);
     if (!waiters) return;
     const items = filesFor(id);
@@ -369,7 +395,7 @@ export function initAttachments(app) {
     const uploaded = items.length > 0 && items.every((item) => item.status === "uploaded");
     for (const resolve of waiters) resolve(uploaded);
   }
-  function waitForUploads(id) {
+  function waitForUploads(id: string): Promise<boolean> {
     return new Promise((resolve) => {
       uploadWaiters.set(id, [...(uploadWaiters.get(id) || []), resolve]);
       settleUploads(id);
@@ -378,7 +404,7 @@ export function initAttachments(app) {
   const baseSend = app.send;
   app.send = async () => {
     const id = roomId();
-    if (!id || converting.has(id) || restoring.has(id) || app.state.sendingRooms.has(id)) return false;
+    if (!id || converting.has(id) || restoring.has(id) || sendingRooms.has(id)) return false;
     const message = prepareMessage(id, input.value);
     if (!message.canConvert) return baseSend();
     const requested = input.value, revision = app.state.draftRevision.get(id) || 0, replyId = app.replyTargetFor?.(id)?.id;
@@ -412,11 +438,11 @@ export function initAttachments(app) {
       return sent;
     } finally {
       converting.delete(id);
-      if (roomId() === id) { unlockComposer(); app.updateDraftCount(); app.updateSendState(); }
+      if (roomId() === id) { unlockComposer(); app.updateDraftCount?.(); app.updateSendState?.(); }
       else editorLock = null;
     }
   };
-  function retryItem(item) {
+  function retryItem(item: DraftAttachment) {
     if (item.status !== "failed") return;
     if (item.errorKey === "fileUnreadable") item.read = null;
     item.refreshLimit = item.errorKey === "fileTooLarge"; item.status = "queued"; item.errorKey = ""; item.errorValues = null; item.loaded = 0; item.percent = 0; item.retried = false;
@@ -426,20 +452,20 @@ export function initAttachments(app) {
   $("#btnAddAttachments").addEventListener("click", () => picker.click());
   picker.addEventListener("change", () => { addFiles(picker.files || []); picker.value = ""; });
   list.addEventListener("click", (event) => {
-    const button = event.target.closest?.("[data-upload-action]"); if (!button) return;
-    const id = roomId(), index = Number(button.closest(".attachment-item")?.dataset.index), item = filesFor(id)[index];
+    const button = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-upload-action]") : null; if (!button) return;
+    const id = roomId(), index = Number(button.closest<HTMLElement>(".attachment-item")?.dataset.index), item = filesFor(id)[index];
     if (!item) return;
-    if (button.dataset.uploadAction === "retry") { retryItem(item); $("#btnAddAttachments").focus(); }
-    else { removeItem(id, item); (list.querySelector(`[data-index="${Math.min(index, filesFor(id).length - 1)}"] [data-upload-action=remove]`) || $("#btnAddAttachments")).focus(); }
+    if (button.dataset.uploadAction === "retry") { retryItem(item); $<HTMLButtonElement>("#btnAddAttachments").focus(); }
+    else { removeItem(id, item); (list.querySelector<HTMLElement>(`[data-index="${Math.min(index, filesFor(id).length - 1)}"] [data-upload-action=remove]`) || $<HTMLButtonElement>("#btnAddAttachments")).focus(); }
   });
   const chatView = $("#chatView"), overlay = $("#attachmentDropOverlay");
-  const hasFiles = (event) => Array.from(event.dataTransfer?.types || []).includes("Files");
+  const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types || []).includes("Files");
   const showDrop = () => { chatView.classList.add("drag-over"); overlay.hidden = false; };
   const clearDrop = () => { chatView.classList.remove("drag-over"); overlay.hidden = true; };
   chatView.addEventListener("dragenter", (event) => { if (!hasFiles(event)) return; event.preventDefault(); showDrop(); });
-  chatView.addEventListener("dragover", (event) => { if (!hasFiles(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = "copy"; showDrop(); });
-  chatView.addEventListener("dragleave", (event) => { if (hasFiles(event) && !chatView.contains(event.relatedTarget)) clearDrop(); });
-  chatView.addEventListener("drop", (event) => { if (!hasFiles(event)) return; event.preventDefault(); clearDrop(); addFiles(event.dataTransfer.files); });
+  chatView.addEventListener("dragover", (event) => { if (!hasFiles(event)) return; event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "copy"; showDrop(); });
+  chatView.addEventListener("dragleave", (event) => { if (hasFiles(event) && !(event.relatedTarget instanceof Node && chatView.contains(event.relatedTarget))) clearDrop(); });
+  chatView.addEventListener("drop", (event) => { if (!hasFiles(event) || !event.dataTransfer) return; event.preventDefault(); clearDrop(); addFiles(event.dataTransfer.files); });
   // Capture before the editor's paste handler: an oversized paste never enters the DOM.
   input.addEventListener("paste", (event) => {
     const text = event.clipboardData?.getData("text/plain") || "";
@@ -452,11 +478,11 @@ export function initAttachments(app) {
     }
     const images = (Array.from(event.clipboardData?.items || []) as DataTransferItem[]).filter((item) => item.kind === "file" && item.type.startsWith("image/")).map((item) => item.getAsFile()).filter(Boolean);
     if (!images.length) return;
-    if (!event.clipboardData.getData("text/plain")) event.preventDefault();
+    if (!event.clipboardData?.getData("text/plain")) event.preventDefault();
     addFiles(images, true);
   }, true);
   document.addEventListener("chat-room-activated", (event) => {
-    render(); const id = (event as CustomEvent<string>).detail; $("#btnAddAttachments").disabled = !id;
+    render(); const id = (event as CustomEvent<string>).detail; $<HTMLButtonElement>("#btnAddAttachments").disabled = !id;
     void restoreRoom(id); void getLimit().catch(() => {});
   });
   render();

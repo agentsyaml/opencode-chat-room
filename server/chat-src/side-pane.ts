@@ -1,3 +1,5 @@
+import type { App } from "./app-types.js";
+
 // Resizes the right-hand pane (Markdown preview or task board) on wide windows.
 // --side-pane-width holds the only width; responsive.css owns its default
 // (up to 1080px at 1700x900+), while this splitter clamps a user-chosen width.
@@ -11,22 +13,22 @@ const GUTTER = 8;
 const MAX_WIDTH = 1080;
 const ANIMATION_MS = 220;
 
-export function initSidePaneSplitter(app) {
+export function initSidePaneSplitter(app: App) {
   const view = app.$("#chatView");
   const handle = app.$("#sidePaneHandle");
-  const preview = app.$("#docPreview");
+  const preview = app.$<HTMLDialogElement>("#docPreview");
   if (!view || !handle) return;
 
   let stored = readStored();
   let applied = 0;
   let frame = 0;
   let pending = 0;
-  let drag = null;
+  let drag: { pointerId: number; x: number; width: number } | null = null;
   let paneWasOpen = view.classList.contains("has-doc") || view.classList.contains("has-pane");
   let animationTimer = 0;
 
-  const activePane = () => view.classList.contains("has-doc") ? preview
-    : view.classList.contains("has-pane") ? view.querySelector(":scope > dialog.is-pane[open]") : null;
+  const activePane = (): HTMLDialogElement | null => view.classList.contains("has-doc") ? preview
+    : view.classList.contains("has-pane") ? view.querySelector<HTMLDialogElement>(":scope > dialog.is-pane[open]") : null;
   const paneOpen = () => view.classList.contains("has-doc") || view.classList.contains("has-pane");
 
   // Only an open or close class change animates the column; dragging and window
@@ -50,7 +52,7 @@ export function initSidePaneSplitter(app) {
     const available = view.clientWidth - RAIL_WIDTH - GUTTER - minChat();
     return Math.max(MIN_WIDTH, Math.min(window.innerWidth * 0.7, MAX_WIDTH, available));
   };
-  const clamp = (width) => Math.max(MIN_WIDTH, Math.min(width, maxWidth()));
+  const clamp = (width: number) => Math.max(MIN_WIDTH, Math.min(width, maxWidth()));
 
   const syncAria = () => {
     handle.setAttribute("aria-valuemin", String(MIN_WIDTH));
@@ -63,7 +65,7 @@ export function initSidePaneSplitter(app) {
     }
   };
 
-  const apply = (width) => {
+  const apply = (width: number) => {
     applied = Math.round(width);
     view.style.setProperty("--side-pane-width", `${applied}px`);
     syncAria();
@@ -77,13 +79,13 @@ export function initSidePaneSplitter(app) {
     else apply(clamp(stored));
   };
 
-  const setWidth = (width) => {
+  const setWidth = (width: number) => {
     const next = clamp(width);
     apply(next);
     return next;
   };
 
-  const persist = (width) => {
+  const persist = (width: number) => {
     stored = Math.round(width);
     try { localStorage.setItem(STORAGE_KEY, String(stored)); } catch { /* The width still applies for this page. */ }
   };
@@ -111,7 +113,7 @@ export function initSidePaneSplitter(app) {
     });
   });
 
-  const endDrag = (event) => {
+  const endDrag = (event: PointerEvent) => {
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (frame) { cancelAnimationFrame(frame); frame = 0; }
     apply(pending);
@@ -125,10 +127,11 @@ export function initSidePaneSplitter(app) {
   handle.addEventListener("pointercancel", endDrag);
 
   handle.addEventListener("keydown", (event) => {
-    if (!activePane()?.open) return;
-    const current = applied || activePane().getBoundingClientRect().width;
+    const pane = activePane();
+    if (!pane?.open) return;
+    const current = applied || pane.getBoundingClientRect().width;
     const step = event.shiftKey ? 64 : 16;
-    let next;
+    let next: number;
     if (event.key === "ArrowRight") next = current - step;
     else if (event.key === "ArrowLeft") next = current + step;
     else if (event.key === "Home") next = MIN_WIDTH;

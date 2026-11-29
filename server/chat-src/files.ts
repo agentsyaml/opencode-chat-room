@@ -1,4 +1,5 @@
 // Room files: a file-browser dialog over the room's uploaded resources.
+import type { App, I18nElement, Resource } from "./app-types.js";
 import { LS } from "./state.js";
 import { isRoomAdmin } from "./admin-badge.js";
 import { icon } from "./icons.js";
@@ -17,22 +18,52 @@ const ICONS = {
   trash: "delete",
 };
 
-export function initFiles(app) {
-  const dialog = app.$("#filesDialog");
+type FileResource = Resource & { roomID: string };
+
+interface FilePreview {
+  id: string;
+  url: string;
+  box: HTMLElement;
+  row: HTMLElement;
+  button: HTMLElement;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function readResource(value: unknown): FileResource | null {
+  if (!isRecord(value) || typeof value.id !== "string") return null;
+  return {
+    id: value.id,
+    name: typeof value.name === "string" ? value.name : "",
+    roomID: typeof value.roomID === "string" ? value.roomID : "",
+    mimeType: typeof value.mimeType === "string" ? value.mimeType : undefined,
+    size: typeof value.size === "number" ? value.size : undefined,
+    createdAt: typeof value.createdAt === "number" ? value.createdAt : undefined,
+    uploaderName: typeof value.uploaderName === "string" ? value.uploaderName : undefined,
+    uploaderSessionID: typeof value.uploaderSessionID === "string" ? value.uploaderSessionID : undefined,
+  };
+}
+
+export function initFiles(app: App) {
+  const dialog = app.$<HTMLDialogElement>("#filesDialog");
   if (!dialog) return;
   const $ = app.$;
-  const list = $("#fileList"), select = $("#filesUploader"), summary = $("#filesSummary");
-  const empty = $("#filesEmpty"), error = $("#filesError"), more = $("#btnFilesMore");
+  const list = $("#fileList"), select = $<HTMLSelectElement>("#filesUploader"), summary = $("#filesSummary");
+  const empty = $<I18nElement>("#filesEmpty"), error = $<I18nElement>("#filesError"), more = $<HTMLButtonElement>("#btnFilesMore");
   const roomName = $("#filesRoomName"), heading = $("#filesHeading"), trigger = $("#btnFiles"), chatView = $("#chatView");
-  let items = [], total = 0, loading = false, generation = 0, opener = null, preview = null, previewToken = 0;
+  if (!list || !select || !summary || !empty || !error || !more || !roomName || !heading || !chatView) return;
+  let items: FileResource[] = [], total = 0, loading = false, generation = 0, opener: HTMLElement | null = null;
+  let preview: FilePreview | null = null, previewToken = 0;
   let pendingReopen = false, restoreFocus = true;
 
-  const mediaKind = (mime) => /^image\//.test(mime || "") ? "image"
+  const mediaKind = (mime: string | undefined) => /^image\//.test(mime || "") ? "image"
     : /^audio\//.test(mime || "") ? "audio"
       : /^video\//.test(mime || "") ? "video" : "";
-  const fileKind = (resource) => mediaKind(resource.mimeType) || "file";
+  const fileKind = (resource: FileResource) => mediaKind(resource.mimeType) || "file";
 
-  const sizeText = (bytes) => {
+  const sizeText = (bytes: number | undefined) => {
     const value = Number(bytes) || 0;
     if (value < 1024) return `${value} B`;
     const units = ["KB", "MB", "GB", "TB"];
@@ -42,17 +73,18 @@ export function initFiles(app) {
   };
 
   const selfIsHuman = () => {
-    const self = app.state.memberSessions.get(app.state.room?.id)?.find((member) => member.sessionID === LS.sessionID);
+    const roomId = app.state.room?.id;
+    const self = roomId ? app.state.memberSessions.get(roomId)?.find((member) => member.sessionID === LS.sessionID) : undefined;
     return !self || self.type === "human";
   };
-  const canDelete = (resource) => {
+  const canDelete = (resource: FileResource) => {
     if (selfIsHuman()) return isRoomAdmin(app);
     return resource.uploaderSessionID === LS.sessionID;
   };
 
-  const contentURL = (resource) => `/rooms/${encodeURIComponent(resource.roomID)}/resources/${encodeURIComponent(resource.id)}/content`;
+  const contentURL = (resource: FileResource) => `/rooms/${encodeURIComponent(resource.roomID)}/resources/${encodeURIComponent(resource.id)}/content`;
 
-  const showError = (key) => {
+  const showError = (key: string) => {
     app.setText(error, key);
     error.hidden = false;
   };
@@ -69,12 +101,13 @@ export function initFiles(app) {
     preview = null;
   };
 
-  const togglePreview = async (resource, row, button) => {
+  const togglePreview = async (resource: FileResource, row: HTMLElement, button: HTMLElement) => {
     if (preview?.id === resource.id) { closePreview(); return; }
     closePreview();
     const kind = mediaKind(resource.mimeType);
     if (!kind) return;
-    const box = row.querySelector(".file-preview");
+    const box = row.querySelector<HTMLElement>(".file-preview");
+    if (!box) return;
     box.hidden = false;
     box.classList.remove("is-error");
     box.textContent = app.t("resourceLoading");
@@ -87,9 +120,9 @@ export function initFiles(app) {
       const url = URL.createObjectURL(blob);
       const media = kind === "image" ? new Image() : document.createElement(kind);
       media.className = `file-preview-media file-preview-${kind}`;
-      media.src = url;
-      if (kind === "image") (media as HTMLImageElement).alt = resource.name;
-      else { (media as HTMLMediaElement).controls = true; media.setAttribute("aria-label", resource.name); }
+      if (media instanceof HTMLImageElement || media instanceof HTMLMediaElement) media.src = url;
+      if (media instanceof HTMLImageElement) media.alt = resource.name;
+      else if (media instanceof HTMLMediaElement) { media.controls = true; media.setAttribute("aria-label", resource.name); }
       box.textContent = "";
       box.append(media);
       preview = { id: resource.id, url, box, row, button };
@@ -100,7 +133,7 @@ export function initFiles(app) {
     }
   };
 
-  const download = async (resource) => {
+  const download = async (resource: FileResource) => {
     try {
       const blob = await app.apiBlob(contentURL(resource), { headers: { "x-session-id": LS.sessionID } });
       const url = URL.createObjectURL(blob);
@@ -113,8 +146,8 @@ export function initFiles(app) {
     } catch { showError("filesDownloadFailed"); }
   };
 
-  const deleting = new Set();
-  const removeResource = async (resource) => {
+  const deleting = new Set<string>();
+  const removeResource = async (resource: FileResource) => {
     if (deleting.has(resource.id)) return;
     deleting.add(resource.id);
     try {
@@ -131,7 +164,7 @@ export function initFiles(app) {
     finally { deleting.delete(resource.id); }
   };
 
-  const actionButton = (action, label, iconName, extra: Record<string, string> = {}) => {
+  const actionButton = (action: string, label: string, iconName: string, extra: Record<string, string> = {}) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `file-action file-action-${action}`;
@@ -143,7 +176,7 @@ export function initFiles(app) {
     return button;
   };
 
-  const buildRow = (resource) => {
+  const buildRow = (resource: FileResource) => {
     const row = document.createElement("li");
     row.className = "file-row";
     row.dataset.resourceId = resource.id;
@@ -218,7 +251,7 @@ export function initFiles(app) {
     const names = [...new Set(items.map((item) => item.uploaderName).filter(Boolean))]
       .sort((left, right) => String(left).localeCompare(String(right), app.intlLocale()));
     select.textContent = "";
-    const add = (value, label) => {
+    const add = (value: string, label: string) => {
       const option = document.createElement("option");
       option.value = value;
       option.textContent = label;
@@ -254,15 +287,15 @@ export function initFiles(app) {
     summary.textContent = app.t("filesSummary", { count: visible.length, size: sizeText(bytes) });
   };
 
-  const setBusy = (busy) => {
+  const setBusy = (busy: boolean) => {
     loading = busy;
     dialog.setAttribute("aria-busy", String(busy));
-    const refresh = $("#btnRefreshFiles");
+    const refresh = $<HTMLButtonElement>("#btnRefreshFiles");
     if (refresh) refresh.disabled = busy;
     more.disabled = busy;
   };
 
-  const load = async (reset) => {
+  const load = async (reset: boolean) => {
     const room = app.state.room;
     if (!room || loading) return;
     if (reset) {
@@ -279,18 +312,20 @@ export function initFiles(app) {
     if (!items.length) summary.textContent = app.t("filesLoading");
     try {
       const offset = reset ? 0 : items.length;
-      const before = !reset && items.length ? `&before=${encodeURIComponent(items.at(-1).id)}` : "";
+      const before = !reset && items.length ? `&before=${encodeURIComponent(items[items.length - 1].id)}` : "";
       const page = await app.api(`/rooms/${encodeURIComponent(room.id)}/resources?limit=${PAGE_SIZE}&offset=${offset}${before}`, {
         headers: { "x-session-id": LS.sessionID },
       });
       if (request !== generation || app.state.room?.id !== room.id) return;
+      const payload = isRecord(page) ? page : {};
       const seen = new Set(items.map((item) => item.id));
-      for (const resource of Array.isArray(page.resources) ? page.resources : []) {
-        if (!resource || typeof resource.id !== "string" || seen.has(resource.id)) continue;
+      for (const value of Array.isArray(payload.resources) ? payload.resources : []) {
+        const resource = readResource(value);
+        if (!resource || seen.has(resource.id)) continue;
         seen.add(resource.id);
         items.push(resource);
       }
-      total = Number(page.total) || items.length;
+      total = Number(payload.total) || items.length;
       render();
     } catch {
       if (request !== generation) return;
@@ -365,7 +400,7 @@ export function initFiles(app) {
   };
 
   trigger?.addEventListener("click", () => { app.closePanels(); open(); });
-  $("#btnCloseFiles")?.addEventListener("click", close);
+  $("#btnCloseFiles")?.addEventListener("click", () => close());
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.altKey || !dialog.open || !dialog.classList.contains("is-pane")) return;
     if (!dialog.contains(document.activeElement)) return;
@@ -403,10 +438,12 @@ export function initFiles(app) {
     if (focus && target?.isConnected && !document.querySelector("dialog[open]")) target.focus({ preventScroll: true });
   });
   list.addEventListener("click", (event) => {
-    const button = event.target.closest?.("[data-file-action]");
+    const target = event.target instanceof Element ? event.target : null;
+    const button = target?.closest<HTMLButtonElement>("[data-file-action]");
     if (!button || !list.contains(button)) return;
-    const row = button.closest(".file-row");
-    const resource = items.find((item) => item.id === row?.dataset.resourceId);
+    const row = button.closest<HTMLElement>(".file-row");
+    if (!row) return;
+    const resource = items.find((item) => item.id === row.dataset.resourceId);
     if (!resource) return;
     const action = button.dataset.fileAction;
     if (action === "copy") {

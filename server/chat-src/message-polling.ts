@@ -1,12 +1,33 @@
 import { LS, LOADED_MESSAGE_LIMIT } from "./state.js";
 import { setRoomPreview } from "./system-messages.js";
+import type { App, Message, Participant, RoomEntry } from "./app-types.js";
+
+// RoomEntry plus the poll-epoch marker held by the polling module.
+type PollEntry = RoomEntry & { recallSync?: boolean };
+
+interface RoomMeta {
+  ownerId?: string;
+  adminIds?: string[];
+  successorId?: string | null;
+  adminSessionID?: string | null;
+  openQuestions?: number;
+  participants?: Participant[];
+  recallVersion?: number;
+  messages?: Message[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const errorStatus = (error: unknown): number | undefined =>
+  error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : undefined;
+const errorNetwork = (error: unknown): boolean =>
+  error instanceof Error && "network" in error && error.network === true;
 
 // Inbox polling, room-meta refresh, and reconciliation live apart from rendering.
-export function initMessagePolling(app, isUnreadMessage) {
+export function initMessagePolling(app: App, isUnreadMessage: (message: Message, app: App) => boolean) {
   const $ = app.$;
   let pollDelay = 2000;
-  let recoveryTimer = null;
-  let recoveryRoom = null;
+  let recoveryTimer: number | null = null;
+  let recoveryRoom: string | null = null;
   let recoveryGeneration = 0;
 
   // A hung long-poll cannot notice that the network came back. Probe separately
@@ -28,7 +49,7 @@ export function initMessagePolling(app, isUnreadMessage) {
     recoveryGeneration = app.state.pollGeneration;
     recoveryTimer = setTimeout(() => { void probeRecovery(roomId, recoveryGeneration); }, immediate ? 0 : 2000);
   }
-  async function probeRecovery(roomId, generation) {
+  async function probeRecovery(roomId: string, generation: number) {
     recoveryTimer = null;
     if (!app.state.polling || app.state.room?.id !== roomId || app.state.pollGeneration !== generation) { stopRecovery(); return; }
     const controller = new AbortController();
@@ -42,15 +63,16 @@ export function initMessagePolling(app, isUnreadMessage) {
       app.startPolling();
     } catch (error) {
       if (!app.state.polling || app.state.room?.id !== roomId || app.state.pollGeneration !== generation) { stopRecovery(); return; }
-      if (error.status === 404) {
+      const status = errorStatus(error);
+      if (status === 404) {
         stopRecovery();
         void app.removeJoinedRoom(roomId, { reason: true });
         return;
       }
-      if (error.status === 401) {
+      if (status === 401) {
         stopRecovery();
         app.setOnline(false);
-        if (!app.settingsOpen()) app.openChatSettings();
+        if (!app.settingsOpen?.()) app.openChatSettings();
         return;
       }
       recoveryTimer = setTimeout(() => { void probeRecovery(roomId, generation); }, 2000);
@@ -63,7 +85,7 @@ export function initMessagePolling(app, isUnreadMessage) {
   // once instead of waiting for the long-poll timeout.
   window.addEventListener("online", () => scheduleRecovery(true));
 
-  function isCurrentPoll(roomId, generation) {
+  function isCurrentPoll(roomId: string, generation: number) {
     return app.state.polling && app.state.pollGeneration === generation && app.state.room?.id === roomId;
   }
 
@@ -84,7 +106,7 @@ export function initMessagePolling(app, isUnreadMessage) {
     stopRecovery();
   };
 
-  async function pollLoop(generation, signal) {
+  async function pollLoop(generation: number, signal: AbortSignal) {
     while (app.state.polling && app.state.room && generation === app.state.pollGeneration) {
       await poll(generation, signal).catch(() => {});
       if (!app.state.polling || generation !== app.state.pollGeneration) break;
@@ -92,11 +114,11 @@ export function initMessagePolling(app, isUnreadMessage) {
     }
   }
 
-  async function poll(generation, signal) {
+  async function poll(generation: number, signal: AbortSignal) {
     const roomId = app.state.room?.id;
     if (!roomId || !isCurrentPoll(roomId, generation)) return;
     try {
-      const entry = app.state.rooms.get(roomId);
+      const entry = app.state.rooms.get(roomId) as PollEntry | undefined;
       const query = new URLSearchParams({ sessionID: LS.sessionID, roomId, excludeSelf: "0", timeout: "25000", afterTs: String(entry?.receivedTs || 0) });
       // Lets the server answer at once when a recall changed the room since our
       // last rendered snapshot instead of holding the long-poll.
@@ -107,20 +129,22 @@ export function initMessagePolling(app, isUnreadMessage) {
       const abort = () => request.abort();
       const timer = setTimeout(abort, 35000);
       signal.addEventListener("abort", abort, { once: true });
-      let data;
+      let data: unknown;
       try {
         data = await app.api(`/inbox?${query}`, { signal: request.signal });
       } finally {
         clearTimeout(timer);
         signal.removeEventListener("abort", abort);
       }
-      if (!isCurrentPoll(roomId, generation)) return;
+      if (!isCurrentPoll(roomId, generation) || !isRecord(data)) return;
       if (data.member === false) {
         void app.removeJoinedRoom(roomId, { reason: true });
         return;
       }
       if (data.member !== true || !Array.isArray(data.items)) return;
-       const items = data.items, previousReceivedTs = entry?.receivedTs || 0, messages = app.state.room.messages;
+      const active = app.state.room;
+      if (!active) return;
+       const items = data.items as Message[], previousReceivedTs = entry?.receivedTs || 0, messages = active.messages;
        const known = new Set(messages.map((message) => message.id));
        const previousUnreadOverflow = Boolean(entry?.unreadOverflow);
        let sawSystem = false, sawQuestion = false, added = 0, unreadChanged = false;
@@ -151,7 +175,7 @@ export function initMessagePolling(app, isUnreadMessage) {
       }
       if (entry) entry.receivedTs = items.reduce((latest, item) => Number.isSafeInteger(item.createdAt) ? Math.max(latest, item.createdAt) : latest, previousReceivedTs);
       if (entry) entry.unreadOverflow = Boolean(data.hasMore);
-       if (messages.length > LOADED_MESSAGE_LIMIT) { const anchorId = app.state.positions.get(roomId)?.messageId, anchor = anchorId && messages.find((item) => item.id === anchorId); messages.splice(0, messages.length - LOADED_MESSAGE_LIMIT); if (anchor && !messages.includes(anchor)) messages.unshift(anchor); }
+       if (messages.length > LOADED_MESSAGE_LIMIT) { const position = app.state.positions.get(roomId), anchorId = typeof position === "object" ? position?.messageId : undefined, anchor = anchorId && messages.find((item) => item.id === anchorId); messages.splice(0, messages.length - LOADED_MESSAGE_LIMIT); if (anchor && !messages.includes(anchor)) messages.unshift(anchor); }
        app.cacheRoomSoon?.(roomId);
       const rendered = app.renderMessages(true);
       if (sawSystem || sawQuestion) {
@@ -164,28 +188,31 @@ export function initMessagePolling(app, isUnreadMessage) {
         app.updateJump();
       }
       if (rendered.skipped === 0) void app.markActiveRoomRead();
-      app.renderRoomOptions($("#roomList"), app.state.availableRooms || []);
-      app.renderRoomOptions($("#roomListChat"), app.state.availableRooms || []);
+      const roomList = $("#roomList"), roomListChat = $("#roomListChat");
+      if (roomList) app.renderRoomOptions(roomList, app.state.availableRooms || []);
+      if (roomListChat) app.renderRoomOptions(roomListChat, app.state.availableRooms || []);
       if (!app.lastReconcileAt || Date.now() - app.lastReconcileAt > 120000) {
         app.lastReconcileAt = Date.now();
-        void app.reconcileRoom(roomId, generation);
+        void app.reconcileRoom?.(roomId, generation);
       }
       app.setOnline(true);
       stopRecovery();
       pollDelay = data.hasMore && (entry?.receivedTs || 0) > previousReceivedTs ? 0 : 2000;
     } catch (error) {
       if (!isCurrentPoll(roomId, generation)) return;
-      if (error.status === 401) {
+      const status = errorStatus(error);
+      if (status === 401) {
         stopRecovery();
         app.setOnline(false);
-        if (!app.settingsOpen()) app.openChatSettings();
+        if (!app.settingsOpen?.()) app.openChatSettings();
         pollDelay = Math.min(pollDelay * 2, 30000);
-      } else if (error.status === 404) {
+      } else if (status === 404) {
         void app.removeJoinedRoom(roomId, { reason: true });
       } else {
         app.setOnline(false);
         pollDelay = 2000;
-        if (error.network || error.name === "AbortError" || error.name === "TimeoutError") scheduleRecovery();
+        const name = error instanceof Error ? error.name : "";
+        if (errorNetwork(error) || name === "AbortError" || name === "TimeoutError") scheduleRecovery();
       }
     }
   }
@@ -193,31 +220,36 @@ export function initMessagePolling(app, isUnreadMessage) {
   app.refreshRoomMeta = async (roomId = app.state.room?.id, generation = app.state.pollGeneration) => {
     if (!roomId) return;
     try {
-      const room = await app.api(`/rooms/${encodeURIComponent(roomId)}`);
+      const room = await app.api(`/rooms/${encodeURIComponent(roomId)}`) as RoomMeta;
       if (!isCurrentPoll(roomId, generation)) return;
+      const active = app.state.room;
+      if (!active) return;
       app.setOnline(true);
-      const before = JSON.stringify([app.state.room.ownerId, app.state.room.adminIds ?? [], app.state.room.successorId ?? null, app.state.room.adminSessionID ?? null]);
+      const before = JSON.stringify([active.ownerId, active.adminIds ?? [], active.successorId ?? null, active.adminSessionID ?? null]);
       const openQuestions = Number(room.openQuestions);
-      Object.assign(app.state.room, { participants: room.participants, ownerId: room.ownerId ?? app.state.room.ownerId, adminIds: room.adminIds ?? [], successorId: room.successorId ?? null, adminSessionID: room.adminSessionID ?? null, openQuestions: Number.isFinite(openQuestions) ? Math.max(0, openQuestions) : app.state.room.openQuestions });
+      Object.assign(active, { participants: room.participants, ownerId: room.ownerId ?? active.ownerId, adminIds: room.adminIds ?? [], successorId: room.successorId ?? null, adminSessionID: room.adminSessionID ?? null, openQuestions: Number.isFinite(openQuestions) ? Math.max(0, openQuestions) : active.openQuestions });
       if (Number.isFinite(openQuestions)) app.updateQuestionBadge?.(openQuestions);
-      if (JSON.stringify([app.state.room.ownerId, app.state.room.adminIds ?? [], app.state.room.successorId ?? null, app.state.room.adminSessionID ?? null]) !== before) { app.renderHead(); app.rerenderMessages(); }
+      if (JSON.stringify([active.ownerId, active.adminIds ?? [], active.successorId ?? null, active.adminSessionID ?? null]) !== before) { app.renderHead(); app.rerenderMessages(); }
       app.renderMembers();
     } catch { /* The next room event will retry. */ }
   };
 
-  app.reconcileRoom = async (roomId, generation = app.state.pollGeneration, syncHistory = false) => {
-    const entry = app.state.rooms.get(roomId);
+  app.reconcileRoom = async (roomId: string, generation = app.state.pollGeneration, syncHistory = false) => {
+    const entry = app.state.rooms.get(roomId) as PollEntry | undefined;
     try {
-      const room = await app.api(`/rooms/${encodeURIComponent(roomId)}`);
+      const room = await app.api(`/rooms/${encodeURIComponent(roomId)}`) as RoomMeta;
       if (!isCurrentPoll(roomId, generation)) return;
+      const active = app.state.room;
+      if (!active) return;
       app.setOnline(true);
       if (entry && Number.isFinite(Number(room.recallVersion))) entry.recallVersion = Number(room.recallVersion);
-      const current = app.state.room.messages;
+      const current = active.messages;
+      const fetched = room.messages ?? [];
       const ids = new Set(current.map((message) => message.id));
-      const missing = room.messages.filter((message) => !ids.has(message.id));
+      const missing = fetched.filter((message) => !ids.has(message.id));
       // History carries recall state; patch rows whose live recall event was missed.
       let recalled = false;
-      for (const message of room.messages) {
+      for (const message of fetched) {
         if (message.recalledAt && app.applyRecall?.(roomId, { messageID: message.id, recalledAt: message.recalledAt, recalledBy: message.recalledBy })) recalled = true;
       }
       // Older loaded pages sit below this payload; hide their recalled text too.

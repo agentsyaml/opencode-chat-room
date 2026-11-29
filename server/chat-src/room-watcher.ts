@@ -1,14 +1,22 @@
+import type { App, Message, Room } from "./app-types.js";
 import { isUnreadMessage } from "./messages.js";
 import { LOADED_MESSAGE_LIMIT } from "./state.js";
 import { setRoomPreview } from "./system-messages.js";
 
-export async function watchRoom(roomId, app) {
+interface Inbox {
+  member?: boolean;
+  items?: Message[];
+  recallVersion?: number;
+  hasMore?: boolean;
+}
+
+export async function watchRoom(roomId: string, app: App) {
   const entry = app.state.rooms.get(roomId);
   if (!entry || app.state.room?.id === roomId) return;
   try {
     const query = new URLSearchParams({ sessionID: app.LS.sessionID, roomId, excludeSelf: "0", timeout: "0" });
     query.set("afterTs", String(entry.receivedTs || 0));
-    const result = await app.api(`/inbox?${query}`);
+    const result = await app.api(`/inbox?${query}`) as Inbox;
     if (app.state.rooms.get(roomId) !== entry) return;
     if (result.member === false) { await app.removeJoinedRoom(roomId, { reason: false }); return; }
     if (result.member !== true || !Array.isArray(result.items) || app.state.room?.id === roomId) return;
@@ -27,14 +35,15 @@ export async function watchRoom(roomId, app) {
     const recallVersionChanged = Number.isFinite(recallVersion) && recallVersion !== (entry.recallVersion ?? 0);
     entry.unreadOverflow = Boolean(result.hasMore);
     if (sawSystem || sawQuestion || result.hasMore || recallVersionChanged) {
-      const latest = await app.api(`/rooms/${encodeURIComponent(roomId)}`);
+      const latest = await app.api(`/rooms/${encodeURIComponent(roomId)}`) as Room;
       if (app.state.rooms.get(roomId) !== entry || app.state.room?.id === roomId) return;
       if (Number.isFinite(Number(latest.recallVersion))) entry.recallVersion = Number(latest.recallVersion);
       entry.room.participants = latest.participants;
       entry.room.openQuestions = latest.openQuestions;
       if (sawQuestion) {
-        app.renderRoomOptions(app.$("#roomList"), app.state.availableRooms || []);
-        app.renderRoomOptions(app.$("#roomListChat"), app.state.availableRooms || []);
+        const roomList = app.$("#roomList"), roomListChat = app.$("#roomListChat");
+        if (roomList) app.renderRoomOptions(roomList, app.state.availableRooms || []);
+        if (roomListChat) app.renderRoomOptions(roomListChat, app.state.availableRooms || []);
       }
       entry.room.messages = [...new Map([...entry.room.messages, ...latest.messages].map((message) => [message.id, message])).values()].sort((a, b) => a.createdAt - b.createdAt).slice(-LOADED_MESSAGE_LIMIT);
       for (const message of latest.messages) if (message.recalledAt) app.applyRecall?.(roomId, { messageID: message.id, recalledAt: message.recalledAt, recalledBy: message.recalledBy });
@@ -51,7 +60,8 @@ export async function watchRoom(roomId, app) {
     app.cacheRoomSoon?.(roomId);
     if (result.hasMore && entry.receivedTs > previousReceivedTs) await watchRoom(roomId, app);
   } catch (error) {
-    if (error.status === 401) app.openChatSettings();
-    else if (error.status === 404) await app.removeJoinedRoom(roomId, { reason: false });
+    const status = error instanceof Error && "status" in error ? error.status : undefined;
+    if (status === 401) app.openChatSettings();
+    else if (status === 404) await app.removeJoinedRoom(roomId, { reason: false });
   }
 }

@@ -1,12 +1,16 @@
-export function pruneMessageRows(list, messages) {
+import type { App, Message, ReadingPosition } from "./app-types.js";
+
+interface FlashRow extends HTMLElement { _jumpFlashTimer?: number }
+
+export function pruneMessageRows(list: HTMLElement, messages: Message[]) {
   const ids = new Set(messages.map((message) => message.id));
-  for (const row of list.querySelectorAll("[data-msg-id]")) if (!ids.has(row.dataset.msgId)) row.remove();
-  const days = new Set([...list.querySelectorAll("[data-msg-id]")].map((row) => row.dataset.day));
-  for (const separator of list.querySelectorAll(".day-sep")) if (!days.has(separator.dataset.day)) separator.remove();
+  for (const row of list.querySelectorAll<HTMLElement>("[data-msg-id]")) if (!row.dataset.msgId || !ids.has(row.dataset.msgId)) row.remove();
+  const days = new Set([...list.querySelectorAll<HTMLElement>("[data-msg-id]")].map((row) => row.dataset.day ?? ""));
+  for (const separator of list.querySelectorAll<HTMLElement>(".day-sep")) if (!days.has(separator.dataset.day ?? "")) separator.remove();
   if (!days.size) list.querySelectorAll(".gap").forEach((gap) => gap.remove());
 }
 
-export function hasMessageSelection(list) {
+export function hasMessageSelection(list: HTMLElement) {
   const selection = getSelection();
   return Boolean(selection && !selection.isCollapsed
     && (list.contains(selection.anchorNode) || list.contains(selection.focusNode)));
@@ -14,21 +18,22 @@ export function hasMessageSelection(list) {
 
 // A held pointer or a live selection owns the viewport. Layout writes may only
 // follow the bottom when neither gesture is active.
-export function pointerOrSelectionActive(app) {
+export function pointerOrSelectionActive(app: App) {
   if (app.state.threadPointerDown) return true;
-  const list = document.querySelector("#msgList");
+  const list = document.querySelector<HTMLElement>("#msgList");
   return Boolean(list && hasMessageSelection(list));
 }
 
-export function followsBottom(app, threshold = -1) {
+export function followsBottom(app: App, threshold = -1) {
   if (pointerOrSelectionActive(app)) return false;
-  const thread = document.querySelector("#thread");
+  const thread = document.querySelector<HTMLElement>("#thread");
   return Boolean(app.state.followBottom || (thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight <= threshold));
 }
 
 // A search jump parks one row near the top of the thread and flashes it briefly.
-export function flashMessageRow(app, row) {
-  const thread = document.querySelector("#thread");
+export function flashMessageRow(app: App, row: FlashRow) {
+  const thread = document.querySelector<HTMLElement>("#thread");
+  if (!thread) return;
   thread.scrollTop += row.getBoundingClientRect().top - (thread.getBoundingClientRect().top + thread.clientTop) - 12;
   app.state.followBottom = false;
   // Keep a programmatic search jump from being mistaken for the reader returning to the tail.
@@ -42,7 +47,7 @@ export function flashMessageRow(app, row) {
 }
 
 // Resolve app.state.focusMessageId against the loaded state and rendered rows.
-export function focusedMessage(app, list, messages) {
+export function focusedMessage(app: App, list: HTMLElement, messages: Message[]) {
   const id = app.state.focusMessageId;
   if (!id) return null;
   const index = messages.findIndex((message) => message.id === id);
@@ -50,13 +55,15 @@ export function focusedMessage(app, list, messages) {
   return { id, index, existing: list.querySelector(`[data-msg-id="${CSS.escape(id)}"]`) };
 }
 
-export function trimMessages(list, app) {
+export function trimMessages(list: HTMLElement, app: App) {
   if (list.children.length <= 400 || hasMessageSelection(list)) return;
   // Trimming removes content above the reader. While they are browsing older
   // history that would shift the viewport, so only trim near the newest tail.
-  const thread = document.querySelector("#thread");
+  const thread = document.querySelector<HTMLElement>("#thread");
   if (thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight > 80) return;
-  const saved = app.state.positions.get(app.state.room?.id), rows = [...list.querySelectorAll("[data-msg-id]")];
+  const position = app.state.positions.get(app.state.room?.id ?? "");
+  const saved: ReadingPosition | undefined = position && typeof position === "object" ? position : undefined;
+  const rows = [...list.querySelectorAll<HTMLElement>("[data-msg-id]")];
   const anchor = saved?.messageId && rows.find((row) => row.dataset.msgId === saved.messageId);
   if (anchor && rows.indexOf(anchor) < rows.length - 280) {
     const recent = rows.at(-300);
@@ -66,7 +73,7 @@ export function trimMessages(list, app) {
     const gap = document.createElement("li"); gap.className = "gap"; app.setText(gap, "messagesBetweenOmitted"); anchor.after(gap);
     return;
   }
-  while (list.children.length > 300) list.removeChild(list.firstChild);
+  while (list.children.length > 300 && list.firstChild) list.removeChild(list.firstChild);
   if (list.firstElementChild && !list.firstElementChild.classList.contains("gap")) {
     const gap = document.createElement("li"); gap.className = "gap"; app.setText(gap, "earlierMessages"); list.insertBefore(gap, list.firstChild);
   }

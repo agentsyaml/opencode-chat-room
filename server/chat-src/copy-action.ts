@@ -1,8 +1,11 @@
 // Copy buttons for resource cards, the file list, and the preview header.
+import type { App } from "./app-types.js";
 import { copyTextToClipboard } from "./clipboard.js";
 import { iconNode } from "./icons.js";
 
-export function createCopyButton(app, className = "") {
+type CopyButton = HTMLButtonElement & { _copyFeedbackTimer?: number };
+
+export function createCopyButton(app: App, className = ""): CopyButton {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `copy-action ${className}`.trim();
@@ -18,7 +21,7 @@ export function createCopyButton(app, className = "") {
   return button;
 }
 
-export function setCopyFeedback(button, app, copied) {
+export function setCopyFeedback(button: CopyButton, app: App, copied: boolean) {
   clearTimeout(button._copyFeedbackTimer);
   button.classList.toggle("is-copied", copied);
   button.classList.toggle("is-copy-failed", !copied);
@@ -35,7 +38,7 @@ export function setCopyFeedback(button, app, copied) {
   }, 1600);
 }
 
-export async function copyResourceText(button, app, readText) {
+export async function copyResourceText(button: CopyButton, app: App, readText: () => Promise<unknown>) {
   let copied = false;
   try {
     const text = await readText();

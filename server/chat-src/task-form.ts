@@ -1,22 +1,37 @@
 // Task form fields shared by the create and edit forms: people pickers and steps.
+import type { App } from "./app-types.js";
 import { icon } from "./icons.js";
 
 export const TITLE_MAX = 200, TEXT_MAX = 5000, STEP_MAX = 300, STEPS_MAX = 30;
 
-export const roomPeople = (app) => {
+type TaskStep = { text?: string; done?: boolean };
+type TaskDraft = { title: string; description: string; dueDate: string; participants: string[]; conclusion: string; assignee: string; steps: TaskStep[] };
+type TaskFormTask = { title: string; description?: string; dueDate?: string; assignee?: string; participants?: string[]; steps?: TaskStep[]; conclusion?: string };
+type TaskFormView = {
+  app: App;
+  dateValue: (value: unknown) => string;
+  participantsOf: (task: TaskFormTask) => string[];
+  stepsOf: (task: TaskFormTask) => TaskStep[];
+  onCancel: (task: TaskFormTask) => void;
+  onSave: (task: TaskFormTask, draft: TaskDraft) => Promise<boolean>;
+  showError: (key: string) => void;
+};
+
+export const roomPeople = (app: App) => {
   const room = app.state.room;
+  const members = (room ? app.state.memberSessions.get(room.id) : undefined) ?? [];
   return [...new Set([
     ...(room?.participants || []).map((person) => person.name),
-    ...(app.state.memberSessions.get(room?.id) || []).map((member) => member.name),
-  ].filter(Boolean))]
+    ...members.map((member) => member.name),
+  ].filter((name): name is string => Boolean(name)))]
     .sort((left, right) => String(left).localeCompare(String(right), app.intlLocale()));
 };
 
-export const fillAssignees = (app, select, value) => {
+export const fillAssignees = (app: App, select: HTMLSelectElement, value: string) => {
   const names = roomPeople(app);
   if (value && !names.includes(value)) names.push(value);
   select.textContent = "";
-  const add = (name, label) => {
+  const add = (name: string, label: string) => {
     const option = document.createElement("option");
     option.value = name;
     option.textContent = label;
@@ -27,7 +42,7 @@ export const fillAssignees = (app, select, value) => {
   select.value = names.includes(value) ? value : "";
 };
 
-export const fillPeople = (app, container, selected = []) => {
+export const fillPeople = (app: App, container: HTMLElement, selected: string[] = []) => {
   container.textContent = "";
   const names = roomPeople(app);
   // Keep participants who left visible so an unrelated edit does not drop them.
@@ -45,14 +60,14 @@ export const fillPeople = (app, container, selected = []) => {
   }
 };
 
-export const readPeople = (container) => [...container.querySelectorAll('input[type="checkbox"]:checked')]
+export const readPeople = (container: HTMLElement) => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:checked')]
   .map((input) => input.value);
 
 // One editor for create and edit forms: text, done flag, and a remove button.
-export function createStepsEditor(app, container, addButton, initial = []) {
-  const rows = [];
+export function createStepsEditor(app: App, container: HTMLElement, addButton: HTMLButtonElement, initial: TaskStep[] = []) {
+  const rows: HTMLDivElement[] = [];
   const sync = () => { addButton.disabled = rows.length >= STEPS_MAX; };
-  const addRow = (step: { text?: string; done?: boolean } = {}) => {
+  const addRow = (step: TaskStep = {}) => {
     if (rows.length >= STEPS_MAX) return null;
     const row = document.createElement("div");
     row.className = "task-step-row";
@@ -85,20 +100,20 @@ export function createStepsEditor(app, container, addButton, initial = []) {
     return row;
   };
   const read = () => rows
-    .map((row) => ({ text: row.querySelector(".task-step-text").value.trim(), done: row.querySelector(".task-step-done").checked }))
+    .map((row) => ({ text: row.querySelector<HTMLInputElement>(".task-step-text")?.value.trim() ?? "", done: row.querySelector<HTMLInputElement>(".task-step-done")?.checked === true }))
     .filter((step) => step.text);
   const reset = () => { rows.splice(0).forEach((row) => row.remove()); sync(); };
-  addButton.addEventListener("click", () => addRow()?.querySelector<HTMLInputElement>(".task-step-text")!.focus());
+  addButton.addEventListener("click", () => addRow()?.querySelector<HTMLInputElement>(".task-step-text")?.focus());
   initial.forEach((step) => addRow(step));
   return { addRow, read, reset };
 }
 
-export const buildTaskForm = (view, task) => {
+export const buildTaskForm = (view: TaskFormView, task: TaskFormTask) => {
   const { app } = view;
   const form = document.createElement("form");
   form.className = "task-edit-form";
   form.noValidate = true;
-  const field = (className, key, control) => {
+  const field = (className: string, key: string, control: HTMLElement) => {
     const label = document.createElement("label");
     const text = document.createElement("span");
     label.className = `field task-field ${className}`;
@@ -108,7 +123,7 @@ export const buildTaskForm = (view, task) => {
     label.append(text, control);
     return label;
   };
-  const legendField = (className, key, children) => {
+  const legendField = (className: string, key: string, children: HTMLElement[]) => {
     const set = document.createElement("fieldset");
     const legend = document.createElement("legend");
     const text = document.createElement("span");

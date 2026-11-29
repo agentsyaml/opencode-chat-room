@@ -1,14 +1,26 @@
 // A waiting worker means a new release is ready. Never reload on our own: a page can
 // hold a draft or a reply in progress, so the person decides when to apply it.
+import type { App } from "./app-types.js";
+
 const UPDATE_CHECK_MS = 30 * 60 * 1000;
 
-export function initPwa(app) {
+interface PrecacheMessage {
+  type?: unknown;
+  phase?: unknown;
+  pending?: unknown;
+}
+
+function isPrecacheMessage(value: unknown): value is PrecacheMessage {
+  return typeof value === "object" && value !== null;
+}
+
+export function initPwa(app: App) {
   if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
-  const panel = app.$("#pwaUpdate"), accept = app.$("#btnPwaUpdate"), later = app.$("#btnPwaLater");
-  const retry = app.$("#btnPwaRetry"), title = app.$("#pwaUpdateTitle"), body = app.$("#pwaUpdateBody");
+  const panel = app.$("#pwaUpdate"), accept = app.$<HTMLButtonElement>("#btnPwaUpdate"), later = app.$<HTMLButtonElement>("#btnPwaLater");
+  const retry = app.$<HTMLButtonElement>("#btnPwaRetry"), title = app.$("#pwaUpdateTitle"), body = app.$("#pwaUpdateBody");
   if (!panel || !accept || !later || !retry || !title || !body) return;
-  let registration = null;
-  let waiting = null;
+  let registration: ServiceWorkerRegistration | null = null;
+  let waiting: ServiceWorker | null = null;
   let reloading = false;
   let reloaded = false;
   let lastCheck = 0;
@@ -16,7 +28,7 @@ export function initPwa(app) {
   let dismissed = false;
   let state = "idle";
 
-  const render = (next, count = pending) => {
+  const render = (next: string, count = pending) => {
     // The first install claims this page too. It is not an upgrade, so it stays silent.
     if (!navigator.serviceWorker.controller || dismissed) return;
     state = next;
@@ -46,7 +58,7 @@ export function initPwa(app) {
     if (!navigator.serviceWorker.controller || dismissed) return;
     render("failed");
   };
-  const watchWorker = (worker) => {
+  const watchWorker = (worker: ServiceWorker | null) => {
     if (!worker) return;
     const settled = () => {
       if (worker.state === "installed") {
@@ -59,7 +71,7 @@ export function initPwa(app) {
     settled();
     worker.addEventListener("statechange", settled);
   };
-  const watchRegistration = (next) => {
+  const watchRegistration = (next: ServiceWorkerRegistration) => {
     registration = next;
     if (registration.waiting) {
       waiting = registration.waiting;
@@ -69,7 +81,7 @@ export function initPwa(app) {
       dismissed = false;
       waiting = null;
       render("downloading");
-      watchWorker(registration.installing);
+      watchWorker(next.installing);
     });
   };
   const checkForUpdate = () => {
@@ -97,9 +109,9 @@ export function initPwa(app) {
     render("downloading");
     registration?.update().catch(fail);
   });
-  navigator.serviceWorker.addEventListener("message", (event) => {
+  navigator.serviceWorker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const data = event.data;
-    if (!data || data.type !== "OC_PRECACHE") return;
+    if (!isPrecacheMessage(data) || data.type !== "OC_PRECACHE") return;
     if (data.phase === "downloading") render("downloading");
     else if (data.phase === "ready") render("ready", Number(data.pending) || 0);
     else if (data.phase === "failed") fail();

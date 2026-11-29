@@ -1,56 +1,79 @@
 import { createRandomId } from "./state.js";
 
-const trustedChipNames = new Map();
+// Props installEditor() defines on the contenteditable element it wraps.
+export type EditorElement = HTMLElement & {
+  value: string;
+  draftValue: string;
+  selectionStart: number;
+  selectionEnd: number;
+  getSelectionOffsets: () => [number, number];
+  setCaret: (offset: number) => void;
+  moveCaretToLineEdge: (end: boolean) => void;
+  setSelectionRange: (start: number, end?: number) => void;
+  replaceTextRange: (start: number, end: number, value: string) => void;
+  isKnownMention?: (name: string) => boolean;
+  mentionLabel?: (name: string) => string;
+};
+
+// Optional hooks wired by the caller after installEditor().
+type MentionEditor = HTMLElement & {
+  isKnownMention?: (name: string) => boolean;
+  mentionLabel?: (name: string) => string;
+};
+type Point = [Node, number];
+
+const trustedChipNames = new Map<string, string>();
 const autoSeparator = "\uE000\uE001";
-function mentionName(node) {
-  const name = trustedChipNames.get(node.dataset?.chatChip);
+function mentionName(node: HTMLElement): string | null {
+  const chip = node.dataset.chatChip;
+  const name = chip === undefined ? undefined : trustedChipNames.get(chip);
   return name !== undefined && node.dataset.mention === name ? name : null;
 }
-function chipLabel(editor, name) {
+function chipLabel(editor: MentionEditor, name: string): string {
   return editor.mentionLabel ? editor.mentionLabel(name) : name;
 }
 
-export function editorText(editor, draft = false) {
+export function editorText(editor: HTMLElement, draft = false): string {
   if (editor.childNodes.length === 1 && editor.firstChild?.nodeName === "BR") return "";
   if (editor.childNodes.length === 1 && editor.firstChild?.nodeName === "DIV" && editor.firstElementChild?.nodeName === "BR") return "";
   let value = "";
-  const block = (node) => node.nodeType === Node.ELEMENT_NODE && node.tagName === "DIV";
-  const walk = (node) => {
-    if (node.nodeType === Node.TEXT_NODE) value += draft ? encodeDraftText(node.nodeValue) : node.nodeValue;
-    else if (node.nodeType === Node.ELEMENT_NODE) {
-      const mention = mentionName(node);
-      if (node.dataset?.chatAutoSeparator) value += draft && node.textContent.startsWith(" ")
-        ? autoSeparator + encodeDraftText(node.textContent.slice(1)) : draft ? encodeDraftText(node.textContent) : node.textContent;
+  const block = (node: Node) => node.nodeName === "DIV";
+  const walk = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) value += draft ? encodeDraftText(node.nodeValue ?? "") : node.nodeValue ?? "";
+    else if (node instanceof HTMLElement) {
+      const mention = mentionName(node), text = node.textContent ?? "";
+      if (node.dataset.chatAutoSeparator) value += draft && text.startsWith(" ")
+        ? autoSeparator + encodeDraftText(text.slice(1)) : draft ? encodeDraftText(text) : text;
       else if (mention !== null) value += `<at>@${mention}</at>`;
-      else if (node.tagName === "BR") { if (!node.dataset?.chatTail) value += "\n"; }
+      else if (node.tagName === "BR") { if (!node.dataset.chatTail) value += "\n"; }
       else node.childNodes.forEach((child, index, all) => {
         if (index && (block(child) || block(all[index - 1]))) value += "\n";
-        if (!(block(child) && child.childNodes.length === 1 && child.firstChild.nodeName === "BR")) walk(child);
+        if (!(block(child) && child.childNodes.length === 1 && child.firstChild?.nodeName === "BR")) walk(child);
       });
     }
   };
   editor.childNodes.forEach((node, index, all) => {
     if (index && (block(node) || block(all[index - 1]))) value += "\n";
-    if (!(block(node) && node.childNodes.length === 1 && node.firstChild.nodeName === "BR")) walk(node);
+    if (!(block(node) && node.childNodes.length === 1 && node.firstChild?.nodeName === "BR")) walk(node);
   });
   return value;
 }
 
-export const editorDraftText = (editor) => editorText(editor, true);
-export const autoMentionDraft = (name) => `<at>@${name}</at>${autoSeparator}`;
+export const editorDraftText = (editor: HTMLElement): string => editorText(editor, true);
+export const autoMentionDraft = (name: string): string => `<at>@${name}</at>${autoSeparator}`;
 const literalMention = /<at>@([^<]+)<\/at>/g;
-function encodeDraftText(text) { return String(text).replace(/\uE000/g, "\uE000\uE000").replace(literalMention, "\uE000$&"); }
-function appendText(editor, text) {
+function encodeDraftText(text: string): string { return String(text).replace(/\uE000/g, "\uE000\uE000").replace(literalMention, "\uE000$&"); }
+function appendText(editor: HTMLElement, text: string): void {
   String(text).split("\n").forEach((line, index) => {
     if (index) editor.append(document.createElement("br"));
     if (line) editor.append(document.createTextNode(line));
   });
 }
 
-export function setEditorText(editor, value, draft = false) {
+export function setEditorText(editor: HTMLElement, value: string, draft = false): void {
   editor.replaceChildren();
   const pattern = draft ? /\uE000\uE001|\uE000\uE000|\uE000<at>@([^<]+)<\/at>|<at>@([^<]+)<\/at>/g : /<at>@([^<]+)<\/at>/g;
-  let offset = 0, match;
+  let offset = 0, match: RegExpExecArray | null;
   while ((match = pattern.exec(String(value))) !== null) {
     appendText(editor, String(value).slice(offset, match.index));
     if (draft && match[0] === autoSeparator) { editor.append(createAutoSeparator()); offset = pattern.lastIndex; continue; }
@@ -63,119 +86,131 @@ export function setEditorText(editor, value, draft = false) {
   pruneTrustedChipNames();
 }
 
-export function editorSelectionOffsets(editor) {
+export function editorSelectionOffsets(editor: HTMLElement): [number, number] {
   const selection = getSelection();
   if (!selection?.rangeCount || !editor.contains(selection.anchorNode)) return [editorText(editor).length, editorText(editor).length];
   const selected = selection.getRangeAt(0), collapsed = selected.collapsed;
-  const offset = (node, position, isStart) => {
-    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-    const chip = element?.closest(".editor-mention");
+  const offset = (node: Node, position: number, isStart: boolean): number => {
+    const element = node instanceof HTMLElement ? node : node.parentElement;
+    const chip = element?.closest<HTMLElement>(".editor-mention");
     const raw = lengthBefore(editor, node, position);
-    if (chip && editor.contains(chip) && mentionName(chip) !== null) {
-      const start = lengthBefore(editor, chip, 0), end = start + `<at>@${mentionName(chip)}</at>`.length;
+    if (chip && editor.contains(chip)) {
+      const name = mentionName(chip);
       // A caret strictly inside a non-editable chip (e.g. left there by an
       // ESC-cancelled IME composition) is not a text position; snap to the end.
       // A selection edge inside a chip expands to the whole chip so copy and
       // cut keep the mention token instead of falling back to plain text.
-      if (raw > start && raw < end) return collapsed || !isStart ? end : start;
+      if (name !== null) {
+        const start = lengthBefore(editor, chip, 0), end = start + `<at>@${name}</at>`.length;
+        if (raw > start && raw < end) return collapsed || !isStart ? end : start;
+      }
     }
     return raw;
   };
   return [offset(selected.startContainer, selected.startOffset, true), offset(selected.endContainer, selected.endOffset, false)];
 }
 
-function lengthBefore(root, target, position) {
-  const block = (node) => node.nodeType === Node.ELEMENT_NODE && node.tagName === "DIV";
-  const length = (node) => node.nodeType === Node.TEXT_NODE ? node.length
-    : mentionName(node) !== null ? `<at>@${mentionName(node)}</at>`.length
-      : node.tagName === "BR" ? (node.dataset?.chatTail ? 0 : 1) : childrenLength(node);
-  const childrenLength = (parent, until = parent.childNodes.length) => {
+function lengthBefore(root: Node, target: Node, position: number): number {
+  const block = (node: Node) => node.nodeName === "DIV";
+  const length = (node: Node): number => {
+    if (node instanceof Text) return node.length;
+    const mention = node instanceof HTMLElement ? mentionName(node) : null;
+    if (mention !== null) return `<at>@${mention}</at>`.length;
+    if (node instanceof HTMLElement && node.tagName === "BR") return node.dataset.chatTail ? 0 : 1;
+    return childrenLength(node);
+  };
+  const childrenLength = (parent: Node, until = parent.childNodes.length): number => {
     let sum = 0;
     for (let index = 0; index < until; index++) {
       const child = parent.childNodes[index];
       if (index && (block(child) || block(parent.childNodes[index - 1]))) sum++;
-      if (!(block(child) && child.childNodes.length === 1 && child.firstChild.nodeName === "BR")) sum += length(child);
+      if (!(block(child) && child.childNodes.length === 1 && child.firstChild?.nodeName === "BR")) sum += length(child);
     }
     return sum;
   };
-  const visit = (node) => {
-    if (node === target) return node.nodeType === Node.TEXT_NODE ? Math.min(position, node.length)
+  const visit = (node: Node): number => {
+    if (node === target) return node instanceof Text ? Math.min(position, node.length)
       : childrenLength(node, position);
     let total = 0;
     for (let index = 0; index < node.childNodes.length; index++) {
       const child = node.childNodes[index];
       if (index && (block(child) || block(node.childNodes[index - 1]))) total++;
       if (child === target || child.contains(target)) return total + visit(child);
-      if (!(block(child) && child.childNodes.length === 1 && child.firstChild.nodeName === "BR")) total += length(child);
+      if (!(block(child) && child.childNodes.length === 1 && child.firstChild?.nodeName === "BR")) total += length(child);
     }
     return total;
   };
   return visit(root);
 }
 
-export function setCaret(editor, offset) {
+export function setCaret(editor: HTMLElement, offset: number): void {
   const selection = getSelection(), range = document.createRange();
   // Chromium starts IME composition poorly at an element boundary next to a
   // non-editable chip; keep the caret inside a real text node instead.
   const [container, index] = textPoint(editorPoint(editor, offset));
   range.setStart(container, index); range.collapse(true);
-  selection.removeAllRanges(); selection.addRange(range);
+  selection?.removeAllRanges(); selection?.addRange(range);
 }
 
-function textPoint([container, offset]) {
+function textPoint([container, offset]: Point): Point {
   if (container.nodeType !== Node.ELEMENT_NODE) return [container, offset];
   const child = container.childNodes[offset], previous = container.childNodes[offset - 1];
-  if (child?.nodeType === Node.TEXT_NODE && child.length === 0) {
+  if (child instanceof Text && child.length === 0) {
     const next = child.nextSibling;
-    if (next?.nodeType === Node.TEXT_NODE) { child.remove(); return [next, 0]; }
+    if (next instanceof Text) { child.remove(); return [next, 0]; }
   }
-  if (child?.nodeType === Node.TEXT_NODE) return [child, 0];
-  if (previous?.nodeType === Node.TEXT_NODE) return [previous, previous.length];
+  if (child instanceof Text) return [child, 0];
+  if (previous instanceof Text) return [previous, previous.length];
   const text = document.createTextNode("");
   container.insertBefore(text, child || null);
   return [text, 0];
 }
 
-export function setEditorSelection(editor, start, end = start) {
+export function setEditorSelection(editor: HTMLElement, start: number, end = start): void {
   const range = document.createRange(), selection = getSelection();
   const first = editorPoint(editor, start), last = editorPoint(editor, end);
   range.setStart(first[0], first[1]); range.setEnd(last[0], last[1]);
-  selection.removeAllRanges(); selection.addRange(range);
+  selection?.removeAllRanges(); selection?.addRange(range);
 }
 
-function editorPoint(editor, offset) {
+function editorPoint(editor: HTMLElement, offset: number): Point {
   const atEnd = offset === editorText(editor).length;
   if (atEnd && editor.lastChild?.nodeType === Node.TEXT_NODE && editor.lastChild.nodeValue === "") editor.lastChild.remove();
   const last = editor.lastElementChild;
   if (atEnd && editor.lastChild === last && last?.tagName === "DIV" && last.firstChild?.nodeName === "BR") {
     const text = last.appendChild(document.createTextNode("")); return [text, 0];
   }
-  if (atEnd && editor.lastChild?.nodeName === "BR") {
-    if (!editor.lastChild.dataset?.chatTail) {
-      const tail = document.createElement("br");
-      tail.dataset.chatTail = "true";
-      editor.append(tail);
+  const tail = editor.lastChild;
+  if (atEnd && tail instanceof HTMLElement && tail.nodeName === "BR") {
+    if (!tail.dataset.chatTail) {
+      const created = document.createElement("br");
+      created.dataset.chatTail = "true";
+      editor.append(created);
     }
     return [editor, editor.childNodes.length - 1];
   }
-  const block = (node) => node.nodeType === Node.ELEMENT_NODE && node.tagName === "DIV";
-  let left = offset, point = null;
-  const visit = (node) => {
+  const block = (node: Node) => node.nodeName === "DIV";
+  let left = offset, point: Point | null = null;
+  const visit = (node: Node): void => {
     if (point) return;
-    if (node.nodeType === Node.TEXT_NODE) {
+    if (node instanceof Text) {
       if (left <= node.length) point = [node, left]; else left -= node.length;
-    } else if (node.nodeType === Node.ELEMENT_NODE && mentionName(node) !== null) {
-      const index = [...node.parentNode.childNodes].indexOf(node), length = `<at>@${mentionName(node)}</at>`.length;
-      if (left <= length) point = [node.parentNode, index + (left ? 1 : 0)]; else left -= length;
-    } else if (node.tagName === "BR") {
-      const index = [...node.parentNode.childNodes].indexOf(node);
-      if (left <= 1) point = [node.parentNode, index + (left ? 1 : 0)]; else left--;
+    } else if (node instanceof HTMLElement && mentionName(node) !== null) {
+      const parent = node.parentNode;
+      if (!parent) return;
+      const index = [...parent.childNodes].indexOf(node), length = `<at>@${mentionName(node)}</at>`.length;
+      if (left <= length) point = [parent, index + (left ? 1 : 0)]; else left -= length;
+    } else if (node instanceof HTMLElement && node.tagName === "BR") {
+      const parent = node.parentNode;
+      if (!parent) return;
+      const index = [...parent.childNodes].indexOf(node);
+      if (left <= 1) point = [parent, index + (left ? 1 : 0)]; else left--;
     } else node.childNodes.forEach((child, index, all) => {
       if (index && (block(child) || block(all[index - 1]))) {
         if (left === 0) { point = [node, index]; return; }
         left--;
       }
-      if (!(block(child) && child.childNodes.length === 1 && child.firstChild.nodeName === "BR")) visit(child);
+      if (!(block(child) && child.childNodes.length === 1 && child.firstChild?.nodeName === "BR")) visit(child);
     });
   };
   visit(editor);
@@ -183,7 +218,7 @@ function editorPoint(editor, offset) {
   const node = editor.appendChild(document.createTextNode("")); return [node, 0];
 }
 
-export function replaceEditorRange(editor, start, end, value, parseMentions = true) {
+export function replaceEditorRange(editor: HTMLElement, start: number, end: number, value: string, parseMentions = true): void {
   const emptyBefore = !editorText(editor);
   setEditorSelection(editor, start, end);
   if (!parseMentions && document.execCommand("insertText", false, String(value))) {
@@ -219,13 +254,13 @@ export function replaceEditorRange(editor, start, end, value, parseMentions = tr
   editor.dataset.empty = editorText(editor) ? "false" : "true";
 }
 
-function trimTrailingBreak(editor) {
-  let last = editor.lastChild;
-  if (last?.nodeName === "BR" && last.dataset?.chatTail) last = last.previousSibling;
+function trimTrailingBreak(editor: HTMLElement): void {
+  let last: ChildNode | null = editor.lastChild;
+  if (last instanceof HTMLElement && last.nodeName === "BR" && last.dataset.chatTail) last = last.previousSibling;
   if (last?.nodeName === "BR") last.remove();
 }
 
-function sanitizeEditor(editor) {
+function sanitizeEditor(editor: HTMLElement): void {
   for (const node of editor.querySelectorAll("*")) {
     if (node.tagName === "BR" || node.classList.contains("editor-mention") || node.hasAttribute("data-chat-auto-separator")) continue;
     const selection = getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
@@ -243,14 +278,15 @@ function sanitizeEditor(editor) {
   }
 }
 
-function knownMentions(editor, text) {
+function knownMentions(editor: MentionEditor, text: string): string {
   // A copied mention only comes back if that name is still in the room.
-  return text.replace(/<at>@([^<]+)<\/at>/g, (token, name) => editor.isKnownMention && !editor.isKnownMention(name) ? `@${name}` : token);
+  return text.replace(/<at>@([^<]+)<\/at>/g, (token: string, name: string) => editor.isKnownMention && !editor.isKnownMention(name) ? `@${name}` : token);
 }
-function escapeHTML(text) { return String(text).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]); }
-function textHTML(text) { return escapeHTML(text).replace(/\r\n|\r|\n/g, "<br>"); }
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+function escapeHTML(text: string): string { return String(text).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]); }
+function textHTML(text: string): string { return escapeHTML(text).replace(/\r\n|\r|\n/g, "<br>"); }
 
-function createMention(editor, name) {
+function createMention(editor: MentionEditor, name: string): HTMLSpanElement {
   const chip = document.createElement("span"), label = chipLabel(editor, name);
   chip.className = "editor-mention"; chip.dataset.mention = name;
   chip.dataset.chatChip = createRandomId(); trustedChipNames.set(chip.dataset.chatChip, name);
@@ -258,46 +294,48 @@ function createMention(editor, name) {
   chip.setAttribute("aria-label", `Mention ${label}`); chip.textContent = `@${label}`;
   return chip;
 }
-function createAutoSeparator() {
+function createAutoSeparator(): HTMLSpanElement {
   const separator = document.createElement("span");
   separator.dataset.chatAutoSeparator = "true"; separator.textContent = " ";
   return separator;
 }
-function wrapAutoSeparator(editor, offset) {
+function wrapAutoSeparator(editor: HTMLElement, offset: number): void {
   const start = editorPoint(editor, offset), end = editorPoint(editor, offset + 1), range = document.createRange();
   range.setStart(start[0], start[1]); range.setEnd(end[0], end[1]); range.deleteContents(); range.insertNode(createAutoSeparator());
 }
 
-function deleteMentionAtCaret(editor, event) {
+function deleteMentionAtCaret(editor: HTMLElement, event: KeyboardEvent | InputEvent): void {
   if (event.isComposing) return;
-  const backward = event.inputType === "deleteContentBackward" || (event.key === "Backspace" && event.keyCode !== 229);
+  const backward = ("inputType" in event && event.inputType === "deleteContentBackward") || ("key" in event && event.key === "Backspace" && event.keyCode !== 229);
   if (!backward) return;
   const [caret, end] = editorSelectionOffsets(editor);
   if (caret !== end) return;
-  const chips = [...editor.querySelectorAll(".editor-mention")];
-  const separator = [...editor.querySelectorAll("[data-chat-auto-separator]")].find((node) => {
+  const chips = [...editor.querySelectorAll<HTMLElement>(".editor-mention")];
+  const separator = [...editor.querySelectorAll<HTMLElement>("[data-chat-auto-separator]")].find((node) => {
     const start = lengthBefore(editor, node, 0);
     return caret === start + 1 && node.previousElementSibling?.classList.contains("editor-mention");
   });
-  const mention = separator?.previousElementSibling || chips.find((node) => {
+  const previous = separator?.previousElementSibling;
+  const mention = previous instanceof HTMLElement ? previous : chips.find((node) => {
     const start = lengthBefore(editor, node, 0);
     return caret > start && caret <= start + `<at>@${mentionName(node)}</at>`.length;
   });
   if (!mention) return;
   const start = lengthBefore(editor, mention, 0);
-  const autoSeparator = mention.nextElementSibling?.dataset.chatAutoSeparator ? mention.nextElementSibling : null;
+  const next = mention.nextElementSibling;
+  const autoSeparator = next?.getAttribute("data-chat-auto-separator") ? next : null;
   event.preventDefault(); mention.remove(); autoSeparator?.remove(); setCaret(editor, start);
   editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
 }
 
-function pruneTrustedChipNames() {
+function pruneTrustedChipNames(): void {
   const live = new Set([...document.querySelectorAll<HTMLElement>("[data-chat-chip]")].map((node) => node.dataset.chatChip));
   const stale = [...trustedChipNames.keys()].filter((id) => !live.has(id));
   // shortcut: retain 2,048 detached IDs for undo history; raise if longer histories are required.
   stale.slice(0, Math.max(0, stale.length - 2048)).forEach((id) => trustedChipNames.delete(id));
 }
 
-export function installEditor(editor) {
+export function installEditor(editor: HTMLElement): void {
   Object.defineProperty(editor, "value", {
     get: () => editorText(editor), set: (value) => setEditorText(editor, value),
   });
@@ -308,9 +346,10 @@ export function installEditor(editor) {
     selectionStart: { get: () => editorSelectionOffsets(editor)[0] },
     selectionEnd: { get: () => editorSelectionOffsets(editor)[1] },
   });
-  editor.getSelectionOffsets = () => editorSelectionOffsets(editor);
-  editor.setCaret = (offset) => setCaret(editor, offset);
-  editor.moveCaretToLineEdge = (end) => {
+  const control = editor as EditorElement;
+  control.getSelectionOffsets = () => editorSelectionOffsets(editor);
+  control.setCaret = (offset) => setCaret(editor, offset);
+  control.moveCaretToLineEdge = (end) => {
     const [start, finish] = editorSelectionOffsets(editor);
     const text = editorText(editor);
     const caret = end ? finish : start;
@@ -324,13 +363,13 @@ export function installEditor(editor) {
     const leading = !end ? text.slice(lineStart).match(/^(?:<at>@[^<]+<\/at>)+/) : null;
     setCaret(editor, leading ? lineStart + leading[0].length : target);
   };
-  editor.setSelectionRange = (start, end = start) => setEditorSelection(editor, start, end);
-  editor.replaceTextRange = (start, end, value) => replaceEditorRange(editor, start, end, value);
+  control.setSelectionRange = (start, end = start) => setEditorSelection(editor, start, end);
+  control.replaceTextRange = (start, end, value) => replaceEditorRange(editor, start, end, value);
   editor.addEventListener("input", pruneTrustedChipNames);
   editor.addEventListener("keydown", (event) => deleteMentionAtCaret(editor, event));
   editor.addEventListener("beforeinput", (event) => deleteMentionAtCaret(editor, event));
   editor.addEventListener("pointerdown", (event) => {
-    const chip = event.target.closest?.(".editor-mention");
+    const chip = event.target instanceof Element ? event.target.closest<HTMLElement>(".editor-mention") : null;
     if (!chip || !editor.contains(chip)) return;
     event.preventDefault();
     editor.focus({ preventScroll: true });
@@ -338,7 +377,7 @@ export function installEditor(editor) {
     // after it so a narrow or rounded chip cannot trap the caret before it.
     setCaret(editor, lengthBefore(editor, chip, 0) + `<at>@${mentionName(chip)}</at>`.length);
   });
-  const copySelection = (event) => {
+  const copySelection = (event: ClipboardEvent): string => {
     const [start, end] = editorSelectionOffsets(editor);
     if (start === end) return "";
     const text = editorText(editor).slice(start, end);
@@ -378,7 +417,7 @@ export function installEditor(editor) {
     if (!text) return;
     event.preventDefault();
     const range = document.caretRangeFromPoint?.(event.clientX, event.clientY), selection = getSelection();
-    if (range && editor.contains(range.startContainer)) { selection.removeAllRanges(); selection.addRange(range); }
+    if (range && editor.contains(range.startContainer)) { selection?.removeAllRanges(); selection?.addRange(range); }
     const [start, end] = editorSelectionOffsets(editor);
     const marked = html.includes("data-chatroom-mentions");
     const value = marked ? knownMentions(editor, text) : text;

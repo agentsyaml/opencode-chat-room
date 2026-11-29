@@ -1,7 +1,19 @@
 import { LS } from "./state.js";
 import { canRemoveMember, memberRoleBadge } from "./admin-badge.js";
+import type { App, I18nElement, Member, ReceiptData, Room } from "./app-types.js";
 
-export function initMembers(app) {
+const errorStatus = (error: unknown): number | undefined =>
+  error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : undefined;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+const activityState = (member: Member): string => {
+  const activity: unknown = member.activity;
+  if (typeof activity === "object" && activity !== null && "state" in activity && typeof activity.state === "string") return activity.state || "unknown";
+  return "unknown";
+};
+
+export function initMembers(app: App) {
   const $ = app.$;
 
   app.mentionNames = () => {
@@ -11,41 +23,45 @@ export function initMembers(app) {
       .map((person) => person.name));
   };
 
-  app.mentionExists = (name) => name === "all" || name === app.state.myName || app.mentionNames().has(name);
+  app.mentionExists = (name: string) => name === "all" || name === app.state.myName || app.mentionNames().has(name);
 
   app.renderMembers = () => {
     const people = app.state.room?.participants || [];
-    app.setText($("#btnMembers .action-label"), "membersCount", { count: people.length });
+    const membersLabel = $<I18nElement>("#btnMembers .action-label");
+    if (membersLabel) app.setText(membersLabel, "membersCount", { count: people.length });
     const list = $("#memberList");
+    if (!list) return;
     list.textContent = "";
     for (const person of people) {
       const row = document.createElement("li"), name = document.createElement("span"), time = document.createElement("span");
       name.textContent = person.name;
       time.className = "m-time";
-      time.textContent = app.fmtTime(person.joinedAt);
+      time.textContent = app.fmtTime(person.joinedAt ?? 0);
       row.append(name, time);
       list.append(row);
     }
-    $("#memberEmpty").hidden = people.length > 0;
-    if (app.mentionActive) app.updateMentionList();
+    const memberEmpty = $("#memberEmpty");
+    if (memberEmpty) memberEmpty.hidden = people.length > 0;
+    if (app.mentionActive) app.updateMentionList?.();
     void app.loadManageableMembers();
   };
 
   app.loadManageableMembers = async () => {
     const room = app.state.room;
     if (!room || app.state.memberApiUnavailable.has(room.id)) return;
+    const list = $("#memberList");
+    if (!list) return;
     const generation = app.state.pollGeneration;
     clearTimeout(app.state.memberRefreshTimer);
     try {
-      const members = await app.api(`/rooms/${encodeURIComponent(room.id)}/members`);
+      const members = await app.api(`/rooms/${encodeURIComponent(room.id)}/members`) as Member[];
       if (!current(app, room.id, generation)) return;
       const previous = app.state.memberSessions.get(room.id) || [];
-      const signature = (items) => items.map((member) => `${member.sessionID}\0${member.name}\0${member.type}`).sort().join("\u0001");
+      const signature = (items: ReadonlyArray<{ sessionID?: string; name?: string; type?: string }>) => items.map((member) => `${member.sessionID}\0${member.name}\0${member.type}`).sort().join("\u0001");
       const changed = signature(previous) !== signature(members);
       app.state.memberSessions.set(room.id, members);
-      if (changed && app.mentionActive) app.updateMentionList();
+      if (changed && app.mentionActive) app.updateMentionList?.();
       if (changed && room.kind !== "direct" && room.messages.some((message) => !message.senderSessionID && message.senderId === app.state.myName)) app.rerenderMessages();
-      const list = $("#memberList");
       const rows = Array.from<HTMLElement>(list.querySelectorAll("li[data-member-session-id]"));
       const actionKey = `${room.ownerId}\u0000${(room.adminIds ?? []).join("\u0000")}`;
       const actionsChanged = list.dataset.actionKey !== actionKey;
@@ -70,30 +86,32 @@ export function initMembers(app) {
           row.append(actions); list.append(row);
         }
       } else for (const member of members) updateActivity(list.querySelector(`[data-member-session-id="${CSS.escape(member.sessionID)}"]`), member, app);
-      $("#memberEmpty").hidden = members.length > 0;
+      const memberEmpty = $("#memberEmpty");
+      if (memberEmpty) memberEmpty.hidden = members.length > 0;
       void app.refreshJoinRequests?.();
-      app.queueReceiptObservation();
+      app.queueReceiptObservation?.();
       app.state.memberRefreshTimer = setTimeout(() => {
         if (current(app, room.id, generation) && !document.hidden) void app.loadManageableMembers();
       }, 5000);
     } catch (error) {
-      if (error.status === 401) app.openChatSettings();
-      else if (error.status === 404) app.state.memberApiUnavailable.add(room.id);
+      const status = errorStatus(error);
+      if (status === 401) app.openChatSettings();
+      else if (status === 404) app.state.memberApiUnavailable.add(room.id);
       else if (current(app, room.id, generation) && !document.hidden) app.state.memberRefreshTimer = setTimeout(() => void app.loadManageableMembers(), 5000);
     }
   };
 
-  app.loadVisibleReceipts = async (roomId, generation = app.state.pollGeneration) => {
-    if (app.state.receiptApiUnavailable.has(roomId) || !current(app, roomId, generation)) return;
+  app.loadVisibleReceipts = async (roomId?: string, generation = app.state.pollGeneration) => {
+    if (!roomId || app.state.receiptApiUnavailable.has(roomId) || !current(app, roomId, generation)) return;
     const ids = visibleMessageIDs(app);
     if (!ids.length) return;
     const query = new URLSearchParams({ messageIDs: ids.join(",") });
     try {
       const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/receipts?${query}`);
-      if (!current(app, roomId, generation)) return;
-      app.renderReceiptData(roomId, result.receipts || []);
+      if (!current(app, roomId, generation) || !isRecord(result)) return;
+      app.renderReceiptData(roomId, (result.receipts as ReceiptData[] | undefined) || []);
     } catch (error) {
-      if (error.status === 404) app.state.receiptApiUnavailable.add(roomId);
+      if (errorStatus(error) === 404) app.state.receiptApiUnavailable.add(roomId);
     }
   };
   app.queueReceiptRefresh = () => {
@@ -122,8 +140,8 @@ export function initMembers(app) {
     const self = app.state.memberSessions.get(room.id)?.find((member) => member.sessionID === LS.sessionID);
     if (self?.type !== "human" || !self.membershipID) return;
     const key = `${room.id}\0${self.membershipID}`;
-    const acknowledged = app.state.acknowledgedMessages.get(key) || new Set();
-    const pending = app.state.pendingAcknowledgements.get(key) || new Set();
+    const acknowledged = app.state.acknowledgedMessages.get(key) || new Set<string>();
+    const pending = app.state.pendingAcknowledgements.get(key) || new Set<string>();
     const ids = visibleMessageIDs(app).filter((id) => !acknowledged.has(id) && !pending.has(id));
     if (!ids.length) return;
     app.state.pendingAcknowledgements.set(key, pending);
@@ -131,13 +149,14 @@ export function initMembers(app) {
     try {
       const result = await app.api(`/rooms/${encodeURIComponent(room.id)}/receipts`, { method: "POST", body: JSON.stringify({ sessionID: LS.sessionID, membershipID: self.membershipID, messageIDs: ids, evidence: "displayed" }) });
       if (current(app, room.id, generation) && app.state.memberSessions.get(room.id)?.some((member) => member.sessionID === LS.sessionID && member.membershipID === self.membershipID)) {
-        acknowledgedMessages(app, key, acknowledged, result.acceptedIDs || []);
+        const accepted = isRecord(result) && Array.isArray(result.acceptedIDs) ? result.acceptedIDs as string[] : [];
+        acknowledgedMessages(app, key, acknowledged, accepted);
       }
-    } catch (error) { if (error.status === 404) app.state.receiptApiUnavailable.add(room.id); }
+    } catch (error) { if (errorStatus(error) === 404) app.state.receiptApiUnavailable.add(room.id); }
     finally { ids.forEach((id) => pending.delete(id)); }
   };
 
-  app.startDirect = async (member) => {
+  app.startDirect = async (member: Member) => {
     const source = app.state.room;
     if (!source) return;
     const name = app.state.myName, intent = ++app.state.navigationGeneration;
@@ -145,23 +164,25 @@ export function initMembers(app) {
       const room = await app.api("/direct", {
         method: "POST",
         body: JSON.stringify({ roomId: source.id, sessionID: LS.sessionID, targetSessionID: member.sessionID }),
-      });
+      }) as Room;
       app.enterRoom(room, name, intent);
-    } catch (error) { app.showSendError("sendFailed", { message: error.message }); }
+    } catch (error) { app.showSendError("sendFailed", { message: error instanceof Error ? error.message : "" }); }
   };
 
-  app.kickMember = async (member) => {
+  app.kickMember = async (member: Member) => {
     if (!(await app.confirmAction(app.t("kickConfirm", { name: member.name })))) return;
+    const room = app.state.room;
+    if (!room) return;
     try {
-      await app.api(`/rooms/${encodeURIComponent(app.state.room.id)}/kick`, {
+      await app.api(`/rooms/${encodeURIComponent(room.id)}/kick`, {
         method: "POST",
         body: JSON.stringify({ sessionID: LS.sessionID, targetSessionID: member.sessionID }),
       });
       await app.refreshRoomMeta();
-    } catch (error) { app.showSendError("sendFailed", { message: error.message }); }
+    } catch (error) { app.showSendError("sendFailed", { message: error instanceof Error ? error.message : "" }); }
   };
 
-  function actionButton(member, label, action) {
+  function actionButton(member: Member, label: string, action: (member: Member) => void | Promise<void>) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "member-action";
@@ -172,43 +193,43 @@ export function initMembers(app) {
   }
 }
 
-function current(app, roomId, generation) {
-  return app.state.room?.id === roomId && app.state.pollGeneration === generation && !app.$("#chatView").hidden;
+function current(app: App, roomId: string | undefined, generation: number) {
+  return app.state.room?.id === roomId && app.state.pollGeneration === generation && app.$("#chatView")?.hidden === false;
 }
 
-function visibleMessageIDs(app) {
+function visibleMessageIDs(app: App) {
   const thread = app.$("#thread");
-  if (document.hidden || !document.hasFocus() || app.$("#chatView").hidden) return [];
+  if (!thread || document.hidden || !document.hasFocus() || app.$("#chatView")?.hidden !== false) return [];
   const top = thread.getBoundingClientRect().top + thread.clientTop, bottom = top + thread.clientHeight;
   const overlays = Array.from(document.querySelectorAll(".panel:not([hidden]), #mentionPicker:not([hidden]), #railRoomForm:not([hidden])"))
     .map((node) => node.getBoundingClientRect());
   return Array.from<HTMLElement>(thread.querySelectorAll("[data-msg-id]")).filter((row) => {
     const rect = row.getBoundingClientRect();
     return rect.bottom > top && rect.top < bottom && !overlays.some((overlay) => rect.left < overlay.right && rect.right > overlay.left && rect.top < overlay.bottom && rect.bottom > overlay.top);
-  }).map((row) => row.dataset.msgId).filter((id) => Boolean(id) && !id.startsWith("pending-"));
+  }).map((row) => row.dataset.msgId).filter((id): id is string => typeof id === "string" && !id.startsWith("pending-"));
 }
 
-function acknowledgedMessages(app, key, set, ids) {
+function acknowledgedMessages(app: App, key: string, set: Set<string>, ids: string[]) {
   ids.forEach((id) => set.add(id));
   app.state.acknowledgedMessages.set(key, set);
 }
 
-function activityBadge(member, app) {
+function activityBadge(member: Member, app: App) {
   const badge = document.createElement("span");
   updateActivityBadge(badge, member, app);
   return badge;
 }
 
-function updateActivity(row, member, app) {
+function updateActivity(row: Element | null, member: Member, app: App) {
   if (!row) return;
-  let badge = row.querySelector(".member-activity");
+  let badge = row.querySelector<HTMLElement>(".member-activity");
   if (member.type !== "agent") { badge?.remove(); return; }
   if (!badge) { badge = activityBadge(member, app); row.insertBefore(badge, row.querySelector(".member-actions")); }
   updateActivityBadge(badge, member, app);
 }
 
-function updateActivityBadge(badge, member, app) {
-  const state = member.activity?.state || "unknown";
+function updateActivityBadge(badge: HTMLElement, member: Member, app: App) {
+  const state = activityState(member);
   badge.className = `member-activity ${state}`;
   badge.textContent = app.t(`activity_${state}`);
   badge.title = app.t(`activityHint_${state}`);

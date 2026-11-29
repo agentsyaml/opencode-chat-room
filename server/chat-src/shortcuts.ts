@@ -1,14 +1,16 @@
 // The shortcut sheet lists genuine ChatRoom shortcuts. Alt+/ opens it; the
 // composer keeps one visible entry and no per-control badges.
-export function initShortcuts(app) {
-  const dialog = app.$("#shortcutsDialog");
+import type { App, I18nElement } from "./app-types.js";
+
+export function initShortcuts(app: App) {
+  const dialog = app.$<HTMLDialogElement>("#shortcutsDialog");
   if (!dialog) return;
   const heading = app.$("#shortcutsHeading");
   const thread = app.$("#thread");
   const modifier = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent) ? "Option" : "Alt";
   document.body.classList.toggle("is-mac", modifier === "Option");
   document.querySelectorAll(".shortcut-mod").forEach((key) => { key.textContent = modifier; });
-  const lead = app.$("#shortcutsLead");
+  const lead = app.$<I18nElement>("#shortcutsLead");
   if (lead) {
     lead._i18nValues = { modifier };
     lead.textContent = app.t("shortcutsLead", { modifier });
@@ -28,7 +30,7 @@ export function initShortcuts(app) {
   dialog.addEventListener("close", () => requestAnimationFrame(() => app.focusComposer?.()));
   let scrollFrame = 0;
   let scrollGeneration = 0;
-  let pageTarget = null;
+  let pageTarget: number | null = null;
   let pageFrame = 0;
   const cancelScroll = () => {
     cancelAnimationFrame(scrollFrame);
@@ -40,7 +42,7 @@ export function initShortcuts(app) {
     pageFrame = 0;
     pageTarget = null;
   };
-  const animateScroll = (target) => {
+  const animateScroll = (target: number) => {
     if (!thread) return;
     cancelPageScroll();
     const max = Math.max(0, thread.scrollHeight - thread.clientHeight);
@@ -56,7 +58,7 @@ export function initShortcuts(app) {
     const distance = end - from;
     const duration = Math.min(300, Math.max(140, Math.abs(distance) * 0.3));
     const start = performance.now();
-    const step = (now) => {
+    const step = (now: number) => {
       if (generation !== scrollGeneration) {
         scrollFrame = 0;
         return;
@@ -69,11 +71,11 @@ export function initShortcuts(app) {
     };
     scrollFrame = requestAnimationFrame(step);
   };
-  const pageScrollBy = (delta) => {
+  const pageScrollBy = (delta: number) => {
     if (!thread) return;
     cancelScroll();
     const max = Math.max(0, thread.scrollHeight - thread.clientHeight);
-    const clamp = (value) => Math.max(0, Math.min(max, value));
+    const clamp = (value: number) => Math.max(0, Math.min(max, value));
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       cancelPageScroll();
       thread.scrollTop = clamp(thread.scrollTop + delta);
@@ -109,7 +111,7 @@ export function initShortcuts(app) {
   thread?.addEventListener("pointerdown", cancelThreadScroll, { passive: true });
   app.animateThreadScrollTo = animateScroll;
   app.animateThreadScrollBy = pageScrollBy;
-  const scrollToEdge = (bottom) => {
+  const scrollToEdge = (bottom: boolean) => {
     if (!thread) return;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     app.state.userScrollIntentUntil = performance.now() + 700;

@@ -1,9 +1,11 @@
 // Panel and key-dialog plumbing: every overlay closes the same way.
-const PANEL_DEFAULTS = { announcements: "dialog", files: "dialog", tasks: "pane", reminders: "dialog" };
+import type { App, PanelMode } from "./app-types.js";
+
+const PANEL_DEFAULTS: Record<string, PanelMode> = { announcements: "dialog", files: "dialog", tasks: "pane", reminders: "dialog" };
 const PANEL_MODES = ["dialog", "pane"];
 const PANE_QUERY = "(min-width: 1100px) and (min-height: 560px)";
 
-export function initPanels(app) {
+export function initPanels(app: App) {
   const $ = app.$;
   const pane = matchMedia(PANE_QUERY);
   const watchers = new Map(), surfaces = new Map(), dismissibles = new Map();
@@ -12,7 +14,7 @@ export function initPanels(app) {
     return Object.fromEntries(Object.entries(PANEL_DEFAULTS)
       .map(([kind, fallback]) => [kind, PANEL_MODES.includes(stored[kind]) ? stored[kind] : fallback]));
   };
-  const notify = (kind) => { for (const watcher of watchers.get(kind) || []) watcher(); };
+  const notify = (kind: string) => { for (const watcher of watchers.get(kind) || []) watcher(); };
   app.panelMode = (kind) => readModes()[kind] || "dialog";
   app.panelPlacement = (kind) => app.panelMode(kind) === "pane" && pane.matches ? "pane" : "dialog";
   app.watchPanel = (kind, watcher) => {
@@ -59,26 +61,26 @@ export function initPanels(app) {
   $("#chatSettings")?.addEventListener("close", () => { for (const kind of watchers.keys()) notify(kind); });
   app.closePanels = () => {
     document.querySelectorAll<HTMLElement>(".panel").forEach((panel) => { panel.hidden = true; });
-    $("#btnMembers").setAttribute("aria-expanded", "false");
-    $("#btnRoomOptions").setAttribute("aria-expanded", "false");
+    $("#btnMembers")!.setAttribute("aria-expanded", "false");
+    $("#btnRoomOptions")!.setAttribute("aria-expanded", "false");
   };
   app.togglePanel = (selector) => {
-    const panel = $(selector), wasHidden = panel.hidden;
+    const panel = $(selector)!, wasHidden = panel.hidden;
     app.closePanels();
     panel.hidden = !wasHidden;
-    const trigger = $(selector === "#memberPanel" ? "#btnMembers" : "#btnSettings");
+    const trigger = $(selector === "#memberPanel" ? "#btnMembers" : "#btnSettings")!;
     trigger.setAttribute("aria-expanded", String(wasHidden));
     if (wasHidden) {
       app.lastFocus = trigger;
       if (selector === "#memberPanel") void app.loadManageableMembers();
-      const heading = panel.querySelector("h3");
+      const heading = panel.querySelector<HTMLElement>("h3")!;
       heading.tabIndex = -1;
       heading.focus();
     }
   };
   app.openTokenBox = () => {
-    const box = $("#tokenBox");
+    const box = $<HTMLDialogElement>("#tokenBox")!;
     if (!box.open) box.showModal();
-    $("#inToken").focus();
+    $("#inToken")!.focus();
   };
 }

@@ -129,6 +129,22 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
     await page.locator("#chatSettings").waitFor({ state: "visible" });
     await page.keyboard.press("Escape");
     await page.locator("#chatSettings").waitFor({ state: "hidden" });
+    // A cold start with no saved session has no room to restore. It must still
+    // expose local settings from the cached shell instead of trapping the user
+    // on the restore error with only a Retry button.
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.waitForFunction(() => {
+      const restore = document.querySelector<HTMLElement>("#restoreView");
+      const join = document.querySelector<HTMLElement>("#joinView");
+      return Boolean((restore && !restore.hidden) || (join && !join.hidden));
+    }, undefined, { timeout: 20000 });
+    const coldSettings = page.locator("#btnRestoreSettings:visible, #btnJoinSettings:visible").first();
+    await coldSettings.waitFor({ state: "visible" });
+    await coldSettings.click();
+    await page.locator("#chatSettings").waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    await page.locator("#chatSettings").waitFor({ state: "hidden" });
     // Chat data must never come from a cache: a stale answer would show deleted rooms.
     expect(await page.evaluate(() => fetch("/rooms/summary").then(() => "served", () => "blocked"))).toBe("blocked");
     await context.setOffline(false);

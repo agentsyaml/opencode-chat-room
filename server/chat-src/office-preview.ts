@@ -1,7 +1,7 @@
 // Lazy Office preview bridge. The heavy renderer bundles live under /assets/office
 // and are fetched the first time a matching resource is opened.
 const MAX_OFFICE_BYTES = 20 * 1024 * 1024;
-const FORMATS = {
+const FORMATS: Record<string, { url: string; label: string }> = {
   docx: { url: new URL("../office/docx.bundle.js", import.meta.url).href, label: "Word document" },
   xlsx: { url: new URL("../office/xlsx.bundle.js", import.meta.url).href, label: "Excel workbook" },
   pptx: { url: new URL("../office/pptx.bundle.js", import.meta.url).href, label: "PowerPoint presentation" },
@@ -12,7 +12,7 @@ export class OfficePreviewError extends Error {
   name = "OfficePreviewError";
 }
 
-function load(kind) {
+function load(kind: string) {
   let pending = loaded.get(kind);
   if (!pending) {
     pending = import(FORMATS[kind].url);
@@ -40,7 +40,12 @@ function ensureStyles() {
   document.head.append(style);
 }
 
-export async function renderOffice(kind, blob, container, options = {}) {
+export async function renderOffice(
+  kind: string,
+  blob: Blob,
+  container: HTMLElement,
+  options: { width?: number; onProgress?: () => void } = {},
+) {
   const format = FORMATS[kind];
   if (!format) throw new OfficePreviewError(`Unsupported Office preview format: ${kind}`);
   if (!(blob instanceof Blob)) throw new OfficePreviewError("Office preview needs a file.");

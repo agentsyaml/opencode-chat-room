@@ -1,10 +1,44 @@
 // Task rows: a compact summary of people, due date, steps, and conclusion.
 import { icon } from "./icons.js";
+import type { App } from "./app-types.js";
 
-const STATUSES = ["todo", "doing", "done"];
-const STATUS_LABELS = { todo: "tasksStatusTodo", doing: "tasksStatusDoing", done: "tasksStatusDone" };
+const STATUSES = ["todo", "doing", "done"] as const;
+type TaskStatus = typeof STATUSES[number];
+const STATUS_LABELS: Record<TaskStatus, string> = { todo: "tasksStatusTodo", doing: "tasksStatusDoing", done: "tasksStatusDone" };
 
-const statusSelect = (view, task) => {
+interface TaskStep { text: string; done?: boolean }
+interface TaskRecord {
+  id: string;
+  title: string;
+  description?: string;
+  creatorName?: string;
+  assignee?: string;
+  dueDate?: string;
+  conclusion?: string;
+  steps?: TaskStep[];
+  participants?: string[];
+  updatedAt?: number;
+  createdAt?: number;
+}
+interface TaskView {
+  app: App;
+  statusOf(task: TaskRecord): TaskStatus;
+  stepsOf(task: TaskRecord): TaskStep[];
+  participantsOf(task: TaskRecord): string[];
+  dateValue(value: unknown): string;
+  formatDue(value: string): string;
+  isOverdue(task: TaskRecord): boolean;
+  updatedOf(task: TaskRecord): number;
+  isLocked(): boolean;
+  canStatus(task: TaskRecord): boolean;
+  canEdit(task: TaskRecord): boolean;
+  onStatus(task: TaskRecord, select: HTMLSelectElement): void;
+  onEdit(task: TaskRecord): void;
+  onDelete(task: TaskRecord): void;
+  onToggleStep(task: TaskRecord, index: number, toggle: HTMLInputElement): void;
+}
+
+const statusSelect = (view: TaskView, task: TaskRecord) => {
   const app = view.app;
   const select = document.createElement("select");
   select.className = "input task-status-select";
@@ -21,7 +55,7 @@ const statusSelect = (view, task) => {
   return select;
 };
 
-const actionButton = (view, task, key, name) => {
+const actionButton = (view: TaskView, task: TaskRecord, key: string, name: string) => {
   const app = view.app;
   const button = document.createElement("button");
   const label = app.t(key, { title: task.title });
@@ -35,7 +69,7 @@ const actionButton = (view, task, key, name) => {
   return button;
 };
 
-export const buildTaskRow = (view, task, index) => {
+export const buildTaskRow = (view: TaskView, task: TaskRecord, index: number): HTMLLIElement => {
   const app = view.app;
   const row = document.createElement("li");
   const status = view.statusOf(task), steps = view.stepsOf(task);
@@ -90,7 +124,7 @@ export const buildTaskRow = (view, task, index) => {
       const toggle = document.createElement("input");
       toggle.type = "checkbox";
       toggle.className = "task-step-toggle";
-      toggle.checked = step.done;
+      toggle.checked = step.done === true;
       toggle.disabled = !view.canStatus(task) || view.isLocked();
       toggle.dataset.stepIndex = String(position);
       toggle.setAttribute("aria-label", `${app.t("tasksStepDoneLabel")}: ${step.text}`);

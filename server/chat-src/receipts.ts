@@ -1,11 +1,18 @@
 import { pointerOrSelectionActive } from "./message-window.js";
 import { icon } from "./icons.js";
+import type { App, Message, ReceiptData, ReceiptReader } from "./app-types.js";
 
 const READ_ALL_ICON = icon("checkmark", "message-read-check");
 
-export function initReceipts(app) {
-  const $ = app.$, panel = $("#readerPanel");
-  let selectedID = "", trigger = null;
+// Receipt rows carry fields the API sends but the shared receipt shape omits.
+interface ReceiptReaderDetail extends ReceiptReader {
+  evidence?: string;
+  currentMember?: boolean;
+}
+
+export function initReceipts(app: App): void {
+  const $ = app.$, panel = $("#readerPanel")!;
+  let selectedID = "", trigger: HTMLButtonElement | null = null;
   app.createReceiptButton = (message, own) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -18,31 +25,32 @@ export function initReceipts(app) {
     return button;
   };
   app.renderReceiptData = (roomId, receipts) => {
-    const thread = $("#thread"), edge = thread.getBoundingClientRect();
+    const thread = $("#thread")!, edge = thread.getBoundingClientRect();
     const atBottom = !pointerOrSelectionActive(app) && thread.scrollHeight - thread.scrollTop - thread.clientHeight <= 2;
-    const anchor = [...$("#msgList").querySelectorAll("[data-msg-id]")].find((node) => node.getBoundingClientRect().bottom > edge.top);
+    const anchor = [...$("#msgList")!.querySelectorAll<HTMLElement>("[data-msg-id]")].find((node) => node.getBoundingClientRect().bottom > edge.top);
     const anchorId = anchor?.dataset.msgId, anchorTop = anchor ? anchor.getBoundingClientRect().top - edge.top : 0;
     for (const receipt of receipts) app.state.receipts.set(`${roomId}\0${receipt.messageID}`, receipt.readers);
-    for (const button of $("#msgList").querySelectorAll(".message-readers")) {
+    for (const button of $("#msgList")!.querySelectorAll<HTMLButtonElement>(".message-readers")) {
       const message = app.state.room?.messages.find((item) => item.id === button.dataset.messageId);
       if (message) updateButton(button, message);
     }
     if (atBottom) thread.scrollTop = thread.scrollHeight;
     else if (anchorId) {
-      const next = $("#msgList").querySelector(`[data-msg-id="${CSS.escape(anchorId)}"]`);
+      const next = $("#msgList")!.querySelector(`[data-msg-id="${CSS.escape(anchorId)}"]`);
       if (next) thread.scrollTop += next.getBoundingClientRect().top - thread.getBoundingClientRect().top - anchorTop;
     }
     if (selectedID) { renderPanel(); positionPanel(); }
   };
-  $("#msgList").addEventListener("click", (event) => {
-    const button = event.target.closest(".message-readers");
+  $("#msgList")!.addEventListener("click", (event) => {
+    const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".message-readers") : null;
     if (!button) return;
     if (selectedID === button.dataset.messageId) close(true);
-    else open(button.dataset.messageId, button);
+    else open(button.dataset.messageId || "", button);
   });
-  $("#btnCloseReaders").addEventListener("click", () => close(true));
+  $("#btnCloseReaders")!.addEventListener("click", () => close(true));
   document.addEventListener("click", (event) => {
-    if (selectedID && !(event.target as Element).closest("#readerPanel, .message-readers")) close(false);
+    const target = event.target;
+    if (selectedID && !(target instanceof Element && target.closest("#readerPanel, .message-readers"))) close(false);
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !event.altKey && selectedID) { event.preventDefault(); close(true); }
@@ -50,13 +58,13 @@ export function initReceipts(app) {
   window.addEventListener("resize", positionPanel);
   window.addEventListener("scroll", positionPanel, true);
 
-  function open(id, button) {
+  function open(id: string, button: HTMLButtonElement): void {
     selectedID = id; trigger = button;
     button.setAttribute("aria-expanded", "true");
     panel.hidden = false; renderPanel(); positionPanel();
     requestAnimationFrame(() => panel.focus({ preventScroll: true }));
   }
-  function close(restoreFocus) {
+  function close(restoreFocus: boolean): void {
     if (!selectedID) return;
     const previous = trigger;
     selectedID = ""; trigger = null;
@@ -64,7 +72,7 @@ export function initReceipts(app) {
     panel.hidden = true;
     if (restoreFocus && previous?.isConnected) previous.focus({ preventScroll: true });
   }
-  function positionPanel() {
+  function positionPanel(): void {
     if (!selectedID || panel.hidden) return;
     if (!trigger?.isConnected) return close(false);
     const anchor = trigger.getBoundingClientRect(), margin = 12;
@@ -80,13 +88,14 @@ export function initReceipts(app) {
     const top = placeBelow ? anchor.bottom + 8 : anchor.top - height - 8;
     panel.style.left = `${left}px`; panel.style.top = `${top}px`;
   }
-  function renderPanel() {
-    const message = app.state.room?.messages.find((item) => item.id === selectedID);
-    if (!message) return close(false);
+  function renderPanel(): void {
+    const room = app.state.room;
+    const message = room?.messages.find((item) => item.id === selectedID);
+    if (!room || !message) return close(false);
     const readers = readersFor(message);
-    $("#readerCount").textContent = readerStatus(message, readers);
-    const list = $("#readerList"); list.textContent = "";
-    const members = app.state.memberSessions.get(app.state.room.id) || [];
+    $("#readerCount")!.textContent = readerStatus(message, readers);
+    const list = $("#readerList")!; list.textContent = "";
+    const members = app.state.memberSessions.get(room.id) || [];
     for (const reader of readers) {
       const row = document.createElement("li"), name = document.createElement("span"), evidence = document.createElement("span");
       const duplicates = members.filter((member) => member.name === reader.name).length > 1 || readers.filter((item) => item.name === reader.name).length > 1;
@@ -96,7 +105,7 @@ export function initReceipts(app) {
       row.append(name, evidence); list.append(row);
     }
   }
-  function updateButton(button, message, own = button.dataset.ownMessage === "true") {
+  function updateButton(button: HTMLButtonElement, message: Message, own = button.dataset.ownMessage === "true"): void {
     const readers = readersFor(message), count = readers.length, known = hasReceiptData(message);
     const allRead = own && known && readByEveryone(message, readers);
     const label = allRead ? app.t("receiptAllRead") : readerStatus(message, readers);
@@ -108,21 +117,21 @@ export function initReceipts(app) {
     button.setAttribute("aria-expanded", String(selectedID === message.id));
     button.title = label;
   }
-  function readByEveryone(message, readers) {
+  function readByEveryone(message: Message, readers: ReceiptReader[]): boolean {
     const senderID = message.senderSessionID || (app.state.room?.kind === "direct" ? message.senderId : "");
-    const eligible = (app.state.memberSessions.get(app.state.room?.id) || []).filter((member) => member.sessionID && member.sessionID !== senderID);
+    const eligible = (app.state.memberSessions.get(app.state.room?.id ?? "") || []).filter((member) => member.sessionID && member.sessionID !== senderID);
     if (!eligible.length) return false;
     const seen = new Set(readers.map((reader) => reader.sessionID));
     return eligible.every((member) => seen.has(member.sessionID));
   }
-  function readersFor(message) {
+  function readersFor(message: Message): ReceiptReaderDetail[] {
     const key = receiptKey(message);
     const senderID = message.senderSessionID || (app.state.room?.kind === "direct" ? message.senderId : "");
     return (app.state.receipts.get(key) || []).filter((reader) => reader.sessionID !== senderID);
   }
-  function hasReceiptData(message) { return app.state.receipts.has(receiptKey(message)); }
-  function receiptKey(message) { return `${app.state.room?.id || message.roomId || ""}\0${message.id}`; }
-  function readerStatus(message, readers) {
+  function hasReceiptData(message: Message): boolean { return app.state.receipts.has(receiptKey(message)); }
+  function receiptKey(message: Message): string { return `${app.state.room?.id || message.roomId || ""}\0${message.id}`; }
+  function readerStatus(message: Message, readers: ReceiptReader[]): string {
     if (readers.length) return app.t("receiptCount", { count: readers.length });
     return app.t(hasReceiptData(message) ? "receiptNone" : "receiptNotLoaded");
   }

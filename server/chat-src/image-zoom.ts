@@ -1,20 +1,27 @@
 // An image in a message opens full-screen in a native dialog. Nothing in the
 // message list moves: the overlay is a top-layer dialog, not a row change.
-export function initImageZoom(app) {
-  const dialog = app.$("#imageDialog"), preview = app.$("#imageDialogImage");
-  const zoomLevel = app.$("#zoomLevel"), zoomOut = app.$("#btnZoomOut"), zoomIn = app.$("#btnZoomIn"), zoomReset = app.$("#btnZoomReset");
+import type { App } from "./app-types.js";
+
+export function initImageZoom(app: App) {
+  const dialog = app.$<HTMLDialogElement>("#imageDialog"), preview = app.$<HTMLImageElement>("#imageDialogImage");
+  const zoomLevel = app.$("#zoomLevel"), zoomOut = app.$<HTMLButtonElement>("#btnZoomOut"), zoomIn = app.$<HTMLButtonElement>("#btnZoomIn"), zoomReset = app.$<HTMLButtonElement>("#btnZoomReset");
+  if (!dialog || !preview) return;
   const MAX = 4, STEP = 1.25;
-  let trigger = null, scale = 1, fitScale = 1, pendingFit = false, panX = 0, panY = 0, drag = null;
-  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-  const imageOf = (node) => node?.closest?.("#msgList img, #attachmentList img");
-  function fitLimit() {
+  let trigger: HTMLImageElement | null = null, scale = 1, fitScale = 1, pendingFit = false, panX = 0, panY = 0;
+  let drag: { id: number; x: number; y: number; panX: number; panY: number } | null = null;
+  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+  const imageOf = (node: EventTarget | null): HTMLImageElement | null => {
+    const image = node instanceof Element ? node.closest("#msgList img, #attachmentList img") : null;
+    return image instanceof HTMLImageElement ? image : null;
+  };
+  const fitLimit = () => {
     const style = getComputedStyle(dialog);
     const width = dialog.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     const height = dialog.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
     if (!preview.naturalWidth || !preview.naturalHeight) return 1;
     return Math.min(1, width / preview.naturalWidth, height / preview.naturalHeight);
   }
-  function limits() {
+  const limits = () => {
     const style = getComputedStyle(dialog);
     const box = dialog.getBoundingClientRect();
     const left = box.left + parseFloat(style.paddingLeft), right = box.right - parseFloat(style.paddingRight);
@@ -34,7 +41,7 @@ export function initImageZoom(app) {
     const maxY = fitsY ? 0 : top - baseTop;
     return { minX, maxX, minY, maxY, x: maxX - minX, y: maxY - minY };
   }
-  function apply() {
+  const apply = () => {
     const limit = limits();
     panX = clamp(panX, limit.minX, limit.maxX); panY = clamp(panY, limit.minY, limit.maxY);
     preview.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${scale})`;
@@ -43,7 +50,7 @@ export function initImageZoom(app) {
     if (zoomOut) zoomOut.disabled = scale <= fitScale + .001;
     if (zoomIn) zoomIn.disabled = scale >= MAX - .001;
   }
-  function zoomTo(next, x = innerWidth / 2, y = innerHeight / 2) {
+  const zoomTo = (next: number, x = innerWidth / 2, y = innerHeight / 2) => {
     const target = clamp(next, fitScale, MAX);
     if (Math.abs(target - scale) < .001) return apply();
     // Keep the point under the pointer fixed while scaling.
@@ -54,11 +61,11 @@ export function initImageZoom(app) {
     preview.style.animation = "none";
     apply();
   }
-  const zoomBy = (factor) => zoomTo(scale * factor);
-  function resetZoom() {
+  const zoomBy = (factor: number) => zoomTo(scale * factor);
+  const resetZoom = () => {
     fitScale = fitLimit(); scale = fitScale; pendingFit = false; panX = 0; panY = 0; apply();
   }
-  function open(image) {
+  const open = (image: HTMLImageElement | null) => {
     if (!image || !dialog) return;
     trigger = image;
     dialog.showModal();
@@ -103,7 +110,7 @@ export function initImageZoom(app) {
   dialog.addEventListener("wheel", (event) => {
     if (!dialog.open) return;
     event.preventDefault();
-    if (event.target.closest?.(".image-dialog-tools, .image-dialog-close")) return;
+    if (event.target instanceof Element && event.target.closest(".image-dialog-tools, .image-dialog-close")) return;
     const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
     zoomTo(scale * Math.exp(-delta * .0015), event.clientX, event.clientY);
   }, { passive: false });
@@ -149,7 +156,7 @@ export function initImageZoom(app) {
     panX = drag.panX + event.clientX - drag.x; panY = drag.panY + event.clientY - drag.y;
     apply();
   });
-  const endDrag = (event) => {
+  const endDrag = (event: PointerEvent) => {
     if (!drag || event.pointerId !== drag.id) return;
     drag = null; preview.classList.remove("is-dragging");
     if (preview.hasPointerCapture(event.pointerId)) preview.releasePointerCapture(event.pointerId);

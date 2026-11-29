@@ -1,11 +1,24 @@
 // Account form generated from the JSON Schema a plugin declares in initialize.
-const CONTROL = { string: "text", secret: "password", number: "number" };
+interface SchemaField {
+  key: string;
+  type?: string;
+  label?: string;
+  description?: string;
+  required?: boolean;
+  default?: string;
+  options?: Array<{ value: string | number; label?: string }>;
+}
+interface SchemaPlugin { account?: { schema?: unknown } }
+interface AccountState { envKeys?: string[] }
+type SchemaText = (key: string, values?: Record<string, string | number>) => string;
 
-function textFor(field, fallback) {
+const CONTROL: Record<string, string> = { string: "text", secret: "password", number: "number" };
+
+function textFor(field: SchemaField, fallback: string) {
   return typeof field.label === "string" && field.label.trim() ? field.label : fallback;
 }
 
-function addField(container, field, existing, stored, text) {
+function addField(container: HTMLElement, field: SchemaField, existing: boolean, stored: boolean, text: SchemaText) {
   const label = document.createElement("label");
   label.className = "field integration-schema-field";
   const caption = document.createElement("span");
@@ -17,7 +30,7 @@ function addField(container, field, existing, stored, text) {
     required.textContent = " *";
     caption.append(required);
   }
-  let control;
+  let control: HTMLSelectElement | HTMLInputElement;
   if (field.type === "boolean" || field.type === "select") {
     control = document.createElement("select");
     control.className = "input";
@@ -44,7 +57,7 @@ function addField(container, field, existing, stored, text) {
   } else {
     control = document.createElement("input");
     control.className = "input";
-    control.type = CONTROL[field.type] || "text";
+    control.type = (field.type && CONTROL[field.type]) || "text";
     control.autocomplete = field.type === "secret" ? "new-password" : "off";
     if (existing) control.placeholder = stored ? text("integrationsLeaveBlank") : text("integrationsNotSet");
     else if (typeof field.default === "string") control.value = field.default;
@@ -63,9 +76,10 @@ function addField(container, field, existing, stored, text) {
   container.append(label);
 }
 
-export function renderAccountSchema(container, plugin, account, text) {
+export function renderAccountSchema(container: HTMLElement, plugin: SchemaPlugin | null | undefined, account: AccountState | null | undefined, text: SchemaText) {
   container.textContent = "";
-  const fields = Array.isArray(plugin?.account?.schema) ? plugin.account.schema : [];
+  const schema = plugin?.account?.schema;
+  const fields = Array.isArray(schema) ? schema as SchemaField[] : [];
   container.hidden = fields.length === 0;
   if (!fields.length) return;
   const existing = Boolean(account);
@@ -77,12 +91,13 @@ export function renderAccountSchema(container, plugin, account, text) {
 }
 
 /** Values still land in the account env map; blank means "keep stored". */
-export function readAccountSchema(container, text) {
-  const values = {};
-  const keys = new Set();
-  const missing = [];
-  for (const control of container.querySelectorAll("[data-account-key]")) {
+export function readAccountSchema(container: HTMLElement, text: SchemaText) {
+  const values: Record<string, string> = {};
+  const keys = new Set<string>();
+  const missing: string[] = [];
+  for (const control of container.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-account-key]")) {
     const key = control.dataset.accountKey;
+    if (key === undefined) continue;
     keys.add(key);
     const value = String(control.value ?? "").trim();
     if (value !== "") {

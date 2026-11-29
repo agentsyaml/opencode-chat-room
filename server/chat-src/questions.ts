@@ -1,6 +1,7 @@
 import { LS, LOADED_MESSAGE_LIMIT } from "./state.js";
 import { autoMentionDraft, installEditor } from "./editor.js";
 import { copyTextToClipboard, renderMarkdown } from "./markdown.js";
+import type { App, Message } from "./app-types.js";
 
 // installEditor() defines these on the element it wraps.
 type QuestionEditor = HTMLDivElement & {
@@ -11,14 +12,34 @@ type QuestionEditor = HTMLDivElement & {
   setCaret: (offset: number) => void;
 };
 
-export function initQuestions(app) {
-  const $ = app.$, pending = new Map(), selected = new Map(), drafts = new Map(), submitting = new Set(), unsupported = new Set();
+interface Question {
+  id: string;
+  text: string;
+  senderId: string;
+  senderSessionID?: string;
+}
+
+interface AnswerResult {
+  answer?: Message;
+  questionID?: string;
+}
+
+const statusOf = (error: unknown) => error instanceof Error && "status" in error ? error.status : undefined;
+
+export function initQuestions(app: App) {
+  const $ = app.$,
+    pending = new Map<string, Question[]>(),
+    selected = new Map<string, string>(),
+    drafts = new Map<string, string>(),
+    submitting = new Set<string>(),
+    unsupported = new Set<string>();
+  const itemsFor = (roomId?: string) => (roomId ? pending.get(roomId) : undefined) || [];
   let request = 0;
-  const panel = $("#questionPanel"), trigger = $("#btnQuestions"), list = $("#questionList"), status = $("#questionStatus");
+  const panel = $("#questionPanel")!, trigger = $("#btnQuestions")!, list = $("#questionList")!, status = $("#questionStatus")!;
   // Undefined until the server list for this room has loaded; callers must not
   // treat that as "no open questions".
-  app.unansweredQuestionIds = (roomId = app.state.room?.id) => pending.has(roomId)
-    ? new Set((pending.get(roomId) || []).map((item) => item.id)) : undefined;
+  app.unansweredQuestionIds = (roomId = app.state.room?.id) => roomId && pending.has(roomId)
+    ? new Set(itemsFor(roomId).map((item) => item.id)) : undefined;
 
   const renderMessage = app.renderMessage;
   app.renderMessage = (message, live) => {
@@ -34,22 +55,22 @@ export function initQuestions(app) {
     return row;
   };
 
-  function renderBadge(count) {
+  function renderBadge(count: number) {
     const value = Math.max(0, Number(count) || 0);
-    $("#questionBadge").textContent = value > 99 ? "99+" : String(value);
-    $("#questionBadge").hidden = !value;
+    $("#questionBadge")!.textContent = value > 99 ? "99+" : String(value);
+    $("#questionBadge")!.hidden = !value;
     trigger.setAttribute("aria-label", `${app.t("questions")}: ${value}`);
   }
   app.updateQuestionBadge = renderBadge;
 
-  function render(roomId) {
-    const items = pending.get(roomId) || [];
+  function render(roomId: string) {
+    const items = itemsFor(roomId);
     const entry = app.state.rooms.get(roomId);
     // Keep the room's question-mark badge in sync with the loaded question list.
     if (entry && pending.has(roomId) && Number(entry.room.openQuestions) !== items.length) {
       entry.room.openQuestions = items.length;
-      app.renderRoomOptions($("#roomList"), app.state.availableRooms || []);
-      app.renderRoomOptions($("#roomListChat"), app.state.availableRooms || []);
+      app.renderRoomOptions($("#roomList")!, app.state.availableRooms || []);
+      app.renderRoomOptions($("#roomListChat")!, app.state.availableRooms || []);
       if (app.state.room?.id === roomId) app.renderHead();
     }
     const active = app.state.room?.id === roomId;
@@ -78,16 +99,20 @@ export function initQuestions(app) {
       // and keep the caret in the composer where the answer button used to be.
       if (!items.length && hadItems && !panel.hidden && app.state.room?.id === roomId) {
         app.closePanels();
-        if (!matchMedia("(max-width: 760px)").matches && !document.querySelector("dialog[open]")) $("#msgInput").focus({ preventScroll: true });
+        if (!matchMedia("(max-width: 760px)").matches && !document.querySelector("dialog[open]")) $("#msgInput")!.focus({ preventScroll: true });
       }
       renderReply(roomId);
     }
   }
 
-  function renderReply(roomId) {
-    const box = $("#questionReply"), question = (pending.get(roomId) || []).find((item) => item.id === selected.get(roomId));
+  function renderReply(roomId: string) {
+    const box = $("#questionReply")!, question = itemsFor(roomId).find((item) => item.id === selected.get(roomId));
     if (question && box.dataset.roomId === roomId && box.dataset.questionId === question.id) {
-      const key = `${roomId}\0${question.id}`, input = box.querySelector("[contenteditable]"), send = box.querySelector("button[type=submit]"), copy = box.querySelector(".question-copy"), feedback = box.querySelector(".question-copy-feedback");
+      const key = `${roomId}\0${question.id}`,
+        input = box.querySelector<QuestionEditor>("[contenteditable]")!,
+        send = box.querySelector<HTMLButtonElement>("button[type=submit]")!,
+        copy = box.querySelector<HTMLElement>(".question-copy")!,
+        feedback = box.querySelector<HTMLElement>(".question-copy-feedback")!;
       box.hidden = false;
       copy.textContent = app.t("copyQuestion"); send.textContent = app.t("sendAnswer"); input.setAttribute("aria-placeholder", app.t("answerPlaceholder"));
       if (feedback.dataset.copyState) feedback.textContent = app.t(feedback.dataset.copyState);
@@ -120,7 +145,7 @@ export function initQuestions(app) {
     input.isKnownMention = (name) => app.mentionExists(name);
     input.mentionLabel = (name) => name === "all" ? app.t("allMembers") : name;
     const key = `${roomId}\0${question.id}`;
-    input.draftValue = drafts.has(key) ? drafts.get(key) : questionAuthorMention(question, roomId, app);
+    input.draftValue = drafts.get(key) ?? questionAuthorMention(question, roomId, app);
     input.dataset.empty = input.value ? "false" : "true";
     send.type = "submit";
     send.className = "btn primary small";
@@ -151,7 +176,7 @@ export function initQuestions(app) {
     input.setCaret(input.value.length);
   }
 
-  function questionAuthorMention(question, roomId, app) {
+  function questionAuthorMention(question: Question, roomId: string, app: App) {
     const members = app.state.memberSessions.get(roomId) || [];
     const author = question.senderSessionID
       ? members.filter((member) => member.sessionID === question.senderSessionID)
@@ -176,7 +201,7 @@ export function initQuestions(app) {
       status.hidden = false;
     }
     try {
-      const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/questions`);
+      const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/questions`) as { questions?: Question[] };
       if (id !== request || app.state.room?.id !== roomId || !Array.isArray(result.questions)) return;
       pending.set(roomId, result.questions);
       status.dataset.error = "false";
@@ -185,7 +210,7 @@ export function initQuestions(app) {
       render(roomId);
     } catch (error) {
       if (id !== request || app.state.room?.id !== roomId) return;
-      if (error.status === 404) {
+      if (statusOf(error) === 404) {
         const member = await roomMembership(roomId);
         if (id !== request || app.state.room?.id !== roomId) return;
         if (member === false) await app.removeJoinedRoom(roomId, { reason: true });
@@ -193,35 +218,34 @@ export function initQuestions(app) {
         else showFailed();
         return;
       }
-      if (error.status === 401) app.openChatSettings();
+      if (statusOf(error) === 401) app.openChatSettings();
       showFailed();
       render(roomId);
     }
   }
 
-  async function roomMembership(roomId) {
+  async function roomMembership(roomId: string) {
     const query = new URLSearchParams({ sessionID: LS.sessionID, roomId, timeout: "0" });
-    try { const result = await app.api(`/inbox?${query}`); return typeof result.member === "boolean" ? result.member : null; }
+    try { const result = await app.api(`/inbox?${query}`) as { member?: boolean }; return typeof result.member === "boolean" ? result.member : null; }
     catch { return null; }
   }
   function showUnavailable() { status.dataset.error = "true"; app.setText(status, "questionsUnsupported"); status.hidden = false; }
   function showFailed() { status.dataset.error = "true"; app.setText(status, "questionsFailed"); status.hidden = false; }
 
-  app.answerQuestionFromReply = async (roomId, questionId, text) => {
+  app.answerQuestionFromReply = async (roomId, questionId, text): Promise<void> => {
     if (text.length > 5000) throw Object.assign(new Error(app.t("answerTooLong")), { status: 413 });
     try {
       const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/questions/${encodeURIComponent(questionId)}/answers`, {
         method: "POST", body: JSON.stringify({ sessionID: LS.sessionID, text }),
-      });
+      }) as AnswerResult;
       applyAnswer(roomId, questionId, result);
-      return result;
     } catch (error) {
-      if (error.status === 409 || error.status === 404) await load(roomId);
+      if (statusOf(error) === 409 || statusOf(error) === 404) await load(roomId);
       throw error;
     }
   };
 
-  async function answer(roomId, questionId, text, button) {
+  async function answer(roomId: string, questionId: string, text: string, button: HTMLButtonElement) {
     const key = `${roomId}\0${questionId}`;
     if (!text || submitting.has(key)) return;
     if (text.length > 5000) { app.setText(status, "answerTooLong"); status.hidden = false; return; }
@@ -231,13 +255,13 @@ export function initQuestions(app) {
     try {
       const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/questions/${encodeURIComponent(questionId)}/answers`, {
         method: "POST", body: JSON.stringify({ sessionID: LS.sessionID, text }),
-      });
+      }) as AnswerResult;
       applyAnswer(roomId, questionId, result);
       void load(roomId);
     } catch (error) {
-      if (error.status === 409 || error.status === 404) {
+      if (statusOf(error) === 409 || statusOf(error) === 404) {
         await load(roomId);
-        if (error.status === 409 && app.state.room?.id === roomId && !(pending.get(roomId) || []).some((item) => item.id === questionId)) {
+        if (statusOf(error) === 409 && app.state.room?.id === roomId && !itemsFor(roomId).some((item) => item.id === questionId)) {
           if (selected.get(roomId) === questionId) selected.delete(roomId);
           drafts.delete(`${roomId}\0${questionId}`);
           app.setText(status, "questionAlreadyAnswered");
@@ -245,7 +269,7 @@ export function initQuestions(app) {
           status.hidden = false;
           render(roomId);
         }
-      } else if (error.status === 401 && app.state.room?.id === roomId) {
+      } else if (statusOf(error) === 401 && app.state.room?.id === roomId) {
         app.openChatSettings();
         app.showSendError("sendAuth");
       } else if (app.state.room?.id === roomId) {
@@ -258,18 +282,18 @@ export function initQuestions(app) {
     }
   }
 
-  function applyAnswer(roomId, questionId, result) {
-    const entry = app.state.rooms.get(roomId);
-    if (entry && result.answer) {
+  function applyAnswer(roomId: string, questionId: string, result: AnswerResult) {
+    const entry = app.state.rooms.get(roomId), answer = result.answer;
+    if (entry && answer) {
       const question = entry.room.messages.find((item) => item.id === questionId);
-      if (question) question.answeredByMessageID = result.answer.id;
+      if (question) question.answeredByMessageID = answer.id;
     }
-    if (entry && result.answer && !entry.room.messages.some((item) => item.id === result.answer.id)) {
-      entry.room.messages.push({ ...result.answer, roomId }); entry.room.messages.sort((a, b) => a.createdAt - b.createdAt);
+    if (entry && answer && !entry.room.messages.some((item) => item.id === answer.id)) {
+      entry.room.messages.push({ ...answer, roomId }); entry.room.messages.sort((a, b) => a.createdAt - b.createdAt);
       if (entry.room.messages.length > LOADED_MESSAGE_LIMIT) entry.room.messages.splice(0, entry.room.messages.length - LOADED_MESSAGE_LIMIT);
       if (app.state.room?.id === roomId) app.renderMessages(true);
     }
-    pending.set(roomId, (pending.get(roomId) || []).filter((item) => item.id !== (result.questionID || questionId)));
+    pending.set(roomId, itemsFor(roomId).filter((item) => item.id !== (result.questionID || questionId)));
     if (selected.get(roomId) === questionId) selected.delete(roomId);
     drafts.delete(`${roomId}\0${questionId}`);
     if (app.state.room?.id === roomId) render(roomId);
@@ -282,15 +306,16 @@ export function initQuestions(app) {
     trigger.setAttribute("aria-expanded", String(open));
     if (open) {
       void load();
-      $("#questionHeading").focus();
+      $("#questionHeading")!.focus();
     }
   });
-  $("#btnRefreshQuestions").addEventListener("click", () => void load());
+  $("#btnRefreshQuestions")!.addEventListener("click", () => void load());
   list.addEventListener("click", (event) => {
     event.stopPropagation();
-    const card = event.target.closest(".question-item[data-question-id]"), select = event.target.closest(".question-select");
-    if (!card || (!select && event.target.closest("a, button, input, textarea, select, [contenteditable=true]")) || !app.state.room) return;
-    selected.set(app.state.room.id, card.dataset.questionId);
+    const target = event.target instanceof Element ? event.target : null;
+    const card = target?.closest<HTMLElement>(".question-item[data-question-id]"), select = target?.closest(".question-select");
+    if (!card || (!select && target?.closest("a, button, input, textarea, select, [contenteditable=true]")) || !app.state.room) return;
+    selected.set(app.state.room.id, card.dataset.questionId!);
     render(app.state.room.id);
     $("#questionReply [contenteditable]")?.focus();
   });
