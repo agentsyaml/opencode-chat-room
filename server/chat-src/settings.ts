@@ -10,7 +10,8 @@ const isDarkColor = (color: string): boolean => {
     const value = parseInt(part, 16) / 255;
     return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   });
-  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2] < 0.4;
+  const [r = 0, g = 0, b = 0] = channels;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.4;
 };
 
 export function initSettings(app: App) {
@@ -127,7 +128,7 @@ export function initSettings(app: App) {
     const target = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : step ? (index + step + tabs.length) % tabs.length : -1;
     if (target < 0) return;
     event.preventDefault();
-    activateTab(tabs[target].dataset.settingsTab, { focus: true });
+    activateTab(tabs[target]?.dataset.settingsTab, { focus: true });
   };
   for (const tab of tabs) {
     tab.addEventListener("click", () => activateTab(tab.dataset.settingsTab));
@@ -177,7 +178,7 @@ export function initSettings(app: App) {
     const color = validColor(customColorInput.value);
     scheduleCustomPaint(color);
     clearTimeout(customPersistTimer);
-    customPersistTimer = setTimeout(() => {
+    customPersistTimer = window.setTimeout(() => {
       customPersistTimer = 0;
       commitCustomColor(validColor(customColorInput.value));
     }, CUSTOM_COLOR_PERSIST_DELAY);

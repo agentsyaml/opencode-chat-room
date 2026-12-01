@@ -1,11 +1,33 @@
 Third-party packages bundled into the Office previews.
 
 docx-preview 0.4.1 (Apache-2.0) -> licenses/docx-preview-LICENSE.txt
+  note: dist @license header (Copyright Volodymyr Baydalka) preserved verbatim from the bundled dist
+  additional: licenses/docx-preview-HEADER.txt
 echarts 6.1.0 (Apache-2.0) -> licenses/echarts-LICENSE.txt
+  additional: licenses/echarts-LICENSE-d3.txt, licenses/echarts-NOTICE.txt
+immediate (MIT) -> licenses/immediate-LICENSE.txt
+  bundled inside: jszip 3.10.2 (node_modules/jszip/dist/jszip.min.js)
+  version: not asserted; lie declares ~3.0.5
+  license: verbatim from installed immediate 3.0.6
 jszip 3.10.2 ((MIT OR GPL-3.0-or-later)) -> licenses/jszip-LICENSE.txt
+lie (MIT) -> licenses/lie-LICENSE.txt
+  bundled inside: jszip 3.10.2 (node_modules/jszip/dist/jszip.min.js)
+  version: not asserted; jszip declares ~3.3.0
+  license: verbatim from installed lie 3.3.0
 lodash 4.18.1 (MIT) -> licenses/lodash-LICENSE.txt
+pako ((MIT AND Zlib)) -> licenses/pako-LICENSE.txt
+  bundled inside: jszip 3.10.2 (node_modules/jszip/dist/jszip.min.js)
+  version: not asserted; jszip declares ~1.0.2
+  license: verbatim from installed pako 1.0.11
+  additional: licenses/pako-ZLIB.txt
 pptx-preview 1.0.7 (ISC declared; upstream custom terms) -> licenses/pptx-preview-LICENSE.txt
-tslib 2.8.1 (0BSD) -> licenses/tslib-LICENSE.txt
+setimmediate (MIT) -> licenses/setimmediate-LICENSE.txt
+  bundled inside: jszip 3.10.2 (node_modules/jszip/dist/jszip.min.js)
+  version: not asserted; jszip declares ^1.0.5
+  license: verbatim from installed setimmediate 1.0.5
+tslib 2.3.0, 2.8.1 (0BSD) -> licenses/tslib-LICENSE.txt
+  instances: 2.3.0 (node_modules/echarts/node_modules/tslib), 2.8.1 (node_modules/tslib), 2.3.0 (node_modules/zrender/node_modules/tslib)
 uuid 11.1.1 (MIT) -> licenses/uuid-LICENSE.txt
 xlsx 0.20.3 (Apache-2.0) -> licenses/xlsx-LICENSE.txt
+  note: SheetJS Community Edition tarball; inlined ssf/cfb/crc32 sections carry SheetJS copyright under the same license
 zrender 6.1.0 (BSD-3-Clause) -> licenses/zrender-LICENSE.txt

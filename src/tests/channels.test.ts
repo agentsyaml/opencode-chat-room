@@ -622,7 +622,7 @@ inbound:
       return texts.some((text) => text.includes("[[resource:") && text.includes("[image]"));
     });
     const text = await readState((svc) => svc.getRoom(roomId).messages.at(-1)?.text ?? "");
-    expect(text).toContain("message_id=evt-image chat_id=oc_allowed sender=ou_alice");
+    expect(text).toContain("message_id=evt-image room_id=oc_allowed open_id=ou_alice");
     const id = /\[\[resource:([0-9a-f-]{36})\]\]/.exec(text)?.[1];
     expect(id).toBeTruthy();
     expect(await findResource(roomId, id!)).toMatchObject({ name: "photo.png", mimeType: "image/png", size: bytes.length });
@@ -1859,8 +1859,8 @@ inbound:
       const texts = await readState((svc) => svc.getRoom(roomId).messages.map((message) => message.text));
       const inbound = texts.filter((text) => text.startsWith("[Feishu "));
       return inbound.length === 2
-        && inbound.some((text) => text.includes("message_id=evt-1 chat_id=oc_allowed"))
-        && inbound.some((text) => text.includes("message_id=evt-2 chat_id=oc_allowed"));
+        && inbound.some((text) => text.includes("message_id=evt-1 room_id=oc_allowed"))
+        && inbound.some((text) => text.includes("message_id=evt-2 room_id=oc_allowed"));
     });
     const missingRoomTexts = await readState((svc) =>
       svc.getRoom("room-that-does-not-exist").messages.map((message) => message.text)

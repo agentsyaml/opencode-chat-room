@@ -329,7 +329,7 @@ export function initRooms(app: App) {
   app.startRoomWatcher = () => {
     clearTimeout(app.state.watcherTimer);
     if (!app.state.rooms.size && !app.state.restorePending?.size && !app.state.restoreRetry) return;
-    app.state.watcherTimer = setTimeout(async () => {
+    app.state.watcherTimer = window.setTimeout(async () => {
       // A hidden tab has no reader; skip background room polling until it is
       // visible again (the next timer tick after visibility resumes).
       if (typeof document !== "undefined" && document.hidden) { app.startRoomWatcher(); return; }
@@ -489,7 +489,7 @@ export function initRooms(app: App) {
       // button and then restore it to "undefined" (the button has no data-i18n).
       clearTimeout(button._copiedTimer);
       button.classList.add("copied");
-      button._copiedTimer = setTimeout(() => button.classList.remove("copied"), 1200);
+      button._copiedTimer = window.setTimeout(() => button.classList.remove("copied"), 1200);
     } catch { app.showSendError("copyFailed", { id: roomId }); }
   };
 
@@ -508,7 +508,10 @@ export function initRooms(app: App) {
 async function bounded<T>(items: T[], limit: number, action: (item: T) => void | Promise<void>) {
   let cursor = 0;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (cursor < items.length) await action(items[cursor++]);
+    while (cursor < items.length) {
+      const item = items[cursor++];
+      if (item !== undefined) await action(item);
+    }
   }));
 }
 

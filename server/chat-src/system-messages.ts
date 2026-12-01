@@ -11,20 +11,20 @@ type SystemPattern = readonly [
 ];
 // The fourth column drives the event icon and tint in the web client.
 const patterns: SystemPattern[] = [
-  [/^(.*?) joined the room$/, "systemJoined", (m) => ({ name: m[1] }), "join"],
-  [/^(.*?) left the room$/, "systemLeft", (m) => ({ name: m[1] }), "leave"],
-  [/^(.*?) was removed from the room$/, "systemRemoved", (m) => ({ name: m[1] }), "remove"],
-  [/^(.*?) designated (.*?) as administrator$/, "systemDesignated", (m) => ({ actor: m[1], name: m[2] }), "admin"],
-  [/^(.*?) updated the room administrators$/, "systemAdminsUpdated", (m) => ({ actor: m[1] }), "admin"],
-  [/^(.*?) named (.*?) as the room successor$/, "systemSuccessorNamed", (m) => ({ actor: m[1], name: m[2] }), "admin"],
-  [/^(.*?) cleared the room successor$/, "systemSuccessorCleared", (m) => ({ actor: m[1] }), "admin"],
-  [/^(.*?) revoked the administrator designation$/, "systemRevoked", (m) => ({ actor: m[1] }), "admin"],
-  [/^(.*?) renamed the room from "(.*)" to "(.*)"$/, "systemRenamed", (m) => ({ actor: m[1], from: m[2], to: m[3] }), "admin"],
-  [/^(.*?) updated the room description$/, "systemDescribed", (m) => ({ actor: m[1] }), "admin"],
-  [/^(.*?) set join approval to (open|approval)$/, "systemJoinPolicy", (m) => ({ actor: m[1], policy: m[2] }), "admin"],
-  [/^(.*?) handed the room to (.*)$/, "systemHanded", (m) => ({ actor: m[1], name: m[2] }), "admin"],
-  [/^Forwarded to (.*)$/, "systemForwarded", (m) => ({ target: m[1] }), "forward"],
-  [/^Forward to (.*?) failed: (.*)$/, "systemForwardFailed", (m) => ({ target: m[1], reason: m[2] }), "forward"],
+  [/^(.*?) joined the room$/, "systemJoined", (m) => ({ name: m[1] ?? "" }), "join"],
+  [/^(.*?) left the room$/, "systemLeft", (m) => ({ name: m[1] ?? "" }), "leave"],
+  [/^(.*?) was removed from the room$/, "systemRemoved", (m) => ({ name: m[1] ?? "" }), "remove"],
+  [/^(.*?) designated (.*?) as administrator$/, "systemDesignated", (m) => ({ actor: m[1] ?? "", name: m[2] ?? "" }), "admin"],
+  [/^(.*?) updated the room administrators$/, "systemAdminsUpdated", (m) => ({ actor: m[1] ?? "" }), "admin"],
+  [/^(.*?) named (.*?) as the room successor$/, "systemSuccessorNamed", (m) => ({ actor: m[1] ?? "", name: m[2] ?? "" }), "admin"],
+  [/^(.*?) cleared the room successor$/, "systemSuccessorCleared", (m) => ({ actor: m[1] ?? "" }), "admin"],
+  [/^(.*?) revoked the administrator designation$/, "systemRevoked", (m) => ({ actor: m[1] ?? "" }), "admin"],
+  [/^(.*?) renamed the room from "(.*)" to "(.*)"$/, "systemRenamed", (m) => ({ actor: m[1] ?? "", from: m[2] ?? "", to: m[3] ?? "" }), "admin"],
+  [/^(.*?) updated the room description$/, "systemDescribed", (m) => ({ actor: m[1] ?? "" }), "admin"],
+  [/^(.*?) set join approval to (open|approval)$/, "systemJoinPolicy", (m) => ({ actor: m[1] ?? "", policy: m[2] ?? "" }), "admin"],
+  [/^(.*?) handed the room to (.*)$/, "systemHanded", (m) => ({ actor: m[1] ?? "", name: m[2] ?? "" }), "admin"],
+  [/^Forwarded to (.*)$/, "systemForwarded", (m) => ({ target: m[1] ?? "" }), "forward"],
+  [/^Forward to (.*?) failed: (.*)$/, "systemForwardFailed", (m) => ({ target: m[1] ?? "", reason: m[2] ?? "" }), "forward"],
 ];
 
 function formatLine(line: string, app: App) {
@@ -61,7 +61,7 @@ export function formatSystemMessage(message: SystemTextRow | null | undefined, a
 // Reminders are plain text system rows, so their id is the only stable marker.
 export function systemMessageKind(message: SystemTextRow | null | undefined) {
   if (String(message?.id ?? "").startsWith("reminder:")) return "reminder";
-  const line = String(message?.text ?? "").split("; ")[0];
+  const line = String(message?.text ?? "").split("; ")[0] ?? "";
   // Inbound relay lines carry provider ids and read like messages, not notices.
   if (/^\[[A-Za-z][\w .-]*\] message_id=\S+/.test(line)) return "relay";
   for (const [pattern, , , kind] of patterns) if (pattern.test(line)) return kind;

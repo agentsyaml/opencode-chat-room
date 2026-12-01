@@ -17,6 +17,7 @@ export interface RequestOptions {
   body?: string;
   keepalive?: boolean;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 export interface Member {

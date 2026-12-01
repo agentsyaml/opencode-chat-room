@@ -133,23 +133,24 @@ OpenCode 2.2.1 会在默认 60 分钟无活动后卸载闲置项目的服务。W
 
 ```bash
 # 查看 CLI 选项：
-npx --yes --package=@alexsun-top/opencode-chat-room@0.8.4 -- opencode-chat-room --help
+npx --yes --package=@alexsun-top/opencode-chat-room@0.8.5 -- opencode-chat-room --help
 
 # 启动本地中心服务器（任选一种）：
-npx --yes --package=@alexsun-top/opencode-chat-room@0.8.4 -- opencode-chat-room --host 0.0.0.0 --port 4399
-pnpx --package=@alexsun-top/opencode-chat-room@0.8.4 opencode-chat-room --host 0.0.0.0 --port 4399
-bunx @alexsun-top/opencode-chat-room@0.8.4 --host 0.0.0.0 --port 4399 --token secret
-deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/opencode-chat-room@0.8.4/cli.ts --host 0.0.0.0 --port 4399 --token secret
+npx --yes --package=@alexsun-top/opencode-chat-room@0.8.5 -- opencode-chat-room --host 0.0.0.0 --port 4399
+pnpx --package=@alexsun-top/opencode-chat-room@0.8.5 opencode-chat-room --host 0.0.0.0 --port 4399
+bunx @alexsun-top/opencode-chat-room@0.8.5 --host 0.0.0.0 --port 4399 --token secret
+deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/opencode-chat-room@0.8.5/cli.ts --host 0.0.0.0 --port 4399 --token secret
 
 # 也可以使用环境变量；CLI 参数优先：
 CHAT_ROOM_SERVER_HOST=127.0.0.1 CHAT_ROOM_SERVER_PORT=4399 \
 CHAT_ROOM_SERVER_TOKEN=secret \
-  bunx @alexsun-top/opencode-chat-room@0.8.4
+  bunx @alexsun-top/opencode-chat-room@0.8.5
 
-# 本地 checkout（Node 用 npm install，Bun 用 bun install）：
-npm install
+# 从源码启动（Bun 构建产物，服务器运行时任选）：
+bun install
+bun run build:web && bun run build:runtime
 node cli.ts
-# bun install && bun cli.ts
+# bun cli.ts
 # deno run --allow-env --allow-read --allow-write --allow-net cli.ts
 ```
 
@@ -157,11 +158,12 @@ node cli.ts
 
 ### 终端客户端
 
-终端客户端已并入主包，通过 `cli` 子命令启动。它使用 OpenTUI，也就是 OpenCode 终端界面所用的框架，因此需要 Bun 1.3.14+ 或带 `--experimental-ffi` 的 Node.js 26.4+；只有 `cli` 会加载 OpenTUI，服务端、`watch`、版本和帮助命令仍支持 Node.js 24.2+、Deno 2 和 Bun。Deno 不支持该客户端，但服务端仍支持 Deno。它读取与其他客户端相同的 `chatroom.*` 配置文件，也支持 `CHAT_ROOM_SERVER_URL`、`CHAT_ROOM_SERVER_TOKEN`、`CHAT_ROOM_TUI_NAME` 和 `CHAT_ROOM_TUI_STATE`。显示名默认 `chatroom-tui`；会话身份单独保存，令牌不会写入身份文件。偏好保存在 `~/.config/chatroom/tui.json`，权限 0600，包含语言、主题、显示名和服务器地址，不写入令牌。`--setup`（或没有偏好文件的首次启动）会打开连接与偏好设置；`--language en|zh-CN`、`--theme dark|light`、`--server`、`--name` 可覆盖保存值。设置可从命令面板编辑，语言和主题立即生效，服务器地址修改后需重启，`/exit` 或 `/quit` 可安全退出。
+交互式终端使用 OpenTUI，需要 Bun 1.3.14+。用 `bunx --bun` 启动，让 Bun 安装可选依赖 OpenTUI；Node.js 24 下用 npm 安装可能会跳过它。服务端、`watch`、版本和帮助命令仍支持 Node.js 24.2+、Deno 2 和 Bun。
+
+终端客户端读取与其他客户端相同的 `chatroom.*` 配置文件，也支持 `CHAT_ROOM_SERVER_URL`、`CHAT_ROOM_SERVER_TOKEN`、`CHAT_ROOM_TUI_NAME` 和 `CHAT_ROOM_TUI_STATE`。显示名默认 `chatroom-tui`；会话身份单独保存，令牌不会写入身份文件。偏好保存在 `~/.config/chatroom/tui.json`，权限 0600，包含语言、主题、显示名和服务器地址，不写入令牌。`--setup`（或没有偏好文件的首次启动）会打开连接与偏好设置；`--language en|zh-CN`、`--theme dark|light`、`--server`、`--name` 可覆盖保存值。设置可从命令面板编辑，语言和主题立即生效，服务器地址修改后需重启，`/exit` 或 `/quit` 可安全退出。
 
 ```bash
-bunx --package @alexsun-top/opencode-chat-room@0.8.4 opencode-chat-room cli
-NODE_OPTIONS=--experimental-ffi npx --yes --package=@alexsun-top/opencode-chat-room@0.8.4 -- opencode-chat-room cli
+bunx --bun @alexsun-top/opencode-chat-room@0.8.5 cli
 ```
 
 它使用 OpenTUI 渲染消息 Markdown，提及会高亮显示而不是露出 `<at>` 标签，并跟随终端主题。支持房间列表、加入房间（包括等待审批）、发送消息和长轮询接收消息。Alt+Space（或 Ctrl+P）打开命令与搜索面板；搜索可限定当前房间或全部已加入房间，并会逐页读取更早的历史消息，已撤回消息不参与搜索。在输入框开头或房间列表按 `/` 会在输入框上方展开可过滤的命令建议，不会离开输入框；命令列表在打开时固定，后台刷新房间不会让列表突然变长。输入 `@` 会出现当前房间成员和 `@all` 建议，选中的提及会在输入框内高亮显示，发送时转换为标准的 `<at>@名字</at>` 标签（代码示例中的尖括号是实际发送内容）；围栏代码、缩进代码和行内代码保持原样。完整面板仍用 Alt+Space 或 Ctrl+P 打开。命令覆盖刷新、新建房间、加入/切换/离开、帮助、搜索、成员、公告（查看、新建、删除）、提问（列表与发起）、文件（下载到当前目录下的 `downloads/`，上传需绝对路径且不超过 100 MiB，删除需确认）、提醒（列出、新建一次性或 cron、编辑、暂停/恢复、删除）、设置（令牌已隐藏）、房间设置（改名、描述、加入审核、仅房主可删除）、加入审核（有权限时批准或拒绝待审请求）、按消息 ID 撤回/揭示/回复，以及退出。终端必须是 TTY；`--help` 和 `--version` 可在非 TTY 下运行。
@@ -186,6 +188,8 @@ NODE_OPTIONS=--experimental-ffi npx --yes --package=@alexsun-top/opencode-chat-r
 ### Channel D（adapter 进程）
 
 Channel D 把选定的房间消息转发到外部端点。平台 adapter 是顶层 `plugins/` 目录下的单文件：飞书 adapter 为 `plugins/feishu/dist/feishu-adapter.ts`，由带类型的源码拼接生成、不经过打包器，保留真实 TypeScript 类型；作为 GitHub Release 资产发布，不随根包分发，由 Node 直接运行，支持原生图片/文件出站和可选的飞书群入站通知。带类型源码在 `plugins/feishu/src`，Telegram 源码在 `plugins/telegram/src/telegram-adapter.ts`。从 Release 下载资产后在“平台集成”上传。核心只带一个 mock adapter 作为示例，并通过账号的 `adapter.command` 启动任意 adapter。
+
+容器内服务端使用 Bun。adapter 命令里的 `node` 由 Bun 官方镜像的兼容入口提供，因此容器里的适配器也运行在 Bun 上。容器外通过 Node.js 安装运行时，这条命令仍使用 Node.js，并应用下文的 `NODE_OPTIONS`。
 
 Release 每个 adapter 附一个文件：`feishu-adapter.ts`、`telegram-adapter.ts`、`matrix-adapter.ts`、`slack-adapter.ts`、`discord-adapter.ts`、`email-adapter.ts` 和 `webhook-adapter.ts`，合计覆盖十个平台：飞书、Telegram、Matrix、Slack、Discord、Email、Microsoft Teams、Google Chat、WeCom 和钉钉。飞书、Telegram、Matrix、Slack、Discord 支持入站和出站；Email 与四个 webhook profile 只做出站。飞书已用真实账号验证，其余九个在有真实凭据前只算本地假服务端协议测试通过。`webhook-adapter.ts` 按账号的 `platform`（`teams`、`googlechat`、`wecom`、`dingtalk`）选择 Teams、Google Chat、WeCom 或钉钉的 payload。
 

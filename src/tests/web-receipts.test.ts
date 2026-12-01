@@ -131,6 +131,27 @@ test.skipIf(!browserModule)("room activity and per-message receipts stay identit
     expect(await ownCodeReceiptButton.textContent()).toBe("");
     expect(await ownCodeReceiptButton.locator("svg.message-read-check").count()).toBe(1);
     expect(await ownCodeReceiptButton.getAttribute("aria-label")).toBe("Everyone has read this message");
+    // The count and the all-read check sit optically inside the 24px badge: a
+    // 1:1 line box for the digits and a centred box for the icon, not the
+    // inherited 1.65 line height that pushed both off centre.
+    const badgeCentering = await ownReceiptButton.evaluate((button: HTMLElement) => {
+      const box = button.getBoundingClientRect(), style = getComputedStyle(button);
+      const offset = (rect: { left: number; top: number; width: number; height: number }) => [
+        +(rect.left + rect.width / 2 - box.left - box.width / 2).toFixed(2),
+        +(rect.top + rect.height / 2 - box.top - box.height / 2).toFixed(2),
+      ];
+      const icon = button.querySelector("svg")!.getBoundingClientRect();
+      const saved = button.innerHTML;
+      button.textContent = "12";
+      const range = document.createRange(); range.selectNodeContents(button);
+      const text = offset(range.getBoundingClientRect());
+      button.innerHTML = saved;
+      return { lineHeight: style.lineHeight, fontSize: style.fontSize, icon: offset(icon), text };
+    });
+    expect(badgeCentering.lineHeight).toBe(badgeCentering.fontSize);
+    expect(Math.abs(badgeCentering.icon[0])).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(badgeCentering.icon[1])).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(badgeCentering.text[0])).toBeLessThanOrEqual(0.5);
     // Every receipt sits on the bubble's inner side, bottom-aligned: left of
     // own bubbles and right of incoming bubbles.
     await page.locator(`[data-msg-id="${ownCodeMessageID}"]`).scrollIntoViewIfNeeded();

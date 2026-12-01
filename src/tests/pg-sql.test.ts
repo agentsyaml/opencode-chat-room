@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { translate } from "../state/pg-sql.mjs";
+import { translate } from "../state/pg-sql.mts";
 
 describe("SQLite to PostgreSQL translation", () => {
   test("numbers placeholders outside string literals and comments", () => {

@@ -140,6 +140,20 @@ If the queue command fails, the watermark is not updated, so the messages are
 retried. If the watermark update fails after the queue command succeeds, the
 same prompt can be delivered again on the next poll (at-least-once).
 
+## Build from TypeScript sources
+
+The runtime and tests are TypeScript (`.mts`). The `.mjs` files under
+`plugin/` and `test/` are generated output, committed so the marketplace and
+the npm tarball run on Node.js 20 without a build step. After editing sources
+run:
+
+```sh
+npm run build
+```
+
+`npm test` and `npm pack` run the same build first through `pretest` and
+`prepack`.
+
 ## Tests
 
 ```sh

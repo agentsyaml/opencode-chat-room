@@ -3,7 +3,7 @@
 import { build } from "bun";
 import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { assertEchartsLicense, collectLicenseFiles } from "./office-licenses.ts";
+import { assertEchartsLicense, packageFromInput, resolveOfficeLicenses } from "./office-licenses.ts";
 
 const root = path.resolve(import.meta.dir, "..");
 const out = path.join(root, "server/assets/office");
@@ -44,30 +44,29 @@ try {
     metas.push(result.metafile as Meta);
   }
 
-  const packages = new Set<string>();
+  const bundled = new Map<string, string[]>();
   for (const meta of metas) {
     for (const input of Object.keys(meta.inputs)) {
-      const match = /node_modules[/\\](?!\.)((?:@[^/\\]+[/\\])?[^/\\]+)[/\\]/.exec(input);
-      if (match?.[1]) packages.add(match[1].replaceAll("\\", "/"));
+      const found = packageFromInput(input);
+      if (found) bundled.set(found.name, [...new Set([...(bundled.get(found.name) ?? []), input])]);
     }
   }
+  const packages = new Set(bundled.keys());
   const licenses = path.join(out, "licenses");
   await mkdir(licenses, { recursive: true });
-  // Pick licenses deterministically. Directory order differs between macOS
-  // and Linux, and echarts ships LICENSE, NOTICE and licenses/ together.
+  // Pick licenses deterministically. Directory order differs between macOS and
+  // Linux; echarts ships LICENSE, NOTICE and licenses/LICENSE-d3 together, and
+  // jszip's dist inlines dependencies that Bun's metafile cannot see.
   const notice = ["Third-party packages bundled into the Office previews.", ""];
-  for (const name of [...packages].sort()) {
-    const dir = path.join(root, "node_modules", name);
-    const info = JSON.parse(await readFile(path.join(dir, "package.json"), "utf8")) as { version?: string; license?: string };
-    const licenseFiles = await collectLicenseFiles(dir);
-    const target = path.join(licenses, `${name.replace("/", "-")}-LICENSE.txt`);
-    // Copy the highest-ranked license verbatim; NOTICE/nested texts are listed
-    // in THIRD-PARTY-NOTICES.txt but do not replace the main license file.
-    if (licenseFiles[0]) await copyFile(licenseFiles[0], target);
-    else if (name === "pptx-preview") await copyFile(path.join(root, "scripts/office-licenses/pptx-preview-LICENSE.txt"), target);
-    else await writeFile(target, `${name} ${info.version}\nLicense: ${info.license || "see package metadata"}\n`);
-    const label = name === "pptx-preview" ? "ISC declared; upstream custom terms" : info.license || "unknown";
-    notice.push(`${name} ${info.version} (${label}) -> licenses/${path.basename(target)}`);
+  for (const entry of await resolveOfficeLicenses(root, packages, bundled)) {
+    for (const file of [entry.license, ...entry.attribution]) {
+      if (file.text === undefined) await copyFile(file.source, path.join(licenses, file.target));
+      else await writeFile(path.join(licenses, file.target), file.text);
+    }
+    const versions = entry.versions.length ? ` ${entry.versions.join(", ")}` : "";
+    notice.push(`${entry.name}${versions} (${entry.declared}) -> licenses/${entry.license.target}`);
+    for (const line of entry.detail) notice.push(`  ${line}`);
+    if (entry.attribution.length) notice.push(`  additional: ${entry.attribution.map((file) => `licenses/${file.target}`).join(", ")}`);
   }
   await writeFile(path.join(out, "THIRD-PARTY-NOTICES.txt"), `${notice.join("\n")}\n`);
 

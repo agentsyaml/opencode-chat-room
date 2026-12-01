@@ -47,7 +47,7 @@ function sanitizerKeepsTag(name: string): boolean {
 }
 
 function escapeHtmlText(value: string): string {
-  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[char]);
+  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[char] ?? char);
 }
 
 /**
@@ -104,8 +104,9 @@ export function renderMarkdown(root: HTMLElement, text: string, app: App) {
   // Highlight after insertion: the escaped text is readable while the bundle loads.
   for (const code of codeBlocks) void enhanceCodeElement(code);
   for (let i = 0; i < diagramNodes.length; i++) {
+    const node = diagramNodes[i];
     const source = diagrams.get(`CHATDIAGRAM${nonce}${i}END`);
-    if (!isUnsafeDiagram(source)) void renderDiagram(diagramNodes[i], source, app);
+    if (node && !isUnsafeDiagram(source)) void renderDiagram(node, source, app);
   }
   for (const resource of resources) void loadResourceCard(resource.card, resource.roomId ?? "", app);
 }
@@ -199,7 +200,7 @@ async function copyCode(button: CopyToolButton, code: HTMLElement, app: App) {
   const key = copied ? "copiedMessage" : "copyMessageFailed";
   button.setAttribute("aria-label", app.t(key));
   button.title = app.t(key);
-  button._feedbackTimer = setTimeout(() => {
+  button._feedbackTimer = window.setTimeout(() => {
     button.classList.remove("is-copied", "is-copy-failed");
     button.setAttribute("aria-label", app.t("copyMessage"));
     button.title = app.t("copyMessage");
@@ -253,7 +254,7 @@ async function loadResourceCard(card: ResourceCard, roomId: string, app: App) {
     const id = card.dataset.resourceId ?? "";
     const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/resources/${encodeURIComponent(id)}`) as ResourcePayload;
     if (!card.isConnected) return;
-    const resource = result.resource, type = String(resource.mimeType).split(";")[0].toLowerCase();
+    const resource = result.resource, type = (String(resource.mimeType).split(";")[0] ?? "").toLowerCase();
     card.setAttribute("aria-label", resource.name);
     const info = document.createElement("span"), name = document.createElement("span"), size = document.createElement("span"), actions = document.createElement("span"), status = document.createElement("span");
     info.className = "resource-info"; name.className = "resource-name"; name.textContent = resource.name;

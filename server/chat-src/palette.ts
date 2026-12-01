@@ -300,7 +300,7 @@ export function initPalette(app: App) {
     else { selected = -1; syncSelection(); }
     status.textContent = t("paletteSearching");
     const text = value.trim();
-    searchTimer = setTimeout(() => { void executeSearch(text, token); }, SEARCH_DEBOUNCE_MS);
+    searchTimer = window.setTimeout(() => { void executeSearch(text, token); }, SEARCH_DEBOUNCE_MS);
   };
 
   const highlightHit = (item: Hit) => {
@@ -313,7 +313,7 @@ export function initPalette(app: App) {
       if (row) {
         row.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
         row.classList.add("palette-hit");
-        hitTimer = setTimeout(() => row.classList.remove("palette-hit"), 4000);
+        hitTimer = window.setTimeout(() => row.classList.remove("palette-hit"), 4000);
         return;
       }
       if (++attempts < 50) setTimeout(reveal, 50);
@@ -428,7 +428,8 @@ export function initPalette(app: App) {
     if (event.key === "Enter") {
       if (!items.length || selected < 0) return;
       event.preventDefault();
-      activate(items[selected]);
+      const item = items[selected];
+      if (item) activate(item);
       return;
     }
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {

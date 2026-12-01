@@ -9,13 +9,13 @@ const FORMATS: Record<string, { url: string; label: string }> = {
 const loaded = new Map();
 
 export class OfficePreviewError extends Error {
-  name = "OfficePreviewError";
+  override name = "OfficePreviewError";
 }
 
-function load(kind: string) {
+function load(kind: string, url: string) {
   let pending = loaded.get(kind);
   if (!pending) {
-    pending = import(FORMATS[kind].url);
+    pending = import(url);
     pending.catch(() => loaded.delete(kind));
     loaded.set(kind, pending);
   }
@@ -59,7 +59,7 @@ export async function renderOffice(
   container.classList.add("office-preview");
   container.setAttribute("aria-busy", "true");
   try {
-    const bundle = await load(kind);
+    const bundle = await load(kind, format.url);
     await bundle.render(blob, container, options);
   } catch (error) {
     container.replaceChildren();

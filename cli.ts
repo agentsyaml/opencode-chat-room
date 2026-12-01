@@ -64,7 +64,7 @@ function relaunchTuiWithBun(): void {
 
 if (args[0] === "cli") {
   relaunchTuiWithBun();
-  // Keep the plain-JS TUI outside dist so bundling cannot hoist OpenTUI into
+  // Keep the TUI outside dist so bundling cannot hoist OpenTUI into
   // every CLI command. The packaged layout has dist/cli.js beside src/tui.
   const packaged = new URL("../src/tui/main.mjs", import.meta.url);
   const source = new URL("./src/tui/main.mjs", import.meta.url);

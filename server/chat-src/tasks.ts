@@ -94,14 +94,15 @@ export function initTasks(app: App) {
   const canStatus = (task: Task) => canEdit(task) || isAssignee(task);
 
   const formatDue = (value: string) => {
-    const [year, month, day] = value.split("-").map(Number);
+    // NaN defaults keep malformed dates rendering as Invalid Date, as before.
+    const [year = NaN, month = NaN, day = NaN] = value.split("-").map(Number);
     return new Intl.DateTimeFormat(app.intlLocale(), { month: "short", day: "numeric", year: "numeric" })
       .format(new Date(year, month - 1, day));
   };
   const isOverdue = (task: Task) => {
     const value = dateValue(task.dueDate);
     if (!value || statusOf(task) === "done") return false;
-    const [year, month, day] = value.split("-").map(Number);
+    const [year = NaN, month = NaN, day = NaN] = value.split("-").map(Number);
     const now = new Date();
     return new Date(year, month - 1, day) < new Date(now.getFullYear(), now.getMonth(), now.getDate());
   };
@@ -522,7 +523,7 @@ export function initTasks(app: App) {
   });
   menuButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    const next = menu.hidden;
+    const next = menu.hidden === true;
     setMenu(next);
     if (next && !clearButton.disabled) clearButton.focus();
   });

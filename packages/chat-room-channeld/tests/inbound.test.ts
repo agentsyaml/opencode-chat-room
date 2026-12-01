@@ -34,7 +34,15 @@ describe("inbound routes", () => {
     expect(validateTargets(parsed)).toBeUndefined();
     expect(matchInboundRoutes(parsed, event())).toHaveLength(1);
     expect(matchInboundRoutes(parsed, event({ source: { ...event().source, roomId: "oc_other" } }))).toHaveLength(0);
-    expect(inboundRoomText(event(), parsed.inbound[0]!)).toBe("[Feishu feishu-main] message_id=evt-1 chat_id=oc_allowed sender=ou_alice: hello");
+    expect(inboundRoomText(event(), parsed.inbound[0]!)).toBe("[Feishu feishu-main] message_id=evt-1 room_id=oc_allowed open_id=ou_alice: hello");
+  });
+
+  test("the same notice labels native user IDs without calling them OpenIDs", () => {
+    const route = { from: { platform: "telegram", account: "telegram-main", room: "-10042" }, to: { room: "lab" } };
+    const source = { platform: "telegram", accountId: "telegram-main", roomId: "-10042" };
+    const actor = { platform: "telegram", identityNamespace: "telegram", nativeUserId: "42" };
+    expect(inboundRoomText(event({ source, actor }), route))
+      .toBe("[Telegram telegram-main] message_id=evt-1 room_id=-10042 user_id=42: hello");
   });
 
   test("event kind and platform filters are honored", () => {

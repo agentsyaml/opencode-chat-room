@@ -1,9 +1,0 @@
-{
-  "extends": "./tsconfig.sw.json",
-  "compilerOptions": {
-    "noCheck": false,
-    "strict": true,
-    "noImplicitAny": true,
-    "noEmit": true
-  }
-}

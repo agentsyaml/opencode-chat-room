@@ -80,6 +80,17 @@ test("canonical change during a request prevents applying its response", async (
   expect(auth.LS.sessionID).toBe(idA);
 });
 
+test("a stalled API response body times out as a network error", async () => {
+  const stalledBody = async (_url: string, { signal }: RequestInit) =>
+    new Response(new ReadableStream({
+      start(controller) {
+        signal!.addEventListener("abort", () => controller.error(signal!.reason), { once: true });
+      },
+    }));
+  const auth = createAuth(storage(), stalledBody as unknown as typeof fetch);
+  await expect(auth.api("/rooms", { timeoutMs: 20 })).rejects.toMatchObject({ network: true });
+});
+
 test("blocked storage keeps an in-memory identity without blocking requests", async () => {
   const blocked = { getItem() { throw Error("blocked"); }, setItem() { throw Error("blocked"); }, removeItem() { throw Error("blocked"); } } as unknown as Storage;
   let requests = 0;

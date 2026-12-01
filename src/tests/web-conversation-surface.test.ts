@@ -42,6 +42,11 @@ test.skipIf(!browserModule)("the conversation plane keeps balanced gutters and w
         text: `Message ${index} keeps a realistic height by wrapping onto a second line inside the conversation column.`,
       });
     }
+    // Same-sender runs on both sides: the lead keeps its meta line, the follow-up
+    // is grouped and keeps only a hover time beside its receipt.
+    for (const [sender, text] of [[sessionID, "Group lead message"], ["surface-peer", "Grouped follow-up one"], ["surface-peer", "Grouped follow-up two"], [sessionID, "Own group lead"], [sessionID, "Own group follow-up"]]) {
+      await api(origin, `/rooms/${roomId}/messages`, "POST", { sessionID: sender, text });
+    }
     await page.reload();
     await page.locator("#msgList .msg").first().waitFor();
     await page.evaluate(async (modulePath: string) => (await import(modulePath)).app.stopPolling(), "/assets/chat/state.js");
@@ -109,6 +114,70 @@ test.skipIf(!browserModule)("the conversation plane keeps balanced gutters and w
     expect(desktop.ownBubbleLeft - desktop.receiptRight).toBeGreaterThanOrEqual(4);
     expect(Math.abs(desktop.receiptBottom - desktop.ownBubbleBottom)).toBeLessThanOrEqual(2);
     await page.screenshot({ path: path.join(artifactDir, "conversation-surface-1920.png") });
+
+    const grouping = await page.evaluate(() => {
+      const pick = (text: string) => [...document.querySelectorAll<HTMLElement>("#msgList .msg")].find((node) => node.textContent?.includes(text))!;
+      const snap = (node: HTMLElement) => {
+        const bubble = node.querySelector<HTMLElement>(".msg-text")!.getBoundingClientRect();
+        const time = node.querySelector<HTMLElement>(".msg-receipt-stack .msg-time");
+        const rect = time?.getBoundingClientRect();
+        return {
+          repeat: node.classList.contains("repeat"),
+          meta: getComputedStyle(node.querySelector<HTMLElement>(".msg-meta")!).display,
+          bubble: { top: bubble.top, bottom: bubble.bottom, left: bubble.left, right: bubble.right },
+          time: rect ? { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, opacity: getComputedStyle(time!).opacity, text: time!.textContent } : null,
+          receiptTop: node.querySelector<HTMLElement>(".message-readers")!.getBoundingClientRect().top,
+        };
+      };
+      return { lead: snap(pick("Group lead message")), first: snap(pick("Grouped follow-up one")), second: snap(pick("Grouped follow-up two")), ownLead: snap(pick("Own group lead")), ownSecond: snap(pick("Own group follow-up")) };
+    });
+    expect(grouping.lead.repeat).toBe(false);
+    expect(grouping.first.repeat).toBe(false);
+    expect(grouping.second.repeat).toBe(true);
+    expect(grouping.ownLead.repeat).toBe(false);
+    expect(grouping.ownSecond.repeat).toBe(true);
+    expect(grouping.first.meta).not.toBe("none");
+    expect(grouping.second.meta).toBe("none");
+    expect(grouping.ownSecond.meta).toBe("none");
+    // Grouped rows drop the meta footprint, so the run is visibly tighter.
+    expect(grouping.second.bubble.top - grouping.first.bubble.bottom).toBeLessThan(grouping.first.bubble.top - grouping.lead.bubble.bottom - 12);
+    // The hidden time is a plain clock (dated text would overflow the gutter) that
+    // sits in the receipt column, at the bubble top and above the badge.
+    expect(grouping.second.time?.opacity).toBe("0");
+    expect(grouping.second.time?.text).toMatch(/^\d{1,2}:\d{2}(?: [AP]M)?$/);
+    expect(grouping.second.time!.left).toBeGreaterThanOrEqual(grouping.second.bubble.right - 0.5);
+    expect(grouping.second.time!.bottom - grouping.second.bubble.top).toBeLessThanOrEqual(24);
+    expect(grouping.ownSecond.time!.right).toBeLessThanOrEqual(grouping.ownSecond.bubble.left + 0.5);
+    // An own receipt is always rendered, so it is the stable "above the badge" reference.
+    expect(grouping.ownSecond.time!.bottom).toBeLessThanOrEqual(grouping.ownSecond.receiptTop);
+
+    const groupedRow = page.locator("#msgList .msg.repeat").filter({ hasText: "Own group follow-up" });
+    const beforeHover = await groupedRow.evaluate((node: HTMLElement) => ({ row: node.getBoundingClientRect().height, bubble: node.querySelector<HTMLElement>(".msg-text")!.getBoundingClientRect().height }));
+    await page.mouse.move(2, 2);
+    expect(await groupedRow.evaluate((node: HTMLElement) => getComputedStyle(node.querySelector<HTMLElement>(".msg-time")!).opacity)).toBe("0");
+    await groupedRow.hover();
+    await page.waitForTimeout(220);
+    const hovered = await groupedRow.evaluate((node: HTMLElement) => {
+      const time = node.querySelector<HTMLElement>(".msg-time")!, bubble = node.querySelector<HTMLElement>(".msg-text")!.getBoundingClientRect(), receipt = node.querySelector<HTMLElement>(".message-readers")!.getBoundingClientRect();
+      const rect = time.getBoundingClientRect();
+      return { opacity: getComputedStyle(time).opacity, row: node.getBoundingClientRect().height, bubble: bubble.height, topGap: rect.top - bubble.top, aboveReceipt: rect.bottom <= receipt.top, insideViewport: rect.left >= 0 && rect.right <= innerWidth };
+    });
+    expect(hovered.opacity).toBe("1");
+    expect(hovered.topGap).toBeGreaterThanOrEqual(-1);
+    expect(hovered.topGap).toBeLessThanOrEqual(2);
+    expect(hovered.aboveReceipt).toBe(true);
+    expect(hovered.insideViewport).toBe(true);
+    expect(hovered.row).toBe(beforeHover.row);
+    expect(hovered.bubble).toBe(beforeHover.bubble);
+    await page.screenshot({ path: path.join(artifactDir, "conversation-surface-grouped-hover.png") });
+    // Keyboard focus reveals it as well; the pointer leaving hides it again.
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(220);
+    expect(await groupedRow.evaluate((node: HTMLElement) => getComputedStyle(node.querySelector<HTMLElement>(".msg-time")!).opacity)).toBe("0");
+    await groupedRow.locator(".message-copy").focus();
+    await page.waitForTimeout(220);
+    expect(await groupedRow.evaluate((node: HTMLElement) => getComputedStyle(node.querySelector<HTMLElement>(".msg-time")!).opacity)).toBe("1");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
     await page.emulateMedia({ colorScheme: "dark" });
     await page.waitForTimeout(150);

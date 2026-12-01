@@ -5,6 +5,25 @@ const PANEL_DEFAULTS: Record<string, PanelMode> = { announcements: "dialog", fil
 const PANEL_MODES = ["dialog", "pane"];
 const PANE_QUERY = "(min-width: 1100px) and (min-height: 560px)";
 
+// A press and release both on the backdrop closes. The backdrop hit-tests as the
+// dialog itself, so the box check keeps a click on the dialog padding inside, and
+// the press check keeps a drag that started inside from dismissing on release.
+export function closeOnBackdrop(dialog: HTMLDialogElement, close: () => void) {
+  const outside = (event: MouseEvent) => {
+    const box = dialog.getBoundingClientRect();
+    return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+  };
+  let pressedOutside = false;
+  dialog.addEventListener("pointerdown", (event) => {
+    pressedOutside = event.target === dialog && outside(event);
+  });
+  dialog.addEventListener("click", (event) => {
+    const dismiss = pressedOutside && event.target === dialog && outside(event);
+    pressedOutside = false;
+    if (dismiss && dialog.open) close();
+  });
+}
+
 export function initPanels(app: App) {
   const $ = app.$;
   const pane = matchMedia(PANE_QUERY);

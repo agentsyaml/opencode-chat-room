@@ -1,5 +1,6 @@
 import { LS } from "./state.js";
 import type { App, ChatError } from "./app-types.js";
+import { closeOnBackdrop } from "./panels.js";
 
 type ScheduleDraft = { type: string; at?: string; expression?: string; timezone?: string };
 type ReminderSchedule = { type: string; at?: string; expression?: string; timezone?: string };
@@ -205,6 +206,8 @@ export function initReminders(app: App) {
   dialog.addEventListener("close", () => { editing = null; });
   trigger.addEventListener("click", () => { app.closePanels(); openSurface(); });
   $("#btnCloseReminders").addEventListener("click", () => closeSurface());
+  // The reminder list is a list, so a backdrop click closes it; the editor stays.
+  closeOnBackdrop(surface, () => closeSurface());
   surface.addEventListener("cancel", (event) => { event.preventDefault(); closeSurface(); });
   surface.addEventListener("close", () => {
     if (pendingReopen) { pendingReopen = false; return; }

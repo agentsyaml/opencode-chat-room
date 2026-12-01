@@ -187,7 +187,7 @@ export function initEvents(app: EventsApp) {
     clearTimeout(backdropTimer);
     backdrop.classList.remove("is-open");
     if (immediate) { backdrop.hidden = true; return; }
-    backdropTimer = setTimeout(() => { backdrop.hidden = true; }, 200);
+    backdropTimer = window.setTimeout(() => { backdrop.hidden = true; }, 200);
   }
   function syncRoomDrawer() {
     // Crossing the drawer breakpoint jumps straight to the target layout instead
@@ -197,7 +197,7 @@ export function initEvents(app: EventsApp) {
       drawerWasSmall = small;
       roomRail.classList.add("no-drawer-animation");
       clearTimeout(drawerAnimationTimer);
-      drawerAnimationTimer = setTimeout(() => roomRail.classList.remove("no-drawer-animation"), 260);
+      drawerAnimationTimer = window.setTimeout(() => roomRail.classList.remove("no-drawer-animation"), 260);
     }
     if (!small) { roomRail.classList.remove("drawer-open"); roomRail.inert = false; roomRail.removeAttribute("aria-hidden"); hideBackdrop(true); drawerTrigger.setAttribute("aria-expanded", "false"); }
     else if (!roomRail.classList.contains("drawer-open")) {
@@ -213,7 +213,7 @@ export function initEvents(app: EventsApp) {
     if (app.state.receiptObservationFrame) cancelAnimationFrame(app.state.receiptObservationFrame);
     app.state.receiptObservationFrame = 0; app.state.receiptObservation = null;
     clearTimeout(resizeResetTimer);
-    resizeResetTimer = setTimeout(() => { if (generation === resizeGeneration) app.state.resizeScrollAdjusting = false; }, 500);
+    resizeResetTimer = window.setTimeout(() => { if (generation === resizeGeneration) app.state.resizeScrollAdjusting = false; }, 500);
     if (resizeFrame) cancelAnimationFrame(resizeFrame);
     resizeFrame = requestAnimationFrame(() => {
       resizeFrame = 0;
@@ -434,7 +434,7 @@ export function initEvents(app: EventsApp) {
     selectedChips.forEach((chip) => chip.replaceWith(document.createTextNode(`<at>@${chip.dataset.mention ?? chip.textContent?.slice(1) ?? ""}</at>`)));
     const text = fragment.textContent ?? "";
     const escapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
-    const html = `<div data-chatroom-mentions>${text.replace(/[&<>"]/g, (char) => escapes[char])}</div>`;
+    const html = `<div data-chatroom-mentions>${text.replace(/[&<>"]/g, (char) => escapes[char] ?? char)}</div>`;
     event.clipboardData?.setData("text/plain", text);
     event.clipboardData?.setData("text/html", html);
     event.preventDefault();
@@ -553,7 +553,8 @@ function handleMessageKey(event: KeyboardEvent, app: EventsApp) {
     if (event.key === "Enter" || event.key === "Tab") {
       if (app.mention?.items.length) {
         event.preventDefault();
-        app.insertMention(app.mention.items[app.mention.index]);
+        const item = app.mention.items[app.mention.index];
+        if (item) app.insertMention(item);
         return;
       }
       app.closeMention();

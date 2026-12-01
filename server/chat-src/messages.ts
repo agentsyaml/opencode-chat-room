@@ -236,7 +236,12 @@ export function initMessages(app: App): void {
       const content = document.createElement("div");
       content.className = "msg-content";
       content.append(body);
-      if (!message.pending) content.append(app.createReceiptButton(message, own));
+      if (!message.pending) {
+        const stack = document.createElement("div");
+        stack.className = "msg-receipt-stack";
+        stack.append(app.createReceiptButton(message, own));
+        content.append(stack);
+      }
       row.append(meta, content);
     }
     if (message.senderId !== "system") {
@@ -287,11 +292,12 @@ export function initMessages(app: App): void {
     const renderedIds = new Set([...list.querySelectorAll<HTMLElement>("[data-msg-id]")].map((node) => node.dataset.msgId));
     let startIndex = 0;
     const lastId = [...list.querySelectorAll<HTMLElement>("[data-msg-id]")].at(-1)?.dataset.msgId;
-    if (lastId) for (let index = messages.length - 1; index >= 0; index--) if (messages[index].id === lastId) { startIndex = index + 1; break; }
+    if (lastId) for (let index = messages.length - 1; index >= 0; index--) if (messages[index]?.id === lastId) { startIndex = index + 1; break; }
     const renderStart = focus ? Math.max(0, focus.index - 120) : Math.max(startIndex, tailLimit ? messages.length - tailLimit : 0);
     const renderEnd = focus ? Math.min(messages.length, focus.index + 120) : messages.length;
     for (let index = renderStart; index < renderEnd; index++) {
       const message = messages[index];
+      if (!message) break;
       if (renderedIds.has(message.id) || app.failedRenderIds.has(message.id)) continue;
       try {
         const day = new Date(message.createdAt).toDateString();
@@ -307,6 +313,11 @@ export function initMessages(app: App): void {
         row.dataset.day = day;
         if (last.classList.contains("msg") && last.getAttribute("data-sender") === message.senderId
             && message.createdAt - Number(last.getAttribute("data-ts")) < 8 * 60 * 1000) row.classList.add("repeat");
+        if (row.classList.contains("repeat")) {
+          // A grouped row shows its own clock beside the badge, not a meta line.
+          const time = row.querySelector<HTMLElement>(".msg-time"), stack = row.querySelector(".msg-receipt-stack");
+          if (time && stack) { time.textContent = app.timeHM(message.createdAt); stack.prepend(time); }
+        }
         list.append(row);
         last = row;
         renderedIds.add(message.id);

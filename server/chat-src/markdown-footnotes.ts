@@ -29,7 +29,7 @@ function maskCode(value: string, nonce: string): MaskedCode {
     maskIndented: (text: string) => text.replace(/^(?: {4}|\t).*$/gm, (line) => {
       const key = token(); blocks.push(line); return key;
     }),
-    restore: (text: string) => text.replace(new RegExp(`CHATCODETOKEN${nonce}(\\d+)END`, "g"), (_, index) => blocks[Number(index)]),
+    restore: (text: string) => text.replace(new RegExp(`CHATCODETOKEN${nonce}(\\d+)END`, "g"), (_, index) => blocks[Number(index)] ?? ""),
   };
 }
 
@@ -37,14 +37,15 @@ export function prepareFootnotes(value: string, nonce: string): FootnoteNotes {
   const code = maskCode(value, nonce);
   const lines = code.masked.split("\n"), definitions = new Map<string, string>(), kept: string[] = [];
   for (let index = 0; index < lines.length; index++) {
-    const match = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*(.*)$/.exec(lines[index]);
-    if (!match) { kept.push(lines[index]); continue; }
-    let body = match[2].trim();
-    while (index + 1 < lines.length && /^(?: {2,}|\t)/.test(lines[index + 1])) {
+    const line = lines[index] ?? "";
+    const match = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*(.*)$/.exec(line);
+    if (!match) { kept.push(line); continue; }
+    let body = (match[2] ?? "").trim();
+    while (index + 1 < lines.length && /^(?: {2,}|\t)/.test(lines[index + 1] ?? "")) {
       index++;
-      body += `\n${lines[index].replace(/^(?: {2,4}|\t)/, "")}`;
+      body += `\n${(lines[index] ?? "").replace(/^(?: {2,4}|\t)/, "")}`;
     }
-    definitions.set(match[1], code.restore(body));
+    definitions.set(match[1] ?? "", code.restore(body));
     kept.push("");
   }
   const references = new Map<string, number>(), tokens: string[] = [], tokenLabels: string[] = [];

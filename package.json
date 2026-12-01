@@ -1,6 +1,6 @@
 {
   "name": "@alexsun-top/opencode-chat-room",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "description": "A chat-room server, web client, terminal client, and OpenCode/Codex/dsh plugins.",
   "license": "MIT",
   "repository": {
@@ -26,7 +26,11 @@
     "plugin.ts",
     "index.ts",
     "src",
+    "src/state/pg-*.mjs",
+    "src/tui/*.mjs",
+    "src/tui/locales/*.mjs",
     "packages/chat-room-channeld/src",
+    "packages/chat-room-channeld/src/pg/*.mjs",
     "packages/chat-room-channeld/dist/mock-adapter.js",
     "!src/tests",
     "!src/**/*.test.*",
@@ -76,8 +80,9 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "build:web": "tsc -p tsconfig.web.json && tsc -p tsconfig.sw.json",
-    "build:cli": "bun build cli.ts --target=node --packages external --outfile dist/cli.js >&2",
+    "build:web": "bun scripts/build-web.ts",
+    "build:runtime": "tsc --ignoreConfig --target es2022 --module nodenext --strict --noUncheckedIndexedAccess --skipLibCheck src/state/pg-*.mts packages/chat-room-channeld/src/pg/*.mts && tsc --ignoreConfig --target es2022 --module nodenext --noCheck src/tui/*.mts src/tui/locales/*.mts",
+    "build:cli": "bun run build:runtime && bun build cli.ts --target=node --packages external --outfile dist/cli.js >&2",
     "build:channeld-mock": "bun run --cwd packages/chat-room-channeld build:mock",
     "build:adapter-feishu": "bun scripts/build-feishu-adapter.ts",
     "build:monaco": "bun scripts/build-monaco.ts",
@@ -86,11 +91,9 @@
     "server": "node cli.ts",
     "server:bun": "bun cli.ts",
     "server:deno": "deno run --allow-env --allow-read --allow-write --allow-net cli.ts",
-    "test": "bun run build:web && bun scripts/check-web-build.ts && bun scripts/check-web-types.ts && for file in src/tests/*.test.ts server/*.test.ts; do bun test \"$file\" || exit; done && bun run test:plugins && bun test src/tui/test --isolate",
+    "test": "bun run build:web && bun run build:runtime && bun scripts/check-web-build.ts && for file in src/tests/*.test.ts server/*.test.ts; do bun test \"$file\" || exit; done && bun run test:plugins && bun test src/tui/test --isolate",
     "test:plugins": "for dir in plugins/*/tests; do bun test \"$dir\" || exit; done",
-    "typecheck": "bun run build:web && tsc --noEmit && bun scripts/check-web-types.ts && bun run typecheck:web-strict && bun run typecheck:sw-strict",
-    "typecheck:web-strict": "tsc -p tsconfig.web.strict.json",
-    "typecheck:sw-strict": "tsc -p tsconfig.sw.strict.json"
+    "typecheck": "bun run build:web && tsc --noEmit"
   },
   "engines": {
     "node": ">=24.2.0"
@@ -105,20 +108,20 @@
     "playwright": "1.64.1",
     "pptx-preview": "1.0.7",
     "shiki": "4.6.0",
+    "typescript": "7.0.2",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
-  },
-  "peerDependencies": {
-    "typescript": "^5"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1178.0",
     "@opencode-ai/plugin": "^1.18.29",
     "@opencode/client": "2.0.32",
-    "@opentui/core": "0.2.16",
     "croner": "11.0.0",
     "pg": "^8.23.1",
     "yaml": "^2.9.0",
     "zod": "4.1.8"
+  },
+  "optionalDependencies": {
+    "@opentui/core": "0.9.12"
   },
   "overrides": {
     "echarts": "6.1.0",

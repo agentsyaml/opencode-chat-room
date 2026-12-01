@@ -19,7 +19,7 @@ interface DraftAttachment {
 type PreparedAttachment = { text: string; ids: string[]; ready: boolean; canConvert: boolean; overLimit: boolean; conversion: DraftAttachment | undefined };
 type UploadFailure = Error & { status?: number; network?: boolean; timeout?: boolean; unreadable?: boolean };
 type UploadConfig = { maxFileSizeBytes?: number };
-type ComposerEditor = HTMLDivElement & { value: string; draftValue: string; getSelectionOffsets?: () => number[]; setSelectionRange?: (start: number, end?: number) => void };
+type ComposerEditor = HTMLDivElement & { value: string; draftValue: string; getSelectionOffsets?: () => [number, number]; setSelectionRange?: (start: number, end?: number) => void };
 
 export function initAttachments(app: App) {
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) => {
@@ -33,7 +33,7 @@ export function initAttachments(app: App) {
   const sendingRooms = (app.state.sendingRooms ||= new Set<string>());
   let limit: number | null = null, configRequest: Promise<number> | null = null, activeUploads = 0, eagerQueued = 0;
   const converting = new Set<string>(), restoring = new Set<string>(), uploadWaiters = new Map<string, Array<(uploaded: boolean) => void>>();
-  let editorLock: { editable: string; disabled: string | null; busy: string | null; selection: number[] | null } | null = null, unloadGuard = false;
+  let editorLock: { editable: string; disabled: string | null; busy: string | null; selection: [number, number] | null } | null = null, unloadGuard = false;
   const roomId = () => app.state.room?.id || "";
   const filesFor = (id: string) => drafts.get(id) || [];
   const resources = (items: DraftAttachment[]) => items.flatMap((item) => item.resource ? [item.resource] : []);
@@ -42,7 +42,7 @@ export function initAttachments(app: App) {
   // crypto.randomUUID needs a secure context; the chat also runs on plain-HTTP LANs.
   function newUploadID() {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
-    bytes[6] = (bytes[6] & 0x0f) | 0x40; bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40; bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
     const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   }
@@ -180,7 +180,7 @@ export function initAttachments(app: App) {
     if (remaining.length) drafts.set(id, remaining); else { drafts.delete(id); statuses.delete(id); }
     if (roomId() === id) render();
   };
-  app.completeAttachmentsFromText = (id, text) => app.completeAttachments?.(id, [...String(text).matchAll(/\[\[resource:([\da-f-]{36})\]\]/gi)].map((match) => match[1]));
+  app.completeAttachmentsFromText = (id, text) => app.completeAttachments?.(id, [...String(text).matchAll(/\[\[resource:([\da-f-]{36})\]\]/gi)].map((match) => match[1] ?? ""));
   const applyLocale = app.applyLocale;
   app.applyLocale = () => { applyLocale(); updateLocale(); };
   function updateLocale() {

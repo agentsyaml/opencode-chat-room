@@ -26,6 +26,7 @@ These rules apply to every agent in this repository, including after context com
 ## Verification safety
 
 - Run tests only through the isolated setup (`bunfig.toml` / `scripts/test-env.ts`): empty center configuration, isolated HOME/state, `.env` disabled.
+- Web UI tests must use Playwright's default `chrome-headless-shell`: leave `CHAT_UI_BROWSER_EXECUTABLE` unset and never point it at `Google Chrome for Testing.app` (its app bundle flickers the macOS Dock even headless).
 - Never point tests at the real center, real rooms, or user configuration; clean up temporary state afterwards.
 - Do not commit test artifacts, local databases, credentials, or screenshots.
 

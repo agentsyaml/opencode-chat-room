@@ -37,7 +37,7 @@ export function editorText(editor: HTMLElement, draft = false): string {
   if (editor.childNodes.length === 1 && editor.firstChild?.nodeName === "BR") return "";
   if (editor.childNodes.length === 1 && editor.firstChild?.nodeName === "DIV" && editor.firstElementChild?.nodeName === "BR") return "";
   let value = "";
-  const block = (node: Node) => node.nodeName === "DIV";
+  const block = (node: Node | undefined) => node?.nodeName === "DIV";
   const walk = (node: Node): void => {
     if (node.nodeType === Node.TEXT_NODE) value += draft ? encodeDraftText(node.nodeValue ?? "") : node.nodeValue ?? "";
     else if (node instanceof HTMLElement) {
@@ -79,7 +79,7 @@ export function setEditorText(editor: HTMLElement, value: string, draft = false)
     if (draft && match[0] === autoSeparator) { editor.append(createAutoSeparator()); offset = pattern.lastIndex; continue; }
     if (draft && match[0] === "\uE000\uE000") { appendText(editor, "\uE000"); offset = pattern.lastIndex; continue; }
     if (draft && match[0].startsWith("\uE000")) { appendText(editor, match[0].slice(1)); offset = pattern.lastIndex; continue; }
-    editor.append(createMention(editor, draft ? match[2] : match[1])); offset = pattern.lastIndex;
+    editor.append(createMention(editor, (draft ? match[2] : match[1]) ?? "")); offset = pattern.lastIndex;
   }
   appendText(editor, String(value).slice(offset));
   editor.dataset.empty = value ? "false" : "true";
@@ -111,7 +111,7 @@ export function editorSelectionOffsets(editor: HTMLElement): [number, number] {
 }
 
 function lengthBefore(root: Node, target: Node, position: number): number {
-  const block = (node: Node) => node.nodeName === "DIV";
+  const block = (node: Node | undefined) => node?.nodeName === "DIV";
   const length = (node: Node): number => {
     if (node instanceof Text) return node.length;
     const mention = node instanceof HTMLElement ? mentionName(node) : null;
@@ -123,6 +123,7 @@ function lengthBefore(root: Node, target: Node, position: number): number {
     let sum = 0;
     for (let index = 0; index < until; index++) {
       const child = parent.childNodes[index];
+      if (!child) break;
       if (index && (block(child) || block(parent.childNodes[index - 1]))) sum++;
       if (!(block(child) && child.childNodes.length === 1 && child.firstChild?.nodeName === "BR")) sum += length(child);
     }
@@ -134,6 +135,7 @@ function lengthBefore(root: Node, target: Node, position: number): number {
     let total = 0;
     for (let index = 0; index < node.childNodes.length; index++) {
       const child = node.childNodes[index];
+      if (!child) break;
       if (index && (block(child) || block(node.childNodes[index - 1]))) total++;
       if (child === target || child.contains(target)) return total + visit(child);
       if (!(block(child) && child.childNodes.length === 1 && child.firstChild?.nodeName === "BR")) total += length(child);
@@ -189,7 +191,7 @@ function editorPoint(editor: HTMLElement, offset: number): Point {
     }
     return [editor, editor.childNodes.length - 1];
   }
-  const block = (node: Node) => node.nodeName === "DIV";
+  const block = (node: Node | undefined) => node?.nodeName === "DIV";
   let left = offset, point: Point | null = null;
   const visit = (node: Node): void => {
     if (point) return;
@@ -232,8 +234,8 @@ export function replaceEditorRange(editor: HTMLElement, start: number, end: numb
   let html = "", cursor = 0, match;
   while (token && (match = token.exec(content))) {
     html += textHTML(content.slice(cursor, match.index));
-    const name = escapeHTML(match[1]), label = escapeHTML(chipLabel(editor, match[1]));
-    const chipID = createRandomId(); trustedChipNames.set(chipID, match[1]);
+    const mention = match[1] ?? "", name = escapeHTML(mention), label = escapeHTML(chipLabel(editor, mention));
+    const chipID = createRandomId(); trustedChipNames.set(chipID, mention);
     html += `<span class="editor-mention" data-mention="${name}" data-chat-chip="${chipID}" data-insert-marker="${marker}" contenteditable="false" role="img" aria-label="Mention ${label}">@${label}</span>`;
     cursor = token.lastIndex;
   }
@@ -283,7 +285,7 @@ function knownMentions(editor: MentionEditor, text: string): string {
   return text.replace(/<at>@([^<]+)<\/at>/g, (token: string, name: string) => editor.isKnownMention && !editor.isKnownMention(name) ? `@${name}` : token);
 }
 const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-function escapeHTML(text: string): string { return String(text).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]); }
+function escapeHTML(text: string): string { return String(text).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char); }
 function textHTML(text: string): string { return escapeHTML(text).replace(/\r\n|\r|\n/g, "<br>"); }
 
 function createMention(editor: MentionEditor, name: string): HTMLSpanElement {

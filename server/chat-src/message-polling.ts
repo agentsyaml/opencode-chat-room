@@ -47,7 +47,7 @@ export function initMessagePolling(app: App, isUnreadMessage: (message: Message,
     } else stopRecovery();
     recoveryRoom = roomId;
     recoveryGeneration = app.state.pollGeneration;
-    recoveryTimer = setTimeout(() => { void probeRecovery(roomId, recoveryGeneration); }, immediate ? 0 : 2000);
+    recoveryTimer = window.setTimeout(() => { void probeRecovery(roomId, recoveryGeneration); }, immediate ? 0 : 2000);
   }
   async function probeRecovery(roomId: string, generation: number) {
     recoveryTimer = null;
@@ -75,7 +75,7 @@ export function initMessagePolling(app: App, isUnreadMessage: (message: Message,
         if (!app.settingsOpen?.()) app.openChatSettings();
         return;
       }
-      recoveryTimer = setTimeout(() => { void probeRecovery(roomId, generation); }, 2000);
+      recoveryTimer = window.setTimeout(() => { void probeRecovery(roomId, generation); }, 2000);
     } finally {
       clearTimeout(timer);
     }

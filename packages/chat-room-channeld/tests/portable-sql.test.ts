@@ -132,14 +132,18 @@ describe("portable state SQL", () => {
     state.close();
   });
 
-  test("build copies the PostgreSQL worker into dist and publishes src", async () => {
+  test("package build emits the PostgreSQL worker into dist and publishes src", async () => {
     const manifest = await Bun.file(new URL("../package.json", import.meta.url)).json() as {
       files: string[];
       scripts: Record<string, string>;
     };
-    expect(manifest.scripts["build:worker"]).toContain("dist/pg");
-    expect(manifest.scripts["build:worker"]).toContain("worker.mjs");
-    expect(manifest.scripts["build:worker"]).toContain("sql.mjs");
-    expect(manifest.files).toContain("src");
+    expect(manifest.scripts["build"]).toContain("--ignoreConfig");
+    expect(manifest.scripts["build"]).toContain("--outDir dist");
+    expect(manifest.scripts["build"]).toContain("src/*/*.mts");
+    expect(manifest.files).toEqual(expect.arrayContaining(["dist", "src"]));
+    expect(manifest.files).not.toContain("tsconfig.build.json");
+    for (const name of ["worker", "sql"]) {
+      expect(await Bun.file(new URL(`../src/pg/${name}.mts`, import.meta.url)).exists()).toBe(true);
+    }
   });
 });

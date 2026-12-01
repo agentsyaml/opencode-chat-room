@@ -116,7 +116,8 @@ self.addEventListener("install", (event: Event) => {
         const source = await response.clone().text();
         await cache.put(url, response).catch(() => {});
         for (const match of source.matchAll(/(?:from\s+"|import\(\s*")(\.\.?\/[^"]+\.js)"/g)) {
-          queue.push(new URL(match[1], `https://chat.invalid${url}`).pathname);
+          const path = match[1];
+          if (path) queue.push(new URL(path, `https://chat.invalid${url}`).pathname);
         }
       }
       await report("ready", { pending, pendingPaths });

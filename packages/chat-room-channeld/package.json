@@ -1,6 +1,6 @@
 {
   "name": "@alexsun-top/chat-room-channeld",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "description": "Channel D relay core: a host that relays chat-room events to external IM accounts through adapter child processes.",
   "type": "module",
   "repository": {
@@ -19,13 +19,11 @@
     "dist",
     "src",
     "tests",
-    "tsconfig.build.json",
     "README.md"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && bun run build:mock && bun run build:worker",
+    "build": "rm -rf dist && tsc --ignoreConfig --target es2022 --module nodenext --allowImportingTsExtensions --rewriteRelativeImportExtensions --strict --noUncheckedIndexedAccess --skipLibCheck --declaration --rootDir src --outDir dist src/*.ts src/*/*.ts src/*/*.mts && bun run build:mock",
     "build:mock": "bun build src/mock-adapter.ts --target=node --packages external --outfile dist/mock-adapter.js >&2",
-    "build:worker": "mkdir -p dist/pg && cp src/pg/worker.mjs src/pg/sql.mjs dist/pg/",
     "prepack": "bun run build",
     "test": "bun test tests/*.test.ts"
   },
@@ -36,7 +34,7 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/pg": "^8.23.1",
-    "typescript": "^5.6.0"
+    "typescript": "^7.0.2"
   },
   "engines": {
     "node": ">=22.13.0"

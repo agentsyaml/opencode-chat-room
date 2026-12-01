@@ -272,12 +272,13 @@ async function reconciliationWaitsForVisibleBottom(page: any, origin: string, ar
   await page.evaluate(async (modulePath: string) => (await import(modulePath)).app.markActiveRoomRead(), "/assets/chat/state.js");
   expect(reads).toEqual([]);
   // A restored unread boundary waits for a real user scroll before it counts as read.
-  await thread.evaluate((node: HTMLElement) => {
-    node.scrollTop = node.scrollHeight;
-    node.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+  const acknowledged = page.waitForResponse((response: any) => {
+    const request = response.request();
+    return request.method() === "POST" && new URL(request.url()).pathname === "/read"
+      && request.postDataJSON().roomId === id;
   });
-  await page.evaluate(async (modulePath: string) => (await import(modulePath)).app.markActiveRoomRead(), "/assets/chat/state.js");
-  expect(reads).toContain(id);
+  await page.mouse.wheel(0, 10000);
+  expect((await acknowledged).ok()).toBe(true);
   await page.screenshot({ path: path.join(artifactDir, "reconcile-visible-bottom.png"), fullPage: true });
 }
 

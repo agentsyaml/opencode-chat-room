@@ -106,8 +106,10 @@ function uniqueAuthor(message: Message, app: App) {
   const members = app.state.memberSessions.get(app.state.room?.id ?? "") || [];
   const matches = message.senderSessionID ? members.filter((item) => item.sessionID === message.senderSessionID)
     : members.filter((item) => item.name === message.senderId);
-  const name = matches[0]?.name;
-  return matches.length === 1 && members.filter((item) => item.name === name).length === 1 && matches[0].sessionID !== LS.sessionID && name !== "all" ? name : "";
+  const only = matches.length === 1 ? matches[0] : undefined;
+  if (!only) return "";
+  const name = only.name;
+  return members.filter((item) => item.name === name).length === 1 && only.sessionID !== LS.sessionID && name !== "all" ? name : "";
 }
 
 function senderName(message: Message | ReplyTarget, app: App) {
@@ -160,7 +162,7 @@ async function jumpToOriginal(roomId: string, messageId: string, app: App) {
       // Land the message's top on the thread's top edge so the most context shows.
       thread.scrollTop += row.getBoundingClientRect().top - (thread.getBoundingClientRect().top + thread.clientTop);
       clearTimeout(row._jumpFlashTimer); row.classList.remove("jump-flash"); void row.offsetWidth; row.classList.add("jump-flash");
-      row._jumpFlashTimer = setTimeout(() => row.classList.remove("jump-flash"), 900);
+      row._jumpFlashTimer = window.setTimeout(() => row.classList.remove("jump-flash"), 900);
     }
   }
   const quote = document.querySelector(`[data-reply-target-id="${CSS.escape(messageId)}"]`);

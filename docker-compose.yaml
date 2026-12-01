@@ -29,11 +29,11 @@ services:
       # Fail closed when the token is missing instead of exposing an open room.
       CHAT_ROOM_SERVER_TOKEN: ${CHAT_ROOM_SERVER_TOKEN:?set CHAT_ROOM_SERVER_TOKEN in .env before starting Compose}
     healthcheck:
-      # The image has Node but not curl or wget; /chat is public and returns 200.
+      # /chat is public and returns 200 without a token.
       test:
         [
           "CMD",
-          "node",
+          "bun",
           "-e",
           "fetch('http://127.0.0.1:4399/chat').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
         ]

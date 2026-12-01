@@ -1,61 +1,66 @@
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dir, "../..");
+// tsconfig.json uses `//` line comments, so strip them before JSON.parse.
+const readConfig = async (file: string) =>
+  JSON.parse((await Bun.file(path.join(root, file)).text()).replace(/^\s*\/\/.*$/gm, "")) as {
+    compilerOptions?: Record<string, unknown>;
+    include?: string[];
+    exclude?: string[];
+  };
+
 const sources = () => [
   "server/sw.ts",
   ...Array.from(new Bun.Glob("server/chat-src/**/*.ts").scanSync(root)),
 ].sort();
 
-test("frontend suppressions stay empty", async () => {
-  const baseline = (await Bun.file(path.join(root, "src/tests/web-ts-suppressions.json")).json()) as string[];
+const removedConfigs = [
+  "tsconfig.web.json",
+  "tsconfig.sw.json",
+  "tsconfig.web.check.json",
+  "tsconfig.sw.check.json",
+  "tsconfig.web.strict.json",
+  "tsconfig.sw.strict.json",
+];
+
+test("frontend sources stay free of @ts-nocheck suppressions", async () => {
   const suppressed: string[] = [];
   for (const file of sources()) {
     if ((await Bun.file(path.join(root, file)).text()).startsWith("// @ts-nocheck")) suppressed.push(file);
   }
-  expect(baseline).toEqual([]);
   expect(suppressed).toEqual([]);
 });
 
-test("web build is explicitly transpile-only with a strict-error ratchet", async () => {
-  const build = (await Bun.file(path.join(root, "tsconfig.web.json")).json()) as {
-    compilerOptions?: { strict?: boolean; noCheck?: boolean; rootDir?: string; outDir?: string };
-  };
-  expect(build.compilerOptions?.strict).toBe(true);
-  expect(build.compilerOptions?.noCheck).toBe(true);
-  expect(build.compilerOptions?.rootDir).toBe("server/chat-src");
-  expect(build.compilerOptions?.outDir).toBe("server/assets/chat");
+test("root project is the one strict IDE/type-check project", async () => {
+  const config = await readConfig("tsconfig.json");
+  const compilerOptions = config.compilerOptions ?? {};
+  expect(compilerOptions.strict).toBe(true);
+  expect(compilerOptions.noUncheckedIndexedAccess).toBe(true);
+  expect(compilerOptions.noImplicitOverride).toBe(true);
+  expect(compilerOptions.noEmit).toBe(true);
+  expect(compilerOptions.lib).toEqual(expect.arrayContaining(["DOM", "DOM.Iterable"]));
+  const exclude = config.exclude ?? [];
+  expect(exclude).toEqual(expect.arrayContaining(["server/assets/chat", "server/sw.js"]));
+  expect(exclude).not.toContain("server/chat-src");
+  expect(exclude).not.toContain("server/sw.ts");
+});
 
-  const sw = (await Bun.file(path.join(root, "tsconfig.sw.json")).json()) as {
-    compilerOptions?: { strict?: boolean; noCheck?: boolean; rootDir?: string; outDir?: string };
-  };
-  expect(sw.compilerOptions?.strict).toBe(true);
-  expect(sw.compilerOptions?.noCheck).toBe(true);
-  expect(sw.compilerOptions?.rootDir).toBe("server");
-  expect(sw.compilerOptions?.outDir).toBe("server");
+test("no alternate tsconfig files are committed", () => {
+  for (const file of removedConfigs) expect(existsSync(path.join(root, file))).toBe(false);
+  const tracked = spawnSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" });
+  expect(tracked.status).toBe(0);
+  const variants = (tracked.stdout ?? "")
+    .split("\0")
+    .filter((file) => /(^|\/)tsconfig(?:\..*)?\.json$/.test(file) && file !== "tsconfig.json")
+    .filter((file) => existsSync(path.join(root, file)));
+  expect(variants).toEqual([]);
+});
 
-  const check = (await Bun.file(path.join(root, "tsconfig.web.check.json")).json()) as {
-    extends?: string;
-    compilerOptions?: { strict?: boolean; noImplicitAny?: boolean; noCheck?: boolean; noEmit?: boolean };
-  };
-  expect(check.extends).toBe("./tsconfig.web.json");
-  expect(check.compilerOptions?.strict).toBe(false);
-  expect(check.compilerOptions?.noImplicitAny).toBe(false);
-  expect(check.compilerOptions?.noCheck).toBe(false);
-  expect(check.compilerOptions?.noEmit).toBe(true);
-
-  const swCheck = (await Bun.file(path.join(root, "tsconfig.sw.check.json")).json()) as {
-    extends?: string;
-    compilerOptions?: { noCheck?: boolean; noEmit?: boolean };
-  };
-  expect(swCheck.extends).toBe("./tsconfig.sw.json");
-  expect(swCheck.compilerOptions?.noCheck).toBe(false);
-  expect(swCheck.compilerOptions?.noEmit).toBe(true);
-
-  const ratchet = (await Bun.file(path.join(root, "src/tests/web-types-baseline.json")).json()) as {
-    total: number;
-    files: Record<string, number>;
-  };
-  expect(ratchet.total).toBe(0);
-  expect(ratchet.files).toEqual({});
+test("web build uses the shared script for the deployed paths", async () => {
+  const pkg = (await Bun.file(path.join(root, "package.json")).json()) as { scripts?: Record<string, string> };
+  expect(pkg.scripts?.["build:web"]).toBe("bun scripts/build-web.ts");
+  expect(existsSync(path.join(root, "scripts/build-web.ts"))).toBe(true);
 });

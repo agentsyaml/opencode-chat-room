@@ -181,8 +181,9 @@ export function initQuestions(app: App) {
     const author = question.senderSessionID
       ? members.filter((member) => member.sessionID === question.senderSessionID)
       : members.filter((member) => member.name === question.senderId);
-    if (author.length !== 1 || members.filter((member) => member.name === author[0].name).length !== 1 || author[0].sessionID === LS.sessionID || author[0].name === "all") return "";
-    return autoMentionDraft(author[0].name);
+    const only = author.length === 1 ? author[0] : undefined;
+    if (!only || members.filter((member) => member.name === only.name).length !== 1 || only.sessionID === LS.sessionID || only.name === "all") return "";
+    return autoMentionDraft(only.name);
   }
 
   async function load(roomId = app.state.room?.id) {
