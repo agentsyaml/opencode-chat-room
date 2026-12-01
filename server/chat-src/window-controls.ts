@@ -3,9 +3,13 @@
 // its normal layout with no dead drag area.
 const PROPS = ["top", "left", "width", "height"] as const;
 
+// Chromium returns a DOMRect; x/y are the same edges as left/top and survive
+// incomplete DOM typings in Bun builds.
+type TitlebarRect = { x: number; y: number; width: number; height: number };
+
 type WindowControlsOverlay = {
   visible: boolean;
-  getTitlebarAreaRect?: () => DOMRect;
+  getTitlebarAreaRect?: () => TitlebarRect;
   addEventListener(type: "geometrychange", listener: () => void): void;
 };
 
@@ -25,8 +29,9 @@ export function initWindowControls() {
     }
     // Real browsers resolve env(titlebar-area-*) first; the variables are a fallback
     // for browsers that expose the overlay without the CSS environment values.
-    const area = overlay.getTitlebarAreaRect?.();
-    if (area) {
+    const rect = overlay.getTitlebarAreaRect?.();
+    if (rect) {
+      const area = { top: rect.y, left: rect.x, width: rect.width, height: rect.height };
       for (const name of PROPS) root.style.setProperty(`--wco-${name}`, `${area[name]}px`);
     }
     root.dataset.wco = "true";

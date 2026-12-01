@@ -90,14 +90,14 @@ export function initMembers(app: App) {
       if (memberEmpty) memberEmpty.hidden = members.length > 0;
       void app.refreshJoinRequests?.();
       app.queueReceiptObservation?.();
-      app.state.memberRefreshTimer = setTimeout(() => {
+      app.state.memberRefreshTimer = window.setTimeout(() => {
         if (current(app, room.id, generation) && !document.hidden) void app.loadManageableMembers();
       }, 5000);
     } catch (error) {
       const status = errorStatus(error);
       if (status === 401) app.openChatSettings();
       else if (status === 404) app.state.memberApiUnavailable.add(room.id);
-      else if (current(app, room.id, generation) && !document.hidden) app.state.memberRefreshTimer = setTimeout(() => void app.loadManageableMembers(), 5000);
+      else if (current(app, room.id, generation) && !document.hidden) app.state.memberRefreshTimer = window.setTimeout(() => void app.loadManageableMembers(), 5000);
     }
   };
 
@@ -117,7 +117,7 @@ export function initMembers(app: App) {
   app.queueReceiptRefresh = () => {
     clearTimeout(app.state.receiptRefreshTimer);
     const roomId = app.state.room?.id, generation = app.state.pollGeneration;
-    app.state.receiptRefreshTimer = setTimeout(() => void app.loadVisibleReceipts(roomId, generation), 180);
+    app.state.receiptRefreshTimer = window.setTimeout(() => void app.loadVisibleReceipts(roomId, generation), 180);
   };
   app.queueReceiptObservation = () => {
     if ((app.state.resizeScrollAdjusting || app.state.layoutScrollAdjusting)

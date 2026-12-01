@@ -545,7 +545,7 @@ export function initIntegrations(app: App) {
     accountSchemaField.hidden = accountSchema.hidden;
     // Without a declared schema the raw env rows are the only way to configure
     // the account, so keep them open; schema-backed plugins can collapse them.
-    accountAdvanced.open = accountSchema.hidden;
+    accountAdvanced.open = Boolean(accountSchema.hidden);
   }
 
   const openAccount = (account: IntegrationAccount | null = null, presetPlugin = "") => {

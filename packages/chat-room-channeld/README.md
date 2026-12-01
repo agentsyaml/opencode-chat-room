@@ -74,8 +74,9 @@ Run the suite from a checkout:
 bun test tests/*.test.ts
 ```
 
-The standalone tarball, once published, includes `tests/` and a self-contained
-`tsconfig.build.json`. To build and test from an installed tarball:
+The standalone tarball, once published, includes `tests/` and the `.mts`
+sources. The build script passes every compiler flag explicitly, so no
+`tsconfig` file ships with it. To build and test from an installed tarball:
 
 ```sh
 cd node_modules/@alexsun-top/chat-room-channeld

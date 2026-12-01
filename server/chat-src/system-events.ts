@@ -4,6 +4,7 @@ import { iconNode } from "./icons.js";
 import { formatRelayMessage, formatSystemMessage, systemMessageKind } from "./system-messages.js";
 import { renderMarkdown, renderResourceText } from "./markdown.js";
 
+const noticeIcon = "megaphone";
 const icons: Record<string, string> = {
   join: "add",
   leave: "arrow_exit",
@@ -11,7 +12,7 @@ const icons: Record<string, string> = {
   admin: "shield_checkmark",
   forward: "arrow_swap",
   reminder: "alert",
-  notice: "megaphone",
+  notice: noticeIcon,
 };
 
 // Notices are Markdown and switch from a pill to a card once they pass three
@@ -43,7 +44,7 @@ export function renderSystemRow(row: HTMLElement, message: Message, app: App) {
   event.className = "sys-event";
   event.setAttribute("role", "note");
   mark.className = "sys-icon";
-  mark.append(iconNode(icons[kind] || icons.notice, "sys-icon-glyph"));
+  mark.append(iconNode(icons[kind] ?? noticeIcon, "sys-icon-glyph"));
   text.className = "sys-text";
   if (kind === "relay") renderResourceText(text, formatRelayMessage(message, app), app);
   else renderMarkdown(text, formatSystemMessage(message, app), app);

@@ -196,9 +196,8 @@ test.skipIf(!browserModule)("the room file browser filters, previews, downloads,
     await page.waitForFunction(() => document.querySelectorAll("#fileList .file-row").length === 2);
     expect(await page.locator("#fileList .file-row").filter({ hasText: "__Test_notes.txt" }).count()).toBe(0);
     expect((await listResources(origin, roomId, ownerSession)).total).toBe(2);
+    // A backdrop click closes the list and restores the Options trigger.
     await page.mouse.click(4, 4);
-    expect(await page.locator("#filesDialog").isVisible()).toBe(true);
-    await page.keyboard.press("Escape");
     await page.locator("#filesDialog").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
 

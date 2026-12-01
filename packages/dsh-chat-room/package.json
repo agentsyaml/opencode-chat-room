@@ -35,8 +35,8 @@
     "yaml": "^2.9.0"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/fix-dts.mjs",
-    "verify": "bun run build && node scripts/verify-package.mjs",
+    "build": "rm -rf dist && tsc --ignoreConfig --target es2022 --module preserve --types node --strict --noUncheckedIndexedAccess --noImplicitOverride --skipLibCheck --declaration --rewriteRelativeImportExtensions --rootDir src --outDir dist src/index.ts && bun scripts/fix-dts.ts",
+    "verify": "bun run build && bun scripts/verify-package.ts",
     "test": "bun test tests/*.test.ts"
   },
   "engines": {

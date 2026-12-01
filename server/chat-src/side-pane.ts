@@ -39,7 +39,7 @@ export function initSidePaneSplitter(app: App) {
     paneWasOpen = open;
     view.classList.add("pane-animating");
     clearTimeout(animationTimer);
-    animationTimer = setTimeout(() => view.classList.remove("pane-animating"), ANIMATION_MS);
+    animationTimer = window.setTimeout(() => view.classList.remove("pane-animating"), ANIMATION_MS);
   };
 
   // A wide task board must leave the conversation a full working column; the

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import { databasePath, formatNotificationLines, recordMessageReceipts, timeOf, visibleText } from "../state/store.ts";
+import { databasePath, formatNotificationLines, notificationMessageLine, recordMessageReceipts } from "../state/store.ts";
 import { acquireDeliveryLease, deleteReceiptCandidate, markReceiptCandidateReady, ownsDeliveryLease, receiptCandidates, readyReceiptCandidates, releaseDeliveryLease, saveReceiptCandidate } from "../state/receiver-state.ts";
 
 // shortcut: expire unobserved proofs after seven days; increase if hosts may stay disconnected longer.
@@ -45,11 +45,11 @@ export function prepareReceiptCandidate(input: {
     for (const line of rendered.lines.filter((value) => value.startsWith("- ["))) displayedCounts.set(line, (displayedCounts.get(line) ?? 0) + 1);
     const candidateCounts = new Map<string, number>();
     for (const item of cappedItems) {
-      const line = `- [${timeOf(item.createdAt)}] ${item.senderId}: ${visibleText(item.text)}`;
+      const line = notificationMessageLine(item);
       candidateCounts.set(line, (candidateCounts.get(line) ?? 0) + 1);
     }
     evidenceItems = rendered.visibleIndices.map((index) => cappedItems[index]!).filter((item) => {
-      const line = `- [${timeOf(item.createdAt)}] ${item.senderId}: ${visibleText(item.text)}`;
+      const line = notificationMessageLine(item);
       return candidateCounts.get(line) === 1 && displayedCounts.get(line) === 1 && !formatNotificationLines([item]).capped;
     });
   }
@@ -74,13 +74,21 @@ function contextText(message: unknown): { id: string; text: string } | undefined
   return { id: value.id, text: value.content.map((part) => (part as { text: string }).text).join("") };
 }
 
+function matchesReceiptText(text: string, expectedHash: string): boolean {
+  if (hash(text) === expectedHash) return true;
+  // Other context hooks can append metadata after the notification.
+  const closing = "</notification>";
+  const end = text.lastIndexOf(`${closing}\n`);
+  return end >= 0 && text.startsWith("<notification>") && hash(text.slice(0, end + closing.length)) === expectedHash;
+}
+
 export function observeReceiptContext(sessionID: string, messages: readonly unknown[], destination: string, ownerID: string): number {
   let observed = 0;
   for (const message of messages) {
     const context = contextText(message);
     if (!context) continue;
     for (const candidate of receiptCandidates<ReceiptCandidate>(sessionID, context.id, destination, ownerID, Date.now())) {
-      if (hash(context.text) !== candidate.textHash) continue;
+      if (!matchesReceiptText(context.text, candidate.textHash)) continue;
       const key = hash(JSON.stringify([candidate.sessionID, candidate.admissionID, candidate.roomID, candidate.destination, candidate.receiverOwnerID, candidate.membershipID]));
       if (markReceiptCandidateReady(key)) observed++;
     }

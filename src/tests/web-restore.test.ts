@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 
 const browserModule = process.env.CHAT_UI_BROWSER_MODULE;
-test.skipIf(!browserModule)("restore blocks login, retries transient errors, and prompts login on 401", async () => {
+test.skipIf(!browserModule)("restore stops waiting on a stalled request, allows retry, and prompts login on 401", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-web-restore-")), port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
   const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
@@ -38,7 +38,7 @@ test.skipIf(!browserModule)("restore blocks login, retries transient errors, and
     let release!: () => void, requested!: () => void, retryRequested!: () => void, attempt = 0;
     const gate = new Promise<void>((resolve) => { release = resolve; }), firstRequest = new Promise<void>((resolve) => { requested = resolve; }), secondRequest = new Promise<void>((resolve) => { retryRequested = resolve; });
     await owner.route("**/rooms?sessionID=*", async (route: BrowserRoute) => {
-      if (!attempt++) { requested(); await route.fulfill({ status: 503, body: "Temporary failure" }); }
+      if (!attempt++) { requested(); return; } // Leave the first request unanswered until the client aborts.
       else { retryRequested(); await gate; await route.continue(); }
     });
     // Exercise the no-cache restore-failure UI: empty the local history snapshot
@@ -53,10 +53,14 @@ test.skipIf(!browserModule)("restore blocks login, retries transient errors, and
       };
       request.onerror = () => resolve();
     }));
+    await owner.clock.install();
     const reload = owner.reload(); await firstRequest;
     expect(await owner.locator("#joinView").isVisible()).toBe(false);
     expect(await owner.locator("#btnJoin").isVisible()).toBe(false);
-    expect(await owner.locator("#restoreError").isVisible()).toBe(true);
+    expect(await owner.locator("#restoreError").isVisible()).toBe(false);
+    await owner.clock.fastForward(20_000);
+    await owner.locator("#restoreError").waitFor({ state: "visible" });
+    expect(await owner.locator("#btnRestoreSettings").isVisible()).toBe(true);
     expect(JSON.parse((await owner.evaluate(() => sessionStorage.getItem("chat.drafts")))!)[roomId!]).toBe("Draft retained through retry");
     expect(JSON.parse((await owner.evaluate(() => sessionStorage.getItem("chat.positions")))!)[roomId!]).toEqual(savedPosition);
     await owner.locator("#btnRestoreRetry").click(); await secondRequest; release(); await reload;

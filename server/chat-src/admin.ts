@@ -1,6 +1,7 @@
 import { LS } from "./state.js";
 import { isRoomAdmin } from "./admin-badge.js";
 import type { App, Room } from "./app-types.js";
+import { closeOnBackdrop } from "./panels.js";
 
 interface RegistryAgent {
   name: string;
@@ -52,7 +53,7 @@ export function initAdmin(app: App) {
     const target = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : step ? (index + step + items.length) % items.length : -1;
     if (target < 0) return;
     event.preventDefault();
-    activateTab(items[target].dataset.editRoomTab, { focus: true });
+    activateTab(items[target]?.dataset.editRoomTab, { focus: true });
   };
   for (const tab of tabs) {
     tab.addEventListener("click", () => activateTab(tab.dataset.editRoomTab));
@@ -148,6 +149,8 @@ export function initAdmin(app: App) {
   });
   $("#btnCloseOwnerOnly").addEventListener("click", () => ownerDialog.close());
   $("#btnOwnerOnlyOk").addEventListener("click", () => ownerDialog.close());
+  // A plain explanation, not a form: a backdrop click dismisses it.
+  closeOnBackdrop(ownerDialog, () => ownerDialog.close());
   $("#btnCloseEditRoom").addEventListener("click", () => dialog.close());
   $("#btnCancelEditRoom").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {

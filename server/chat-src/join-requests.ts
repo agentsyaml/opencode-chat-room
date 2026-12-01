@@ -80,7 +80,7 @@ export function initJoinRequests(app: App) {
   function scheduleCheck(delay = 4000) {
     clearTimeout(pending.timer);
     if (!pending.roomId || pending.status !== "pending") return;
-    pending.timer = setTimeout(() => void checkPending(), delay);
+    pending.timer = window.setTimeout(() => void checkPending(), delay);
   }
 
   async function checkPending() {

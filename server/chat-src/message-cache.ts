@@ -50,7 +50,7 @@ export async function deleteCachedRoom(roomId: string) {
 const pending = new Map<string, number>();
 export function cacheRoomSoon(app: App, roomId: string) {
   if (pending.has(roomId)) return;
-  pending.set(roomId, setTimeout(() => {
+  pending.set(roomId, window.setTimeout(() => {
     pending.delete(roomId);
     const entry = app.state.rooms.get(roomId);
     if (!entry?.room) return;

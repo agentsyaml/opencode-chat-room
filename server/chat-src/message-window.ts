@@ -42,7 +42,7 @@ export function flashMessageRow(app: App, row: FlashRow) {
   row.classList.remove("jump-flash");
   void row.offsetWidth;
   row.classList.add("jump-flash");
-  row._jumpFlashTimer = setTimeout(() => row.classList.remove("jump-flash"), 900);
+  row._jumpFlashTimer = window.setTimeout(() => row.classList.remove("jump-flash"), 900);
   app.updateJump?.();
 }
 

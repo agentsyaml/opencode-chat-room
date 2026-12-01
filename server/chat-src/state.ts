@@ -47,8 +47,8 @@ export function createRandomId() {
   if (crypto?.randomUUID) return crypto.randomUUID();
   if (!crypto?.getRandomValues) throw new Error("Secure session ID generation is unavailable");
   const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
+  bytes[6] = (bytes[6]! & 15) | 64;
+  bytes[8] = (bytes[8]! & 63) | 128;
   const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
@@ -77,7 +77,7 @@ export function createAuth(
     } catch { return undefined; }
   };
   const read = (key: string): string | null => {
-    if (Object.hasOwn(memory, key)) return memory[key];
+    if (Object.hasOwn(memory, key)) return memory[key] ?? null;
     try { return (storage ?? globalThis.localStorage).getItem(key); } catch { return null; }
   };
   const write = (key: string, value: string | null) => {
@@ -227,6 +227,11 @@ export function createAuth(
     if (changed) { clearMediaCache(); void postMediaIdentity(); }
     return auth.token;
   };
+  const networkError = () => {
+    const error: ChatError = new Error(translate("networkError"));
+    error.network = true;
+    return error;
+  };
   const apiResponse = async (url: string, options: RequestOptions = {}) => {
     assertIdentity();
     const headers = { ...options.headers };
@@ -234,11 +239,7 @@ export function createAuth(
     if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
     let response;
     try { response = await (fetcher ?? globalThis.fetch)(url, { ...options, headers }); }
-    catch {
-      const error: ChatError = new Error(translate("networkError"));
-      error.network = true;
-      throw error;
-    }
+    catch { throw networkError(); }
     assertIdentity();
     if (!response.ok) {
       const data = await response.clone().json().catch(() => ({}));
@@ -249,9 +250,21 @@ export function createAuth(
     }
     return response;
   };
-  const api = async (url: string, options?: RequestOptions) => {
-    const response = await apiResponse(url, options), data = await response.json().catch(() => ({}));
-    assertIdentity(); return data;
+  const api = async (url: string, { timeoutMs = 20_000, ...options }: RequestOptions = {}) => {
+    // Bound restore reads through the end of the body, without timing out writes or downloads.
+    const controller = !options.signal && (options.method ?? "GET") === "GET" ? new AbortController() : undefined;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+    try {
+      const response = await apiResponse(url, controller ? { ...options, signal: controller.signal } : options);
+      const data = await response.json().catch(() => ({}));
+      controller?.signal.throwIfAborted();
+      assertIdentity(); return data;
+    } catch (error) {
+      if (controller?.signal.aborted) throw networkError();
+      throw error;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   };
   const apiBlob = async (url: string, options?: RequestOptions) => {
     const response = await apiResponse(url, options), blob = await response.blob();
@@ -260,7 +273,7 @@ export function createAuth(
   return { LS: auth, saveToken, api, apiBlob };
 }
 
-export const messages: Record<string, TranslationDictionary> = {
+export const messages: Record<string, TranslationDictionary> & { en: TranslationDictionary } = {
   en: {
     brand: "OC Chat", documentTitle: "OC Chat",
     roomTitle: ({ name }) => `${name} · OC Chat`,
@@ -674,13 +687,13 @@ export const messages: Record<string, TranslationDictionary> = {
 
 // Every locale falls back to English for keys it has not translated yet.
 for (const dictionary of Object.values(messages)) {
-  for (const key of Object.keys(messages.en)) {
-    if (dictionary[key] === undefined) dictionary[key] = messages.en[key];
+  for (const [key, entry] of Object.entries(messages.en)) {
+    if (dictionary[key] === undefined) dictionary[key] = entry;
   }
 }
 
 app.t = (key: string, values: Record<string, string | number> = {}) => {
-  const entry = messages[app.locale][key] ?? messages.en[key] ?? key;
+  const entry = messages[app.locale]?.[key] ?? messages.en[key] ?? key;
   const text = typeof entry === "function" ? entry(values) : entry;
   return String(text).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
 };

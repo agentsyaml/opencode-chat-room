@@ -21,4 +21,7 @@ test("V1 adds the packaged skill directory without losing existing skill sources
   expect(chatroomSkill.name).toBe("chatroom");
   expect(chatroomSkill.content).toContain('"isQuestion":true');
   expect(chatroomSkill.content).toContain("Do not join any room unless the user explicitly asks");
+  expect(chatroomSkill.content).toContain("## Reply to an external IM");
+  expect(chatroomSkill.content).toContain("/rooms/{roomId}/forward-targets");
+  expect(chatroomSkill.content).toContain("queued, not delivered");
 });

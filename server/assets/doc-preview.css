@@ -107,6 +107,12 @@
   background: var(--surface);
   z-index: 1000;
 }
+/* An installed PWA draws the page under its native title bar, so full screen
+   starts below that strip instead of putting the header actions under it. */
+html[data-wco="true"] .doc-preview.is-fullscreen {
+  top: calc(env(titlebar-area-y, var(--wco-top, 0px)) + env(titlebar-area-height, var(--wco-height, 0px)));
+  height: auto;
+}
 html:has(body.doc-preview-fullscreen),
 body.doc-preview-fullscreen { overflow: hidden; }
 .doc-preview.is-fullscreen .doc-preview-head { padding: 16px 18px 12px 24px; }

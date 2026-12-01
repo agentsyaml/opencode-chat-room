@@ -70,6 +70,18 @@ test.skipIf(!browserModule)("Alt+/ opens the shortcut sheet and no control tags 
     await page.keyboard.press("Alt+/");
     await page.locator("#shortcutsDialog").waitFor({ state: "visible" });
     await page.mouse.click(4, 4);
+    await page.locator("#shortcutsDialog").waitFor({ state: "hidden" });
+    await page.keyboard.press("Alt+/");
+    await page.locator("#shortcutsDialog").waitFor({ state: "visible" });
+    // A press inside the sheet released on the backdrop is a drag, not a dismissal.
+    const sheetBox = (await page.locator("#shortcutsDialog").boundingBox())!;
+    await page.mouse.move(sheetBox.x + sheetBox.width / 2, sheetBox.y + sheetBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(4, 4, { steps: 8 });
+    await page.mouse.up();
+    expect(await page.locator("#shortcutsDialog").isVisible()).toBe(true);
+    // The sheet's own padding is inside the dialog, not the backdrop.
+    await page.mouse.click(sheetBox.x + 4, sheetBox.y + 4);
     expect(await page.locator("#shortcutsDialog").isVisible()).toBe(true);
     await page.keyboard.press("Escape");
     await page.locator("#shortcutsDialog").waitFor({ state: "hidden" });
@@ -104,8 +116,6 @@ test.skipIf(!browserModule)("Alt+/ opens the shortcut sheet and no control tags 
     await page.locator("#btnShortcuts").click();
     await page.locator("#shortcutsDialog").waitFor({ state: "visible" });
     await page.mouse.click(4, 4);
-    expect(await page.locator("#shortcutsDialog").isVisible()).toBe(true);
-    await page.keyboard.press("Escape");
     await page.locator("#shortcutsDialog").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "msgInput");
     await page.locator("#btnShortcuts").click();
@@ -128,6 +138,29 @@ test.skipIf(!browserModule)("Alt+/ opens the shortcut sheet and no control tags 
       await page.keyboard.press("Alt+Escape");
       await page.locator(dialog).waitFor({ state: "hidden" });
       await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
+      // The list closes on a backdrop click too, and a press inside it does not.
+      await page.locator("#btnRoomOptions").click();
+      await page.locator(button).click();
+      await page.locator(`${dialog}[open]`).waitFor();
+      const listBox = (await page.locator(dialog).boundingBox())!;
+      await page.mouse.click(listBox.x + 4, listBox.y + 4);
+      expect(await page.locator(dialog).isVisible()).toBe(true);
+      await page.mouse.click(4, 4);
+      await page.locator(dialog).waitFor({ state: "hidden" });
+    }
+    // The announcement editor is a form: its backdrop click keeps the draft.
+    for (const [button, dialog] of [["#btnAnnouncements", "#announcementsDialog"]] as const) {
+      await page.locator("#btnRoomOptions").click();
+      await page.locator(button).click();
+      await page.locator(`${dialog}[open]`).waitFor();
+      await page.locator("#btnNewAnnouncement").click();
+      await page.locator("#announcementDialog[open]").waitFor();
+      await page.mouse.click(4, 4);
+      expect(await page.locator("#announcementDialog").isVisible()).toBe(true);
+      await page.keyboard.press("Escape");
+      await page.locator("#announcementDialog").waitFor({ state: "hidden" });
+      await page.locator("#btnCloseAnnouncements").click();
+      await page.locator(dialog).waitFor({ state: "hidden" });
     }
     // With no surface open the shortcut is left to the browser.
     await page.locator("#msgInput").click();

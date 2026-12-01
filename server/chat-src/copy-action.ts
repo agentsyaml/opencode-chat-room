@@ -30,7 +30,7 @@ export function setCopyFeedback(button: CopyButton, app: App, copied: boolean) {
   if (feedback) feedback.textContent = app.t(key);
   button.setAttribute("aria-label", app.t(key));
   button.title = app.t(key);
-  button._copyFeedbackTimer = setTimeout(() => {
+  button._copyFeedbackTimer = window.setTimeout(() => {
     button.classList.remove("is-copied", "is-copy-failed");
     button.setAttribute("aria-label", app.t("copyMessage"));
     button.title = app.t("copyMessage");

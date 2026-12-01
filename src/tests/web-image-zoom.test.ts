@@ -139,6 +139,12 @@ test.skipIf(!browserModule)("a non-owner still finds the settings entry and lear
     await peer.locator("#btnEditRoom").click();
     await peer.locator("#ownerOnlyDialog[open]").waitFor();
     expect(await peer.locator("#ownerOnlyNote").textContent()).toContain("__Test_NoteOwner");
+    // A backdrop click dismisses the explanation like the close button does.
+    await peer.mouse.click(4, 4);
+    await peer.locator("#ownerOnlyDialog").waitFor({ state: "hidden" });
+    await peer.locator("#btnRoomOptions").click();
+    await peer.locator("#btnEditRoom").click();
+    await peer.locator("#ownerOnlyDialog[open]").waitFor();
     await peer.locator("#btnCloseOwnerOnly").click();
     await peer.locator("#ownerOnlyDialog").waitFor({ state: "hidden" });
     await peerContext.close();

@@ -1,6 +1,7 @@
 // The shortcut sheet lists genuine ChatRoom shortcuts. Alt+/ opens it; the
 // composer keeps one visible entry and no per-control badges.
 import type { App, I18nElement } from "./app-types.js";
+import { closeOnBackdrop } from "./panels.js";
 
 export function initShortcuts(app: App) {
   const dialog = app.$<HTMLDialogElement>("#shortcutsDialog");
@@ -27,6 +28,7 @@ export function initShortcuts(app: App) {
   app.$("#btnShortcuts")?.addEventListener("mousedown", (event) => event.preventDefault());
   app.$("#btnShortcuts")?.addEventListener("click", openSheet);
   app.$("#btnCloseShortcuts")?.addEventListener("click", () => dialog.close());
+  closeOnBackdrop(dialog, () => dialog.close());
   dialog.addEventListener("close", () => requestAnimationFrame(() => app.focusComposer?.()));
   let scrollFrame = 0;
   let scrollGeneration = 0;
@@ -118,7 +120,7 @@ export function initShortcuts(app: App) {
     if (!bottom) {
       app.state.jumpToLoadedTop = true;
       clearTimeout(app.state.jumpToLoadedTopTimer);
-      app.state.jumpToLoadedTopTimer = setTimeout(() => { app.state.jumpToLoadedTop = false; }, reduced ? 150 : 800);
+      app.state.jumpToLoadedTopTimer = window.setTimeout(() => { app.state.jumpToLoadedTop = false; }, reduced ? 150 : 800);
     }
     animateScroll(bottom ? thread.scrollHeight : 0);
   };

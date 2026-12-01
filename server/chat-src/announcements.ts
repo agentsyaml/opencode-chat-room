@@ -1,5 +1,6 @@
 import type { App, ChatError } from "./app-types.js";
 import { LS } from "./state.js";
+import { closeOnBackdrop } from "./panels.js";
 
 interface AnnouncementEntry { name: string; content?: string; updatedAt?: number }
 interface AnnouncementDraft { name: string; content: string }
@@ -199,6 +200,8 @@ export function initAnnouncements(app: App) {
     openSurface();
   });
   $("#btnCloseAnnouncements").addEventListener("click", () => closeSurface());
+  // The announcement list is a list, so a backdrop click closes it; the editor stays.
+  closeOnBackdrop(surface, () => closeSurface());
   surface.addEventListener("cancel", (event) => { event.preventDefault(); closeSurface(); });
   surface.addEventListener("close", () => {
     if (pendingReopen) { pendingReopen = false; return; }

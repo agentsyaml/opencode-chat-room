@@ -69,6 +69,49 @@ test.skipIf(!browserModule)("window controls overlay adds a drag strip only whil
     expect(await pwa.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--wco-height"))).toBe("");
     expect((await layout(pwa)).scrollOverflow).toBe(0);
 
+    // The document preview must not put its header under the native title bar.
+    await pwa.evaluate(() => window.__wco.set(true, { x: 0, y: 0, width: innerWidth - 138, height: 33 }));
+    await pwa.waitForFunction(() => document.documentElement.dataset.wco === "true");
+    const identity = await pwa.evaluate(async (url: string) => {
+      const { app } = await import(url);
+      return { roomID: app.state.room.id as string, sessionID: app.LS.sessionID as string };
+    }, "/assets/chat/state.js");
+    const body = `# WCO report\n\n${"Paragraph body.\n\n".repeat(40)}`;
+    const resource = await uploadResource(origin, identity.roomID, identity.sessionID, "REPORT.md", body);
+    await pwa.evaluate(async ({ url, id, sessionID, text }: { url: string; id: string; sessionID: string; text: string }) => {
+      const { app } = await import(url);
+      await app.api(`/rooms/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ sessionID, text }) });
+    }, { url: "/assets/chat/state.js", id: identity.roomID, sessionID: identity.sessionID, text: `[[resource:${resource.id}]]` });
+    const dialog = pwa.locator("#docPreview");
+    await pwa.locator("#msgList .chat-resource").getByRole("button", { name: "Preview: REPORT.md" }).click();
+    await dialog.waitFor({ state: "visible" });
+    await pwa.locator("#docPreviewBody h1").getByText("WCO report").waitFor();
+    // The reading pane already sits below the title bar; full screen used to cover it.
+    expect((await previewLayout(pwa)).headTop).toBeGreaterThanOrEqual(33);
+
+    await pwa.locator("#btnDocPreviewFullscreen").click();
+    await pwa.waitForFunction(() => document.querySelector("#docPreview")!.classList.contains("is-fullscreen"));
+    const full = await previewLayout(pwa);
+    expect(full).toMatchObject({ full: true, titlebar: 33 });
+    expect(full.headTop).toBeGreaterThanOrEqual(33);
+    expect(full.actionsTop).toBeGreaterThanOrEqual(33);
+    expect(Math.abs(full.top - 33)).toBeLessThanOrEqual(1);
+    expect(Math.abs(full.bottom - full.viewHeight)).toBeLessThanOrEqual(1);
+    // Geometry changes and a missing overlay move the open preview with them.
+    await pwa.evaluate(() => window.__wco.set(true, { x: 80, y: 5, width: 600, height: 40 }));
+    await pwa.waitForFunction(() => Math.round(document.querySelector("#docPreview")!.getBoundingClientRect().top) === 45);
+    expect((await previewLayout(pwa)).headTop).toBeGreaterThanOrEqual(45);
+    await pwa.evaluate(() => window.__wco.set(false));
+    await pwa.waitForFunction(() => !document.documentElement.dataset.wco);
+    await pwa.waitForFunction(() => Math.round(document.querySelector("#docPreview")!.getBoundingClientRect().top) === 0);
+    expect(await previewLayout(pwa)).toMatchObject({ titlebar: 0, top: 0 });
+    // The first Esc leaves full screen only; the next one closes the preview.
+    await pwa.keyboard.press("Escape");
+    await pwa.waitForFunction(() => !document.querySelector("#docPreview")!.classList.contains("is-fullscreen"));
+    expect(await dialog.getAttribute("open")).not.toBeNull();
+    await pwa.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+
     expect(pageErrors).toEqual([]);
   } finally {
     await browser?.close();
@@ -136,6 +179,32 @@ async function layout(page: any) {
       scrollOverflow: root.scrollHeight - root.clientHeight,
     };
   });
+}
+
+async function previewLayout(page: any) {
+  return page.evaluate(() => {
+    const pane = document.querySelector<HTMLElement>("#docPreview")!;
+    const box = pane.getBoundingClientRect();
+    const head = pane.querySelector<HTMLElement>(".doc-preview-head")!.getBoundingClientRect();
+    const actions = pane.querySelector<HTMLElement>(".doc-preview-actions")!.getBoundingClientRect();
+    return {
+      full: pane.classList.contains("is-fullscreen"),
+      titlebar: Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--wco-height")) || 0,
+      top: Math.round(box.top), bottom: Math.round(box.bottom),
+      headTop: Math.round(head.top), actionsTop: Math.round(actions.top),
+      viewHeight: innerHeight,
+    };
+  });
+}
+
+async function uploadResource(origin: string, roomID: string, sessionID: string, name: string, content: string) {
+  const response = await fetch(`${origin}/rooms/${encodeURIComponent(roomID)}/resources`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "X-Session-ID": sessionID, "X-File-Name": encodeURIComponent(name), "Content-Type": "application/octet-stream" },
+    body: new TextEncoder().encode(content),
+  });
+  if (response.status !== 201) throw new Error(`Upload failed: ${response.status}`);
+  return (await response.json()).resource as { id: string };
 }
 
 async function dragRect(page: any) {

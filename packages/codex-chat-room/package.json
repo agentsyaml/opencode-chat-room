@@ -19,7 +19,11 @@
     "README.md"
   ],
   "scripts": {
+    "build": "tsc --ignoreConfig --noCheck --target es2022 --module nodenext --moduleResolution nodenext --types node --skipLibCheck --newLine lf plugin/mcp-server.mts plugin/lib/*.mts test/*.mts",
+    "prepack": "npm run build",
+    "pretest": "npm run build",
     "test": "node --test test/*.test.mjs",
+    "pretest:real": "npm run build",
     "test:real": "CODEX_REAL_TEST=1 node --test test/codex-real.test.mjs"
   },
   "dependencies": {

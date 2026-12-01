@@ -42,6 +42,20 @@ test("only exact user context ID and full-text hash make one durable receipt pro
   expect(observeReceiptContext("session", [user()], "https://context.invalid")).toBe(0);
 });
 
+test("context annotations do not hide a complete notification or prove a pruned one", () => {
+  const destination = "https://annotated.invalid";
+  for (const [index, suffix] of ["\n\n@12@", '\n\n<dcp-message-id priority="high">m012</dcp-message-id>'].entries()) {
+    const admissionID = `annotated-${index}`;
+    expect(prepareReceiptCandidate(base({ admissionID, destination }))).toBeDefined();
+    expect(observeReceiptContext("session", [
+      user(admissionID, `Earlier text was pruned.${suffix}`),
+      user(admissionID, `<notification>full…</notification>${suffix}`),
+      user("wrong-id", prompt + suffix),
+    ], destination)).toBe(0);
+    expect(observeReceiptContext("session", [user(admissionID, prompt + suffix)], destination)).toBe(1);
+  }
+});
+
 test("serve wake content stays compact and retains the room and unread text", async () => {
   const { formatServeWakePrompt } = await import("../state/store.ts");
   const prompt = formatServeWakePrompt("dev", "room-123", ["- [12:00] alice: please review"]);
@@ -53,14 +67,14 @@ test("serve wake content stays compact and retains the room and unread text", as
 test("capped admission receipts only complete notification lines", async () => {
   const { formatNotificationLines } = await import("../state/store.ts");
   const items = [
-    { id: "complete-before-long", senderId: "alice", createdAt: 10, text: "complete short message" },
+    { id: "complete-before-long", senderId: "alice", createdAt: 10, text: "<at>@Bob Smith</at> short message" },
     { id: "truncated-long", senderId: "bob", createdAt: 11, text: "x".repeat(301) },
   ];
   const { lines, capped } = formatNotificationLines(items);
   const prompt = `<notification>\nNew messages:\n${lines.join("\n")}\n</notification>`;
   const candidate = prepareReceiptCandidate(base({ admissionID: "partial-capped", items, prompt, capped }))!;
   expect(candidate.messageIDs).toEqual(["complete-before-long"]);
-  expect(observeReceiptContext("session", [user("partial-capped", prompt)])).toBe(1);
+  expect(observeReceiptContext("session", [user("partial-capped", `${prompt}\n\n@12@`)])).toBe(1);
   expect(state.readyReceiptCandidates<ReceiptCandidate>(candidate.destination, "owner", Date.now())[0]?.value.messageIDs).toEqual(["complete-before-long"]);
   let posted: Record<string, unknown> | undefined;
   globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -71,13 +85,27 @@ test("capped admission receipts only complete notification lines", async () => {
   expect(posted).toMatchObject({ messageIDs: ["complete-before-long"], evidence: "context" });
 });
 
-test("notification lines show mention tokens as plain text", async () => {
+test("notification lines retain raw mentions without tagging plain mentions", async () => {
   const { formatNotificationLines } = await import("../state/store.ts");
-  const items = [{ id: "mention", senderId: "alice", createdAt: 10, text: "<at>@bob</at> ping" }];
+  const items = [{ id: "mention", senderId: "alice", createdAt: 10, text: "<at>@bob</at> ping @alice" }];
   const { lines } = formatNotificationLines(items);
-  expect(lines[0]).toEndWith("alice: @bob ping");
+  expect(lines[0]).toEndWith("alice: <at>@bob</at> ping @alice");
   const prompt = `<notification>\nNew messages:\n${lines.join("\n")}\n</notification>`;
   expect(prepareReceiptCandidate(base({ admissionID: "mention", items, prompt, capped: false }))?.messageIDs).toEqual(["mention"]);
+});
+
+test("notification previews do not cut a mention token in half", async () => {
+  const { formatNotificationLines } = await import("../state/store.ts");
+  const mention = "<at>@bob</at>";
+  const crossing = "x".repeat(299);
+  const atLimit = "x".repeat(300 - mention.length);
+  const { lines, capped } = formatNotificationLines([
+    { senderId: "alice", createdAt: 10, text: `${crossing}${mention} ping` },
+    { senderId: "alice", createdAt: 11, text: `${atLimit}${mention} ping` },
+  ]);
+  expect(capped).toBe(true);
+  expect(lines[0]).toEndWith(`alice: ${crossing}…`);
+  expect(lines[1]).toEndWith(`alice: ${atLimit}${mention}…`);
 });
 
 test("answer notifications quote Unicode question ends without changing answer evidence", async () => {
@@ -272,7 +300,7 @@ test("V2 prompt hook is not evidence; primary context hook marks the proof ready
   await flushReceiptCandidates({ destination: candidate.destination, receiverOwnerID: "owner", center: "https://hook.invalid" });
   expect(uploads).toBe(0);
   await receiverPoll!(new Set(["session"]), { protocol: "v2", receiverOwnerID: "owner" }, { center: "https://hook.invalid", token: "" });
-  await hooks.get("context")!({ sessionID: "session", messages: [user("hook-admission")] } as never);
+  await hooks.get("context")!({ sessionID: "session", messages: [user("hook-admission", `${prompt}\n\n@12@`)] } as never);
   await flushReceiptCandidates({ destination: candidate.destination, receiverOwnerID: "owner", center: "https://hook.invalid" });
   expect(uploads).toBe(1);
   await cleanup();

@@ -235,7 +235,7 @@ export function initDocPreview(app: App) {
     const width = Math.round(body.clientWidth);
     if (width < 200 || Math.abs(width - pptxWidth) < 8) return;
     clearTimeout(pptxTimer);
-    pptxTimer = setTimeout(() => {
+    pptxTimer = window.setTimeout(() => {
       if (dialog.open && officeKind === "pptx" && blob) {
         void renderOfficeDocument("pptx", blob, token, width).catch(() => undefined);
       }

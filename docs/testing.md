@@ -1,5 +1,15 @@
 # Testing notes
 
+## TypeScript in the editor
+
+Open the repository root as your workspace and run `bun install`. The root
+`tsconfig.json` is the project for both the editor and `bun run typecheck`.
+Open `server/chat-src` for web client changes; `server/assets/chat` is generated.
+
+To use the same TypeScript 7 engine in VS Code, install
+[TypeScript Native Preview](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview)
+and run **TypeScript: Enable TypeScript 7** from the Command Palette.
+
 ## Simulate scrolling with real input
 
 Never write `scrollTop` in a test to stand in for a reader scrolling. A programmatic
@@ -44,4 +54,4 @@ directory under the OS temp root, which is safe to delete.
 `bun run test` also runs the terminal client tests under `src/tui/test`. They use the
 OpenTUI test renderer instead of a real terminal. The CI `runtime` job separately runs
 `scripts/smoke-server.ts` under Node.js, Bun, and Deno, and the Bun-only
-`scripts/tui-compat.mjs` that verifies the OpenTUI dependency loads.
+`scripts/tui-compat.ts` that verifies the OpenTUI dependency loads.

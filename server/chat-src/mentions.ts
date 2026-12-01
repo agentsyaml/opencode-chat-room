@@ -83,7 +83,10 @@ export function initMentions(app: App) {
     }
     if (event.key === "Escape") { event.preventDefault(); app.closeMention(); return true; }
     if (event.key === "Enter" || event.key === "Tab") {
-      if (mention.items.length) { event.preventDefault(); app.insertMention(mention.items[mention.index]); return true; }
+      if (mention.items.length) {
+        const item = mention.items[mention.index];
+        if (item) { event.preventDefault(); app.insertMention(item); return true; }
+      }
       app.closeMention(); return event.key === "Tab";
     }
     return false;
@@ -142,9 +145,9 @@ function currentMention(input: HTMLElement) {
   const [position, end] = editorSelectionOffsets(input), value = editorValue(input);
   if (position !== end) return null;
   let start = position;
-  while (start > 0 && /[\p{L}\p{N}_]/u.test(value[start - 1])) start--;
+  while (start > 0 && /[\p{L}\p{N}_]/u.test(value.charAt(start - 1))) start--;
   const at = start - 1;
-  if (at >= 0 && value[at] === "@" && (at === 0 || !/[A-Za-z0-9_]/.test(value[at - 1]))) {
+  if (at >= 0 && value.charAt(at) === "@" && (at === 0 || !/[A-Za-z0-9_]/.test(value.charAt(at - 1)))) {
     return { start: at, query: value.slice(start, position) };
   }
   return null;

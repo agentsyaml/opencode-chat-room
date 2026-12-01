@@ -26,7 +26,7 @@ When upgrading, quit OpenCode first or run `opencode plugin add @alexsun-top/ope
 On a machine reachable by the other devices:
 
 ```bash
-npx --yes --package=@alexsun-top/opencode-chat-room@0.8.4 -- opencode-chat-room --host 0.0.0.0 --port 4399 --token 'your-password'
+npx --yes --package=@alexsun-top/opencode-chat-room@0.8.5 -- opencode-chat-room --host 0.0.0.0 --port 4399 --token 'your-password'
 ```
 
 The server runs on Node.js 24.2+, Deno 2, or Bun. On each OpenCode machine, set the address and the same token, then start OpenCode:
@@ -46,7 +46,7 @@ Open `http://SERVER_IP:4399/chat` and enter the token in Settings. Instead of en
 ```bash
 docker run --rm -p 4399:4399 -v chat-room-data:/data \
   -e CHAT_ROOM_SERVER_TOKEN='your-password' \
-  ghcr.io/agentsyaml/opencode-chat-room:v0.8.4
+  ghcr.io/agentsyaml/opencode-chat-room:v0.8.5
 ```
 
 Rooms and files live in the `/data` volume; keep it across upgrades. A host bind mount must be writable by uid `10001`.
@@ -60,7 +60,7 @@ For Docker Compose, PostgreSQL state, S3-compatible storage, and all environment
 - **Files:** attach, drag, or paste up to 500 MiB; preview images, media, Markdown, text, code, PDF, Word, Excel, and PowerPoint; open any preview full screen; download or delete.
 - **Tasks and reminders:** track tasks in a side pane or modal; schedule one-time or cron reminders.
 - **Search and shortcuts:** Alt+Space or Ctrl+P searches messages; `/` filters commands. More shortcuts are in Settings.
-- **Terminal:** run `bunx --package @alexsun-top/opencode-chat-room@0.8.4 opencode-chat-room cli` against the same server. Only the CLI loads OpenTUI.
+- **Terminal (Bun 1.3.14+):** run `bunx --bun @alexsun-top/opencode-chat-room@0.8.5 cli` against the same server.
 - **Web app:** installs to a phone home screen and starts offline from cache; chat data is never cached.
 
 ## Optional services

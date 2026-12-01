@@ -38,9 +38,9 @@ test("local mode rejects replies, dedupe ids and addressing reads", async () => 
     expect(roomId).toBeDefined();
 
     const plain = String(await room.execute({ action: "send", roomId, text: "hello" }, context));
-    expect(plain).toContain("sent: hello");
     const before = await readHistory(roomId!);
     expect(before.messages.map((message) => message.text)).toEqual(["hello"]);
+    expect(plain).toBe(`sent message_id=${before.messages[0]!.id} room_id=${roomId}`);
     expect(before.messages[0]!.answerToMessageID).toBeUndefined();
 
     const parent = String(await room.execute({ action: "send", roomId, text: "reply", parentMessageId: "m1" }, context));

@@ -132,23 +132,24 @@ On the server machine, use Node.js 24.2+, Deno 2, or Bun. `npx`, `pnpx`, `bunx`,
 
 ```bash
 # Show CLI options:
-npx --yes --package=@alexsun-top/opencode-chat-room@0.8.4 -- opencode-chat-room --help
+npx --yes --package=@alexsun-top/opencode-chat-room@0.8.5 -- opencode-chat-room --help
 
 # Start the local central server (choose any one runner):
-npx --yes --package=@alexsun-top/opencode-chat-room@0.8.4 -- opencode-chat-room --host 0.0.0.0 --port 4399
-pnpx --package=@alexsun-top/opencode-chat-room@0.8.4 opencode-chat-room --host 0.0.0.0 --port 4399
-bunx @alexsun-top/opencode-chat-room@0.8.4 --host 0.0.0.0 --port 4399 --token secret
-deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/opencode-chat-room@0.8.4/cli.ts --host 0.0.0.0 --port 4399 --token secret
+npx --yes --package=@alexsun-top/opencode-chat-room@0.8.5 -- opencode-chat-room --host 0.0.0.0 --port 4399
+pnpx --package=@alexsun-top/opencode-chat-room@0.8.5 opencode-chat-room --host 0.0.0.0 --port 4399
+bunx @alexsun-top/opencode-chat-room@0.8.5 --host 0.0.0.0 --port 4399 --token secret
+deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/opencode-chat-room@0.8.5/cli.ts --host 0.0.0.0 --port 4399 --token secret
 
 # Environment variables also work; CLI options take precedence:
 CHAT_ROOM_SERVER_HOST=127.0.0.1 CHAT_ROOM_SERVER_PORT=4399 \
 CHAT_ROOM_SERVER_TOKEN=secret \
-  bunx @alexsun-top/opencode-chat-room@0.8.4
+  bunx @alexsun-top/opencode-chat-room@0.8.5
 
-# Local checkout (use npm install for Node, bun install for Bun):
-npm install
+# Local checkout (Bun builds the assets; choose any server runtime):
+bun install
+bun run build:web && bun run build:runtime
 node cli.ts
-# bun install && bun cli.ts
+# bun cli.ts
 # deno run --allow-env --allow-read --allow-write --allow-net cli.ts
 ```
 
@@ -156,11 +157,12 @@ Open `http://<server-ip>:4399/chat` in a browser to join or create a room and ch
 
 ### Terminal client
 
-The terminal client is built into the main package and opens with the `cli` subcommand. It uses OpenTUI, the framework behind OpenCode's terminal interface, so it requires Bun 1.3.14+ or Node.js 26.4+ with `--experimental-ffi`. Only `cli` loads OpenTUI; the server, `watch`, version, and help commands stay on Node.js 24.2+, Deno 2, and Bun. Deno is not supported for this client; the server still runs on Deno. It accepts the same `chatroom.*` configuration file as the other clients, plus `CHAT_ROOM_SERVER_URL`, `CHAT_ROOM_SERVER_TOKEN`, `CHAT_ROOM_TUI_NAME`, and `CHAT_ROOM_TUI_STATE`. The display name defaults to `chatroom-tui`; the session identity is stored separately and the token is never written to it. Preferences live in `~/.config/chatroom/tui.json` with mode 0600 and cover language, theme, display name, and server URL; the token is never written there. `--setup` (or a first run without preferences) opens the connection and preference editor; `--language en|zh-CN`, `--theme dark|light`, `--server`, and `--name` override the saved values. Settings is editable from the palette, language and theme apply immediately, a server URL change needs a restart, and `/exit` or `/quit` quits safely.
+The interactive terminal client uses OpenTUI and requires Bun 1.3.14+. Use `bunx --bun` so Bun installs the optional OpenTUI dependency; an npm install under Node.js 24 may omit it. The server, `watch`, version, and help commands still run on Node.js 24.2+, Deno 2, and Bun.
+
+The terminal client accepts the same `chatroom.*` configuration file as the other clients, plus `CHAT_ROOM_SERVER_URL`, `CHAT_ROOM_SERVER_TOKEN`, `CHAT_ROOM_TUI_NAME`, and `CHAT_ROOM_TUI_STATE`. The display name defaults to `chatroom-tui`; the session identity is stored separately and the token is never written to it. Preferences live in `~/.config/chatroom/tui.json` with mode 0600 and cover language, theme, display name, and server URL; the token is never written there. `--setup` (or a first run without preferences) opens the connection and preference editor; `--language en|zh-CN`, `--theme dark|light`, `--server`, and `--name` override the saved values. Settings is editable from the palette, language and theme apply immediately, a server URL change needs a restart, and `/exit` or `/quit` quits safely.
 
 ```bash
-bunx --package @alexsun-top/opencode-chat-room@0.8.4 opencode-chat-room cli
-NODE_OPTIONS=--experimental-ffi npx --yes --package=@alexsun-top/opencode-chat-room@0.8.4 -- opencode-chat-room cli
+bunx --bun @alexsun-top/opencode-chat-room@0.8.5 cli
 ```
 
 It renders message Markdown with OpenTUI, highlights mentions instead of showing `<at>` tags, and follows the terminal theme. It lists rooms, joins them (including approval-pending rooms), sends messages, and long-polls for new ones. Alt+Space or Ctrl+P opens commands and client-side search across the current room or all joined rooms, including older history fetched page by page; recalled messages are excluded. Typing `/` at the start of the composer or on the room list opens a filtered inline command popup without leaving the input; the command list is fixed when the popup opens, so a background room refresh cannot make it grow. Typing `@` suggests the current room's participants and `@all`; a selected mention stays highlighted inline in the composer and is sent as the canonical `<at>@Name</at>` tag, while fenced, indented, and inline code keep their original text. The full palette still opens with Alt+Space or Ctrl+P. Commands cover refresh, new room, join/switch/leave, help, search, members, announcements (read, create, delete), questions (list and ask), files (download to `downloads/` under the current directory, upload an absolute path up to 100 MiB, delete with confirmation), reminders (list, create one-time or cron, edit, pause/resume, delete), settings (token redacted), room settings (rename, description, join policy, owner-only delete), join approvals (approve or deny pending requests when permitted), recall/reveal/reply by message ID, and quit. The terminal must be a TTY; `--help` and `--version` work without one.
@@ -185,6 +187,8 @@ The central server uses a trusted shared-token model, not per-user authorization
 ### Channel D (adapter process)
 
 Channel D forwards selected room messages to an external endpoint. Platform adapters are single files under the top-level `plugins/` directory: the Feishu adapter is `plugins/feishu/dist/feishu-adapter.ts`, generated from typed source without a bundler so it keeps real TypeScript annotations, attached to the GitHub Release, not shipped in this package and run directly by Node, with native outbound images/files and opt-in inbound group notifications. Typed source lives in `plugins/feishu/src`; the Telegram adapter source is `plugins/telegram/src/telegram-adapter.ts`. Download the Release assets and upload them in Platform integrations. The core ships only a mock adapter as an example and launches any adapter through its account's `adapter.command`.
+
+The container runs the server on Bun. An adapter command beginning with `node` uses the official Bun image's compatibility entry point there, so the adapter likewise runs on Bun. In a Node.js installation outside the container, the command still uses Node.js and the `NODE_OPTIONS` described below.
 
 The release attaches one file per adapter: `feishu-adapter.ts`, `telegram-adapter.ts`, `matrix-adapter.ts`, `slack-adapter.ts`, `discord-adapter.ts`, `email-adapter.ts`, and `webhook-adapter.ts`. Together they cover ten platforms: Feishu, Telegram, Matrix, Slack, Discord, Email, Microsoft Teams, Google Chat, WeCom, and DingTalk. Feishu, Telegram, Matrix, Slack, and Discord implement inbound and outbound; Email and the four webhook profiles are outbound only. Feishu is verified against a real account; the other nine are protocol-tested with local fake servers until real credentials are supplied. The webhook file serves Teams, Google Chat, WeCom, and DingTalk; choose the platform in the account config (`teams`, `googlechat`, `wecom`, or `dingtalk`).
 

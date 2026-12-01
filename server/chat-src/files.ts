@@ -5,6 +5,7 @@ import { isRoomAdmin } from "./admin-badge.js";
 import { icon } from "./icons.js";
 import { docPreviewFormat, isDocPreviewResource, OFFICE_KINDS, TEXT_PREVIEW_LIMIT } from "./resource-format.js";
 import { createCopyButton, copyResourceText } from "./copy-action.js";
+import { closeOnBackdrop } from "./panels.js";
 
 const PAGE_SIZE = 500;
 const UNKNOWN_UPLOADER = "__unknown_uploader__";
@@ -312,7 +313,8 @@ export function initFiles(app: App) {
     if (!items.length) summary.textContent = app.t("filesLoading");
     try {
       const offset = reset ? 0 : items.length;
-      const before = !reset && items.length ? `&before=${encodeURIComponent(items[items.length - 1].id)}` : "";
+      const lastItem = items.at(-1);
+      const before = !reset && lastItem ? `&before=${encodeURIComponent(lastItem.id)}` : "";
       const page = await app.api(`/rooms/${encodeURIComponent(room.id)}/resources?limit=${PAGE_SIZE}&offset=${offset}${before}`, {
         headers: { "x-session-id": LS.sessionID },
       });
@@ -401,6 +403,8 @@ export function initFiles(app: App) {
 
   trigger?.addEventListener("click", () => { app.closePanels(); open(); });
   $("#btnCloseFiles")?.addEventListener("click", () => close());
+  // The file browser is a list, so a backdrop click dismisses it; pane mode has no backdrop.
+  closeOnBackdrop(dialog, () => close());
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.altKey || !dialog.open || !dialog.classList.contains("is-pane")) return;
     if (!dialog.contains(document.activeElement)) return;

@@ -12,7 +12,7 @@ const token = "chat-markdown-layout-token";
 const longToken = "averylongunbrokenwordthatmustwrapinsidethebubblewithoutwideningthepage";
 const longLine = `const veryLongLine = "${"segment-".repeat(16)}end";`;
 const reminderText = "Standup reminder: review the renderer rhythm, the table scroll frame, and the event-row hierarchy before the release window closes.";
-const feishuNotice = "[Feishu feishu-main] message_id=om_x100 chat_id=oc_abc sender=ou_alice: Permission list: im:chat.members:read granted, im:chat:read granted, im:message:readonly granted, im:resource granted, im:message granted. ".repeat(3);
+const feishuNotice = "[Feishu feishu-main] message_id=om_x100 room_id=oc_abc open_id=ou_alice: Permission list: im:chat.members:read granted, im:chat:read granted, im:message:readonly granted, im:resource granted, im:message granted. ".repeat(3);
 const longNotice = "**Release checklist**\n\n- Verify the renderer rhythm\n- Check the table frame\n- Confirm the event-row hierarchy\n- Review the date ordering and muted timestamp before the release window closes.";
 const CONTENT = [
   "# Release review",

@@ -264,6 +264,16 @@
   .msg.repeat .msg-name { display: none; }
   .msg.repeat .admin-agent-badge { display: none; }
   .msg-time { font-size: 12px; color: var(--ink-2); }
+  /* Grouped messages drop their meta line; the receipt column carries their own
+     time above the badge and only shows it on hover or keyboard focus. */
+  .msg.repeat:has(.msg-receipt-stack .msg-time) .msg-meta { display: none; }
+  /* A question marker is content, not a timestamp, so it keeps its own line. */
+  .msg.repeat:has(.msg-receipt-stack .msg-time):has(.question-mark) .msg-meta { display: flex; }
+  .msg-receipt-stack { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; flex: 0 0 24px; min-width: 0; }
+  .msg.own .msg-receipt-stack { align-items: flex-end; }
+  .msg-receipt-stack .message-readers { margin-top: auto; }
+  .msg-receipt-stack .msg-time { font-size: 11px; line-height: 1.4; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .14s; }
+  .msg.repeat:hover .msg-receipt-stack .msg-time, .msg.repeat:focus-within .msg-receipt-stack .msg-time { opacity: 1; }
   .msg-text {
     display: inline-block;
     width: max-content;
@@ -290,7 +300,7 @@
   .msg-content { position: relative; display: flex; align-items: flex-end; gap: 6px; width: 100%; max-width: 100%; }
   .msg.own .msg-content { flex-direction: row; justify-content: flex-end; }
   /* Own bubbles sit at the right edge, so the receipt belongs on their inner (left) side. */
-  .msg.own .message-readers { order: -1; }
+  .msg.own .msg-receipt-stack { order: -1; }
   .message-copy {
     position: relative;
     align-self: flex-start;
@@ -329,7 +339,9 @@
   .reply-quote:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
   .reply-quote:disabled { cursor: default; opacity: .7; }
   .msg.own .message-copy-feedback { left: auto; right: 0; }
-  .message-readers { flex: 0 0 24px; align-self: flex-end; margin: 0; padding: 0; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; color: var(--ink-3); background: var(--surface); font: inherit; font-size: 10px; cursor: pointer; box-shadow: 0 1px 3px rgb(20 40 32 / .06); }
+  /* A 1:1 line box keeps the tiny count optically centred; the grid box centres
+     the all-read icon without depending on font metrics. */
+  .message-readers { flex: 0 0 24px; align-self: flex-end; display: grid; place-items: center; margin: 0; padding: 0; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; color: var(--ink-3); background: var(--surface); font: inherit; font-size: 10px; line-height: 1; cursor: pointer; box-shadow: 0 1px 3px rgb(20 40 32 / .06); }
   .message-readers[data-reader-state="empty"], .message-readers[data-reader-state="unknown"] { background: var(--surface-2); }
   .message-readers[data-reader-state="all"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); background: var(--accent-soft); }
   .message-read-check { display: block; width: 14px; height: 14px; }

@@ -98,6 +98,7 @@ export function initIntegrationEditor(app: App, options: RuleEditorOptions) {
       return;
     }
     const first = result.errors[0];
+    if (!first) return;
     error.textContent = app.t("integrationsRulesErrors", {
       count: result.errors.length,
       first: `Line ${first.line}: ${first.message}`,

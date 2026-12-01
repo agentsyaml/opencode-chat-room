@@ -69,7 +69,7 @@ type PreviewResource = { name?: string; mimeType?: string };
 type DocPreviewFormat = { kind: string; language: string; label: string };
 
 export function docPreviewFormat(resource: PreviewResource | null | undefined): DocPreviewFormat | null {
-  const mime = String(resource?.mimeType || "").split(";")[0].trim().toLowerCase();
+  const mime = (String(resource?.mimeType || "").split(";")[0] ?? "").trim().toLowerCase();
   const name = String(resource?.name || "");
   const ext = fileExtension(name);
   if (mime === "application/pdf" || ext === "pdf") return { kind: "pdf", language: "", label: "PDF" };
@@ -81,7 +81,7 @@ export function docPreviewFormat(resource: PreviewResource | null | undefined): 
   if (office) return { kind: office, language: "", label: office.toUpperCase() };
   const knownExtension = Object.hasOwn(EXTENSION_LANGUAGES, ext);
   if (!knownExtension && !isTextMime(mime)) return null;
-  const language = knownExtension ? EXTENSION_LANGUAGES[ext] : MIME_LANGUAGES[mime] || "";
+  const language = (knownExtension ? EXTENSION_LANGUAGES[ext] : MIME_LANGUAGES[mime]) ?? "";
   return { kind: "text", language, label: LANGUAGE_NAMES[language] || (ext ? ext.toUpperCase() : "Text") };
 }
 

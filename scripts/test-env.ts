@@ -1,7 +1,20 @@
 import { afterAll } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
+
+// Tests swap HOME into a sandbox, so point Playwright at the real browser cache
+// before that happens. macOS app bundles register a Dock icon even headless;
+// leave the executable unset so Playwright picks chrome-headless-shell.
+const browserCacheCandidates = [
+  process.env.PLAYWRIGHT_BROWSERS_PATH,
+  path.join(userInfo().homedir, "Library/Caches/ms-playwright"),
+  path.join("/Users", userInfo().username, "Library/Caches/ms-playwright"),
+  path.join("/home", userInfo().username, ".cache", "ms-playwright"),
+].filter((value): value is string => Boolean(value));
+const playwrightCache = browserCacheCandidates.find((value) => existsSync(value));
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && playwrightCache) process.env.PLAYWRIGHT_BROWSERS_PATH = playwrightCache;
+delete process.env.CHAT_UI_BROWSER_EXECUTABLE;
 
 const roots = [...new Set([tmpdir(), path.resolve(tmpdir())].map((value) => path.resolve(value)))];
 const inside = (value?: string) => {
