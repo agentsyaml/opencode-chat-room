@@ -5,6 +5,7 @@ import { iconNode } from "./icons.js";
 import { readAccountSchema, renderAccountSchema } from "./integration-account-schema.js";
 import { checkInbound, checkRules, knownPlugins, normalizeAccount, parseInbound, parseRules } from "./integration-values.js";
 import { accountBody, cleanError, stateLabel } from "./integration-values.js";
+import { waitForRefresh } from "./refresh-timing.js";
 
 const MAX_SOURCE = 256 * 1024;
 const IDENTIFIER = /^[A-Za-z0-9._-]{1,128}$/;
@@ -107,6 +108,7 @@ export function initIntegrations(app: App) {
   const accountsEmpty = $("#integrationAccountsEmpty"), pluginsList = $("#integrationPlugins");
   const pluginsEmpty = $("#integrationPluginsEmpty");
   const rulesError = $("#integrationRulesError"), saveButton = $<HTMLButtonElement>("#btnSaveIntegrations");
+  const refreshButton = $<HTMLButtonElement>("#btnRefreshIntegrations");
   const accountDialog = $<HTMLDialogElement>("#integrationAccountDialog"), accountForm = $<HTMLFormElement>("#integrationAccountForm");
   const accountError = $("#integrationAccountError"), accountId = $<HTMLInputElement>("#integrationAccountId");
   const accountPlugin = $<HTMLSelectElement>("#integrationAccountPlugin");
@@ -123,7 +125,8 @@ export function initIntegrations(app: App) {
   const api = (url: string, options?: FetchOptions) => app.api(url, options);
   let data: IntegrationData = { enabled: false, source: "managed", editable: true, accounts: [], rules: [], inbound: [], plugins: [] };
   let initialInbound = "[]";
-  let loaded = false, loading = false, saving = false, clearEnv = false;
+  let loaded = false, saving = false, clearEnv = false;
+  let editEpoch = 0, saveEpoch = 0;
   let accountDraft: IntegrationAccount | null = null;
   let pluginUploadSource = "", pluginUploadName = "";
 
@@ -132,6 +135,21 @@ export function initIntegrations(app: App) {
   const showPanelError = (error: unknown) => { panelError.textContent = clean(error); panelError.hidden = false; };
   const hidePanelError = () => { panelError.hidden = true; };
   const showStatus = (value: string) => { statusText.textContent = value; };
+  // The newest read owns the spinner; a stale answer cannot hide a newer load.
+  let busyToken = 0;
+  const startBusy = () => {
+    const token = ++busyToken;
+    refreshButton?.setAttribute("aria-busy", "true");
+    if (refreshButton) refreshButton.disabled = true;
+    integrationBody.setAttribute("aria-busy", "true");
+    return token;
+  };
+  const endBusy = (token: number) => {
+    if (token !== busyToken) return;
+    refreshButton?.removeAttribute("aria-busy");
+    if (refreshButton) refreshButton.disabled = false;
+    integrationBody.removeAttribute("aria-busy");
+  };
   const showAccountError = (error: unknown) => { accountError.textContent = clean(error); accountError.hidden = false; };
   const hideAccountError = () => { accountError.hidden = true; };
   const showPluginError = (error: unknown) => { pluginError.textContent = clean(error); pluginError.hidden = false; };
@@ -314,23 +332,45 @@ export function initIntegrations(app: App) {
     applyEditableState();
   }
 
-  async function load(force = false) {
-    if (loading || loaded && !force) return;
-    loading = true;
+  let readChain: Promise<void> = Promise.resolve(), writeInFlight = false;
+  function load(force = false, timed = false): Promise<void> {
+    // A save owns the authoritative read; a click during it is covered by the post-save read.
+    if (saving) return Promise.resolve();
+    const run = readChain.then(() => readSnapshot(force, timed));
+    readChain = run.catch(() => undefined);
+    return run;
+  }
+  async function readSnapshot(force: boolean, timed: boolean) {
+    if (loaded && !force) return;
+    const token = startBusy(), started = performance.now(), edits = editEpoch, saves = saveEpoch, first = !loaded;
+    // A read that starts during a save only sees pre-save data, even if it settles later.
+    const duringSave = writeInFlight;
+    const stale = () => duringSave || writeInFlight || edits !== editEpoch || saves !== saveEpoch;
     void rulesSection.ensure();
     void inboundSection.ensure();
     hidePanelError();
-    showStatus(text("integrationsLoading"));
+    if (first) showStatus(text("integrationsLoading"));
     try {
-      adopt(await api("/channeld/integration", { cache: "no-store" }));
+      const snapshot = await api("/channeld/integration", { cache: "no-store" });
+      // A slow answer lands as soon as it arrives; only a fast one waits out the spinner.
+      if (timed) await waitForRefresh(started);
+      // Never let an older snapshot overwrite edits or a save the user started meanwhile.
+      if (stale()) { if (first) showStatus(""); return; }
+      adopt(snapshot);
       renderAll();
       showStatus("");
     } catch (error) {
+      if (stale()) { if (first) showStatus(""); return; }
       showStatus("");
       showPanelError(error);
-    } finally { loading = false; }
+    } finally {
+      endBusy(token);
+    }
   }
-  app.loadIntegrations = () => { void load(true); };
+  app.loadIntegrations = () => { void load(true, true); };
+  // A form change during a load makes that snapshot stale.
+  panel.addEventListener("input", () => { editEpoch++; });
+  panel.addEventListener("change", () => { editEpoch++; });
 
   const setSaving = (busy: boolean) => {
     saving = busy;
@@ -658,9 +698,13 @@ export function initIntegrations(app: App) {
       catch (error) { return inboundSection.showMessage(errorText(error)); }
     }
     const inboundChanged = JSON.stringify(inbound) !== initialInbound;
+    saveEpoch++;
+    const stamp = saveEpoch;
     setSaving(true);
+    writeInFlight = true;
+    let saved: unknown = null, failed = false;
     try {
-      adopt(await api("/channeld/integration", {
+      saved = await api("/channeld/integration", {
         method: "PUT",
         body: JSON.stringify({
           enabled: enabledInput.checked,
@@ -668,12 +712,21 @@ export function initIntegrations(app: App) {
           rules,
           ...(inboundChanged ? { inbound } : {}),
         }),
-      }));
-      const enabled = data.enabled;
-      await load(true);
-      if (panelError.hidden) showStatus(text(enabled ? "integrationsSavedEnabled" : "integrationsSavedDisabled"));
-    } catch (error) { showPanelError(error); }
-    finally { setSaving(false); }
+      });
+    } catch (error) {
+      failed = true;
+      showPanelError(error);
+    } finally {
+      writeInFlight = false;
+      setSaving(false);
+    }
+    if (failed) return;
+    adopt(saved);
+    const enabled = data.enabled;
+    // Read after the save lock lifts: the queued read cannot be skipped by an older request.
+    await load(true);
+    // A newer save owns the status line now.
+    if (saveEpoch === stamp && panelError.hidden) showStatus(text(enabled ? "integrationsSavedEnabled" : "integrationsSavedDisabled"));
   }
 
   const openUpload = () => {
@@ -736,7 +789,7 @@ export function initIntegrations(app: App) {
   enabledInput.addEventListener("change", applyEnabledState);
   addAccountButton?.addEventListener("click", () => openAccount(null));
   uploadPluginButton?.addEventListener("click", openUpload);
-  $("#btnRefreshIntegrations")?.addEventListener("click", () => void load(true));
+  $("#btnRefreshIntegrations")?.addEventListener("click", () => void load(true, true));
   saveButton.addEventListener("click", () => void save());
   $("#btnCloseIntegrationAccount")?.addEventListener("click", closeAccount);
   $("#btnCancelIntegrationAccount")?.addEventListener("click", closeAccount);

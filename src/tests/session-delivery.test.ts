@@ -11,6 +11,7 @@ process.env.HOME = path.join(stateHome, "home");
 process.env.XDG_CONFIG_HOME = path.join(stateHome, "config");
 process.env.XDG_STATE_HOME = stateHome;
 process.env.CHAT_ROOM_STATE_DIR = path.join(stateHome, "rooms");
+process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
 const [{ acquireDeliveryLease, closeReceiverState, ownsDeliveryLease, releaseDeliveryLease, renewDeliveryLease }, queue] = await Promise.all([
   import("../state/receiver-state.ts"), import("../center/queue.ts"),
 ]);

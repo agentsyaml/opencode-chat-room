@@ -15,6 +15,7 @@ process.env.XDG_STATE_HOME = path.join(root, "state");
 process.env.CHAT_ROOM_STATE_DIR = path.join(root, "rooms");
 process.env.CHAT_ROOM_SERVER_HOST = "127.0.0.1";
 process.env.CHAT_ROOM_SERVER_PORT = String(50_000 + Math.floor(Math.random() * 10_000));
+process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
 const { prepareReceiptCandidate, observeReceiptContext: observeScoped, flushReceiptCandidates, receiptDestination } = await import("../agent/agent-receipts.ts");
 const state = await import("../state/receiver-state.ts");
 const prompt = "<notification>full private text</notification>";

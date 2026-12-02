@@ -128,13 +128,6 @@ function decorateCodeBlock(code: HTMLElement, app: App) {
   block.className = "code-block";
   head.className = "code-block-head";
   pre.replaceWith(block);
-  const language = (/language-(\S+)/.exec(code.className) || [])[1];
-  if (language) {
-    const label = document.createElement("span");
-    label.className = "code-language";
-    label.textContent = language.toLowerCase();
-    head.append(label);
-  }
   head.append(codeToolbar(code, pre, block, app));
   // The floating toolbar sits over the code's top-right corner. Hide it while a
   // pointer drag starts inside the code so pointerup selects code, not the toolbar.

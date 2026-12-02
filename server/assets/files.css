@@ -71,6 +71,9 @@
   font-size: 12px;
 }
 .files-summary { margin: 0 0 0 auto; color: var(--ink-3); font-size: 11.5px; line-height: 1.4; }
+/* A refresh spins the reload glyph in place, so the rows and the toolbar hold
+   their geometry while the request is in flight. */
+#btnRefreshFiles.is-refreshing svg { animation: spin .8s linear infinite; }
 
 .files-error { margin: 0 20px 8px; }
 .files-scroll {
@@ -227,4 +230,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   #filesDialog[open], .file-row { animation: none; }
+  #btnRefreshFiles.is-refreshing svg { animation: none; opacity: .7; }
 }

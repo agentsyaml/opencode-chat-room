@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add an opt-in `/system` console with a dedicated operator token. List group rooms, restore ownership to an existing human member, and record the reason in the operator audit.
+- Recover the server and bundled Channel D PostgreSQL connections on a later independent operation after a bridge timeout or disconnect. Do not replay a failed write, whose outcome may be unknown.
+- Spread automatic OpenCode notifications that do not name the receiving Agent over a default 0–2 seconds. Configure fixed delay and jitter independently in the plugin environment or client settings. Direct named mentions add no wait.
+- Keep existing rows in place during panel refreshes and show loading feedback for at least 150 ms before applying fast results. Confirm web messages in place instead of rebuilding the bubble, and preserve the reader's scroll position.
+- Reorder rooms locally by dragging, pressing Alt+Shift+Up/Down on a focused room, or tapping the move buttons on touch devices. The announcement panel no longer blocks Alt+Up/Down room switching.
 - When a server stops responding during session restore, show Retry and Settings after the 20-second request deadline instead of spinning indefinitely.
 - Upgrade to TypeScript 7. One root `tsconfig.json` now checks the web client, service worker, and server with the same strict settings. Web assets still build to their existing URLs.
 - Type the terminal client, Codex plugin, PostgreSQL workers, and release tooling. The terminal and workers still run from the same `.mjs` paths, and the compiled Codex plugin still supports Node 20.

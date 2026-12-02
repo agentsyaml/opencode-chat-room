@@ -10,6 +10,7 @@ test("administrator system messages from stored English history render in Chines
   expect(format('Alex renamed the room from "Movie night" to "Friday films"')).toBe("Alex 将房间名称从“Movie night”改为“Friday films”");
   expect(format("Alex updated the room description")).toBe("Alex 更新了房间描述");
   expect(format("Alex handed the room to Sam")).toBe("Alex 将房间移交给了 Sam");
+  expect(format("System operator handed the room to Sam")).toBe("System operator 将房间移交给了 Sam");
   expect(format("Alex joined the room")).toBe("Alex 加入了房间");
   expect(format("Alex left the room")).toBe("Alex 离开了房间");
   expect(format("Alex was removed from the room")).toBe("Alex 被移出了房间");

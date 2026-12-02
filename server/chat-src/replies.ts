@@ -43,17 +43,24 @@ function bindMessageActions(app: App) {
   const render = app.renderMessage;
   app.renderMessage = (message, live) => {
     const row = render(message, live);
-    if (message.senderId === "system" || message.pending || message.recalledAt) return row;
-    if (message.answerToMessageID) row.querySelector(".msg-meta")?.after(quoteButton(message, app));
-    const copy = row.querySelector<HTMLElement>("[data-copy-message]");
-    if (copy) {
-      const actions = document.createElement("div"), reply = document.createElement("button");
-      actions.className = "message-actions";
-      reply.type = "button"; reply.className = "message-reply"; reply.innerHTML = icon("arrow_reply", "message-reply-icon");
-      reply.setAttribute("aria-label", app.t("replyMessage")); reply.dataset.i18nAriaLabel = "replyMessage"; reply.dataset.replyMessage = message.id;
-      copy.before(actions); actions.append(copy, reply);
-    }
+    app.decorateRow?.(row, message);
     return row;
+  };
+  // Shared with a confirmed optimistic row, which is patched in place rather
+  // than re-rendered.
+  app.decorateRow = (row, message) => {
+    if (message.senderId === "system" || message.recalledAt) return;
+    const targetID = message.answerToMessageID ?? message.replyToMessageID;
+    // An optimistic reply shows its quote immediately; its actions need the id.
+    if (targetID && !row.querySelector(".reply-quote")) row.querySelector(".msg-meta")?.after(quoteButton(message, app, targetID));
+    if (message.pending) return;
+    const copy = row.querySelector<HTMLElement>("[data-copy-message]");
+    if (!copy) return;
+    const actions = document.createElement("div"), reply = document.createElement("button");
+    actions.className = "message-actions";
+    reply.type = "button"; reply.className = "message-reply"; reply.innerHTML = icon("arrow_reply", "message-reply-icon");
+    reply.setAttribute("aria-label", app.t("replyMessage")); reply.dataset.i18nAriaLabel = "replyMessage"; reply.dataset.replyMessage = message.id;
+    copy.before(actions); actions.append(copy, reply);
   };
   const list = $("#msgList");
   if (!list) return;
@@ -120,10 +127,10 @@ function senderName(message: Message | ReplyTarget, app: App) {
   return message.senderId || app.t("guest");
 }
 
-function quoteButton(message: Message, app: App) {
-  const button = document.createElement("button"), targetId = message.answerToMessageID;
-  const original = app.state.room?.messages.find((item) => item.id === targetId);
-  button.type = "button"; button.className = "reply-quote"; button.dataset.replyTargetId = targetId;
+function quoteButton(message: Message, app: App, targetID = message.answerToMessageID) {
+  const button = document.createElement("button");
+  const original = app.state.room?.messages.find((item) => item.id === targetID);
+  button.type = "button"; button.className = "reply-quote"; button.dataset.replyTargetId = targetID ?? "";
   button.setAttribute("aria-label", app.t("replyOpenOriginal")); button.dataset.i18nAriaLabel = "replyOpenOriginal";
   button.textContent = original ? (original.recalledAt ? app.t("replyOriginalRecalled") : `${senderName(original, app)} · ${excerpt(original.text)}`) : app.t("replyOpenOriginal");
   return button;

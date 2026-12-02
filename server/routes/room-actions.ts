@@ -145,7 +145,9 @@ export async function roomActionRoutes(req: Request, url: URL, serveWakeUrl: str
       touchActive(sessionID);
       const room = await readState((svc) => svc.getRoom(roomId));
       if (!result.duplicate) void wakeMentionedSessions(serveWakeUrl, roomId, room.name, text, sessionID, result.message);
-      return json(await roomPayload(room), 201);
+      // sentMessageID lets the web client confirm its optimistic bubble by exact
+      // id; the room payload keeps every field it always had.
+      return json({ ...await roomPayload(room), sentMessageID: result.message.id }, 201);
     }
     const result = await appendRoomMessage(roomId, sessionID, text, isQuestion === true, clientMessageID);
     if (result.status !== "ok") {
@@ -156,7 +158,7 @@ export async function roomActionRoutes(req: Request, url: URL, serveWakeUrl: str
     const room = await readState((svc) => svc.getRoom(roomId));
     // Immediate wake only when the message explicitly @-mentions members.
     if (!result.duplicate) void wakeMentionedSessions(serveWakeUrl, roomId, room.name, text, sessionID, result.message);
-    return json(await roomPayload(room), 201);
+    return json({ ...await roomPayload(room), sentMessageID: result.message.id }, 201);
   }
   return undefined;
 }

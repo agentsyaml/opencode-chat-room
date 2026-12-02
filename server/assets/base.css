@@ -237,7 +237,11 @@
   #announcementsDialog.is-pane .announcements-body, #remindersDialog.is-pane .reminders-body { padding: 0 14px 18px 18px; }
   .announcements-dialog .announcement-list { margin: 0; max-height: none; }
   .reminders-dialog .reminder-list { margin: 0; }
-  #announcementStatus { min-height: 1.4em; }
+  /* A fixed line box keeps the loading text from growing the centered dialog. */
+  #announcementStatus { position: relative; min-height: 1.4em; line-height: 1.4em; }
+  #announcementStatus.is-loading { padding-left: 1.3em; }
+  #announcementStatus.is-loading::before { content: ""; position: absolute; left: 0; top: .3em; width: .8em; height: .8em; box-sizing: border-box; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { #announcementStatus.is-loading::before { animation: none; opacity: .7; } }
 .announcement-list { list-style: none; padding: 0; margin: 10px 0; min-height: 120px; max-height: 150px; overflow: auto; }
   .announcement-list button { width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); text-align: left; font: inherit; overflow-wrap: anywhere; cursor: pointer; }
   .announcement-list button:hover, .announcement-list button[aria-current="true"] { background: var(--accent-soft); border-color: var(--line); }
@@ -276,7 +280,18 @@
   #reminderDialog .reminder-form .announcement-actions { margin-top: 2px; }
   .reminder-form .field { margin: 0 0 9px; }
   .reminder-form textarea { resize: vertical; min-height: clamp(110px, 16dvh, 190px); max-height: 30dvh; line-height: 1.6; }
-  #reminderStatus { min-height: 1.4em; }
+  /* A fixed line box keeps the loading text from moving the reminder list. */
+  #reminderStatus { min-height: 1.4em; line-height: 1.4em; }
+  /* Refresh buttons spin in place: the ring overlays the label, so no row or header box moves. */
+  #btnRefreshReminders, #btnRefreshQuestions, #btnRefreshIntegrations { position: relative; }
+  #btnRefreshReminders[aria-busy="true"], #btnRefreshQuestions[aria-busy="true"], #btnRefreshIntegrations[aria-busy="true"] { color: transparent; }
+  #btnRefreshReminders[aria-busy="true"]::before, #btnRefreshQuestions[aria-busy="true"]::before, #btnRefreshIntegrations[aria-busy="true"]::before {
+    content: ""; position: absolute; left: 50%; top: 50%; width: .85em; height: .85em; margin: -.425em 0 0 -.425em;
+    box-sizing: border-box; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #btnRefreshReminders[aria-busy="true"]::before, #btnRefreshQuestions[aria-busy="true"]::before, #btnRefreshIntegrations[aria-busy="true"]::before { animation: none; opacity: .7; }
+  }
   .reminder-list { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; min-height: 96px; }
   .reminder-list li { padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
   .reminder-list li.is-disabled { color: var(--ink-3); background: color-mix(in srgb, var(--surface) 70%, var(--line)); opacity: .62; }

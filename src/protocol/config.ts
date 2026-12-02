@@ -21,7 +21,12 @@ export type ClientSettings = {
   url: string;
   token: string;
   wakeServeUrl: string;
+  notificationDelayMs: number;
+  notificationJitterMs: number;
 };
+
+/** Upper bound shared by the config file and env validation. */
+export const NOTIFICATION_DELAY_MAX_MS = 60_000;
 
 // A shared, human-editable configuration file. Environment variables still
 // win over the file so a deployment can override one value without editing it.
@@ -49,6 +54,8 @@ export type RoomFileConfig = {
     delivery?: boolean;
     deliveryIntervalMs?: number;
     requestTimeoutMs?: number;
+    notificationDelayMs?: number;
+    notificationJitterMs?: number;
     codexBin?: string;
   };
   p2p?: {

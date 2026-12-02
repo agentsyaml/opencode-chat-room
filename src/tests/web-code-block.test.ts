@@ -23,6 +23,10 @@ const message = [
   "```notalang",
   'plain <tag> & "quoted"',
   "```",
+  "",
+  "```",
+  "no language fence",
+  "```",
 ].join("\n");
 const expectedJS = ["// greeting", 'const greet = "<hello> & \'world\'";', "if (greet) { console.log(greet, 42); }", longLine].join("\n");
 const expectedPlain = 'plain <tag> & "quoted"';
@@ -61,15 +65,32 @@ test.skipIf(!browserModule)("code blocks highlight, wrap, and copy without nativ
     }, { url: "/assets/chat/state.js", id: roomId });
     const blocks = page.locator(".msg-text .code-block");
     await blocks.first().waitFor();
-    expect(await blocks.count()).toBe(2);
+    expect(await blocks.count()).toBe(3);
     // The bundle loads lazily; wait for the enhancer instead of the first paint.
     await page.evaluate(async (modulePath: string) => (await import(modulePath)).whenShikiIdle(), "/assets/chat/shiki.js");
 
     const first = blocks.nth(0), second = blocks.nth(1);
-    const language = first.locator(".code-language"), secondLanguage = second.locator(".code-language");
-    expect((await language.textContent())?.trim()).toBe("js");
-    expect(await language.evaluate((node: Element) => getComputedStyle(node).opacity)).toBe("1");
-    expect((await secondLanguage.textContent())?.trim()).toBe("notalang");
+    // Language labels are gone; the highlighter keeps its own language metadata.
+    expect(await page.locator(".msg-text .code-language").count()).toBe(0);
+    // Every fence, with or without a language, keeps the compact baseline padding
+    // and starts its first line right below it: no reserved strip.
+    const spacing: { paddingTop: number; lineGap: number }[] = await blocks.evaluateAll((nodes: Element[]) => nodes.map((node) => {
+      const pre = node.querySelector<HTMLElement>("pre")!;
+      const walker = document.createTreeWalker(pre.querySelector("code")!, NodeFilter.SHOW_TEXT);
+      const text = walker.nextNode() as Text;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, Math.min(1, text.data.length));
+      return {
+        paddingTop: parseFloat(getComputedStyle(pre).paddingTop),
+        lineGap: range.getBoundingClientRect().top - pre.getBoundingClientRect().top,
+      };
+    }));
+    expect(spacing.map((item) => item.paddingTop)).toEqual([11, 11, 11]);
+    for (const item of spacing) {
+      expect(item.lineGap).toBeGreaterThanOrEqual(11);
+      expect(item.lineGap).toBeLessThan(18);
+    }
     const firstCode = first.locator("pre > code"), secondCode = second.locator("pre > code");
     const firstText = await firstCode.evaluate((node: HTMLElement) => node.textContent!);
     const secondText = await secondCode.evaluate((node: HTMLElement) => node.textContent!);
@@ -172,7 +193,21 @@ test.skipIf(!browserModule)("code blocks highlight, wrap, and copy without nativ
     await mobileBlock.scrollIntoViewIfNeeded();
     // Touch screens get the same persistent header instead of a hidden hover toolbar.
     expect(await mobileToolbar.evaluate((node: Element) => getComputedStyle(node).opacity)).toBe("1");
-    expect(await mobileBlock.locator(".code-language").textContent()).toBe("js");
+    expect(await mobile.locator(".msg-text .code-language").count()).toBe(0);
+    const mobileSpacing = await mobileBlock.evaluate((node: Element) => {
+      const pre = node.querySelector<HTMLElement>("pre")!;
+      const walker = document.createTreeWalker(pre.querySelector("code")!, NodeFilter.SHOW_TEXT);
+      const text = walker.nextNode() as Text;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, Math.min(1, text.data.length));
+      return {
+        paddingTop: parseFloat(getComputedStyle(pre).paddingTop),
+        lineGap: range.getBoundingClientRect().top - pre.getBoundingClientRect().top,
+      };
+    });
+    expect(mobileSpacing.paddingTop).toBe(11);
+    expect(mobileSpacing.lineGap).toBeLessThan(18);
     await mobile.screenshot({ path: path.join(artifactDir, "code-block-mobile-at-rest.png") });
     await mobileBlock.tap({ position: { x: 12, y: 20 } });
     expect(await mobileToolbar.evaluate((node: Element) => getComputedStyle(node).opacity)).toBe("1");

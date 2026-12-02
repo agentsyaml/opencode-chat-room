@@ -4,6 +4,7 @@ import { LS } from "./state.js";
 import { isRoomAdmin } from "./admin-badge.js";
 import { TITLE_MAX, buildTaskForm, createStepsEditor, fillAssignees, fillPeople, readPeople } from "./task-form.js";
 import { buildTaskRow } from "./task-row.js";
+import { waitForRefresh } from "./refresh-timing.js";
 import type { App, I18nElement } from "./app-types.js";
 
 type TaskStatus = "todo" | "doing" | "done";
@@ -149,6 +150,8 @@ export function initTasks(app: App) {
   const setBusy = (busy: boolean) => {
     loading = busy;
     dialog.setAttribute("aria-busy", String(busy));
+    // A same-room reload spins the reload glyph in place; nothing else moves.
+    refresh.classList.toggle("is-refreshing", busy);
     // A reload that finishes while an editor is open must not re-enable the
     // refresh control the editor has locked.
     refresh.disabled = busy || Boolean(editingId);
@@ -341,18 +344,23 @@ export function initTasks(app: App) {
     const roomId = room.id, request = ++generation;
     taskLimit = null;
     setBusy(true);
-    hideError();
+    // The rows stay put; a loading label only replaces an empty board.
     if (!items.length) summary.textContent = app.t("tasksLoading");
+    const started = performance.now();
     try {
       const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/tasks?sessionID=${encodeURIComponent(LS.sessionID)}`);
+      await waitForRefresh(started);
       if (request !== generation || !currentRoom(roomId)) return;
       failed = false;
+      // A retry clears an earlier error at the same moment the rows swap.
+      hideError();
       const payload = isRecord(result) ? result : {};
       items = (Array.isArray(payload.tasks) ? payload.tasks : []).filter(isTask);
       const limit = Number(payload.limit);
       taskLimit = Number.isInteger(limit) && limit > 0 ? limit : null;
       render();
     } catch {
+      await waitForRefresh(started);
       if (request !== generation || !currentRoom(roomId)) return;
       failed = true;
       showError("tasksLoadFailed");

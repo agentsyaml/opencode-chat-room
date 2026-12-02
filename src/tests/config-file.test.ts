@@ -121,6 +121,8 @@ client:
       url: "https://env.example",
       token: "env-token",
       wakeServeUrl: "https://env-wake.example",
+      notificationDelayMs: 0,
+      notificationJitterMs: 2000,
     });
     expect(resolveServerSettings(config, env)).toMatchObject({
       host: "env-host",
@@ -128,6 +130,37 @@ client:
       token: "env-token",
       wakeServeUrl: "https://env-wake.example",
     });
+  });
+
+  test("notification pacing comes from the file per field, then env, then defaults", () => {
+    const root = temp();
+    const file = write(root, "chatroom.json", JSON.stringify({
+      client: { notificationDelayMs: 500, notificationJitterMs: 1500 },
+    }));
+    const config = loadRoomConfig({ ...envFor(root), CHAT_ROOM_CONFIG: file }, root);
+    expect(resolveClientSettings(config, envFor(root))).toMatchObject({ notificationDelayMs: 500, notificationJitterMs: 1500 });
+    expect(resolveClientSettings(config, { ...envFor(root), CHAT_ROOM_NOTIFICATION_DELAY_MS: "0" }))
+      .toMatchObject({ notificationDelayMs: 0, notificationJitterMs: 1500 });
+    expect(resolveClientSettings(config, { ...envFor(root), CHAT_ROOM_NOTIFICATION_JITTER_MS: "0" }))
+      .toMatchObject({ notificationDelayMs: 500, notificationJitterMs: 0 });
+    expect(resolveClientSettings(null, envFor(root))).toMatchObject({ notificationDelayMs: 0, notificationJitterMs: 2000 });
+  });
+
+  test("server resolution ignores plugin-only notification env values", () => {
+    const root = temp();
+    expect(() => resolveServerSettings(null, { ...envFor(root), CHAT_ROOM_NOTIFICATION_DELAY_MS: "not-a-number" })).not.toThrow();
+    expect(() => resolveServerSettings(null, { ...envFor(root), CHAT_ROOM_NOTIFICATION_JITTER_MS: "-5" })).not.toThrow();
+  });
+
+  test("invalid notification pacing values are rejected without echoing them", () => {
+    const root = temp();
+    for (const value of ["-1", "1.5", "60001", "abc"]) {
+      expect(() => resolveClientSettings(null, { ...envFor(root), CHAT_ROOM_NOTIFICATION_JITTER_MS: value }))
+        .toThrow("CHAT_ROOM_NOTIFICATION_JITTER_MS must be an integer from 0 to 60000");
+    }
+    const file = write(root, "chatroom.json", JSON.stringify({ client: { notificationDelayMs: 60001 } }));
+    expect(() => loadRoomConfig({ ...envFor(root), CHAT_ROOM_CONFIG: file }, root))
+      .toThrow("client.notificationDelayMs must be an integer from 0 to 60000");
   });
 
   test("channeld is opt-in and a config path enables it unless explicitly disabled", () => {

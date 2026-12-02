@@ -37,13 +37,14 @@ test.skipIf(!browserModule)("Alt+/ opens the shortcut sheet and no control tags 
     expect(await page.locator("#shortcutsHeading").textContent()).toBe("Keyboard shortcuts");
     const rows: string[][] = await page.locator("#shortcutsDialog .keys-list li").evaluateAll((items: Element[]) =>
       items.map((item) => Array.from(item.querySelectorAll("kbd")).map((key) => key.textContent ?? "")));
-    expect(rows.length).toBe(9);
+    expect(rows.length).toBe(10);
     expect(rows).toContainEqual(["Enter"]);
     expect(rows).toContainEqual(["Shift", "Enter"]);
     expect(rows).toContainEqual(["↑", "↓", "Enter"]);
     expect(rows).toContainEqual([modifier, "Space", "Ctrl", "P"]);
     expect(rows).toContainEqual([modifier, "↑", "↓"]);
     expect(rows).toContainEqual([modifier, "1–9"]);
+    expect(rows).toContainEqual([modifier, "Shift", "↑", "↓"]);
     expect(rows).toContainEqual([modifier, "Home", "End"]);
     expect(rows).toContainEqual(["PageUp", "PageDown"]);
     expect(rows).toContainEqual(["Esc"]);
@@ -58,6 +59,7 @@ test.skipIf(!browserModule)("Alt+/ opens the shortcut sheet and no control tags 
     expect(Math.abs(labelBox.x + labelBox.width - (rowBox.x + rowBox.width))).toBeLessThanOrEqual(1);
     const sheet = await page.locator("#shortcutsDialog").textContent();
     expect(sheet).toContain("Switch to the previous or next room");
+    expect(sheet).toContain("Move the focused room up or down");
     expect(sheet).toContain("Scroll messages while typing");
     expect(sheet).not.toContain("Tab");
     expect(sheet).not.toContain("activates");

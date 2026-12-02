@@ -1,6 +1,7 @@
 import { LS, LOADED_MESSAGE_LIMIT } from "./state.js";
 import { autoMentionDraft, installEditor } from "./editor.js";
 import { copyTextToClipboard, renderMarkdown } from "./markdown.js";
+import { waitForRefresh } from "./refresh-timing.js";
 import type { App, Message } from "./app-types.js";
 
 // installEditor() defines these on the element it wraps.
@@ -34,8 +35,12 @@ export function initQuestions(app: App) {
     submitting = new Set<string>(),
     unsupported = new Set<string>();
   const itemsFor = (roomId?: string) => (roomId ? pending.get(roomId) : undefined) || [];
-  let request = 0;
-  const panel = $("#questionPanel")!, trigger = $("#btnQuestions")!, list = $("#questionList")!, status = $("#questionStatus")!;
+  let request = 0, timedLoads = 0, busyToken = 0;
+  const panel = $("#questionPanel")!, trigger = $("#btnQuestions")!, list = $("#questionList")!, status = $("#questionStatus")!, refresh = $<HTMLButtonElement>("#btnRefreshQuestions")!;
+  // The newest refresh owns the button spinner, so a stale answer cannot hide a newer load.
+  const startBusy = () => { const token = ++busyToken; refresh.setAttribute("aria-busy", "true"); list.setAttribute("aria-busy", "true"); return token; };
+  const endBusy = (token: number) => { if (token !== busyToken) return; refresh.removeAttribute("aria-busy"); list.removeAttribute("aria-busy"); };
+  const clearBusy = () => { busyToken++; refresh.removeAttribute("aria-busy"); list.removeAttribute("aria-busy"); };
   // Undefined until the server list for this room has loaded; callers must not
   // treat that as "no open questions".
   app.unansweredQuestionIds = (roomId = app.state.room?.id) => roomId && pending.has(roomId)
@@ -186,42 +191,50 @@ export function initQuestions(app: App) {
     return autoMentionDraft(only.name);
   }
 
-  async function load(roomId = app.state.room?.id) {
+  async function load(roomId = app.state.room?.id, timed = false) {
     if (!roomId) return;
-    const id = ++request;
-    if (unsupported.has(roomId)) {
-      const member = await roomMembership(roomId);
-      if (id !== request || app.state.room?.id !== roomId) return;
-      if (member === false) await app.removeJoinedRoom(roomId, { reason: true });
-      else if (member === true) showUnavailable();
-      else showFailed();
-      return;
-    }
-    if (app.state.room?.id === roomId && !pending.has(roomId)) {
-      app.setText(status, "questionsLoading");
-      status.hidden = false;
-    }
+    const id = ++request, started = performance.now();
+    let token = 0;
+    if (timed) { timedLoads++; token = startBusy(); }
     try {
-      const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/questions`) as { questions?: Question[] };
-      if (id !== request || app.state.room?.id !== roomId || !Array.isArray(result.questions)) return;
-      pending.set(roomId, result.questions);
-      status.dataset.error = "false";
-      // render() skips identical lists, so the empty state must survive that early return.
-      status.hidden = result.questions.length > 0;
-      render(roomId);
-    } catch (error) {
-      if (id !== request || app.state.room?.id !== roomId) return;
-      if (statusOf(error) === 404) {
+      if (unsupported.has(roomId)) {
         const member = await roomMembership(roomId);
         if (id !== request || app.state.room?.id !== roomId) return;
         if (member === false) await app.removeJoinedRoom(roomId, { reason: true });
-        else if (member === true) { unsupported.add(roomId); showUnavailable(); }
+        else if (member === true) showUnavailable();
         else showFailed();
         return;
       }
-      if (statusOf(error) === 401) app.openChatSettings();
-      showFailed();
-      render(roomId);
+      if (app.state.room?.id === roomId && !pending.has(roomId)) {
+        app.setText(status, "questionsLoading");
+        status.hidden = false;
+      }
+      try {
+        const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/questions`) as { questions?: Question[] };
+        // Keep the loading line up long enough to read, then repaint the list once.
+        if (timed) await waitForRefresh(started);
+        if (id !== request || app.state.room?.id !== roomId || !Array.isArray(result.questions)) return;
+        pending.set(roomId, result.questions);
+        status.dataset.error = "false";
+        // render() skips identical lists, so the empty state must survive that early return.
+        status.hidden = result.questions.length > 0;
+        render(roomId);
+      } catch (error) {
+        if (id !== request || app.state.room?.id !== roomId) return;
+        if (statusOf(error) === 404) {
+          const member = await roomMembership(roomId);
+          if (id !== request || app.state.room?.id !== roomId) return;
+          if (member === false) await app.removeJoinedRoom(roomId, { reason: true });
+          else if (member === true) { unsupported.add(roomId); showUnavailable(); }
+          else showFailed();
+          return;
+        }
+        if (statusOf(error) === 401) app.openChatSettings();
+        showFailed();
+        render(roomId);
+      }
+    } finally {
+      if (timed) { timedLoads--; endBusy(token); }
     }
   }
 
@@ -306,11 +319,11 @@ export function initQuestions(app: App) {
     panel.hidden = !open;
     trigger.setAttribute("aria-expanded", String(open));
     if (open) {
-      void load();
+      void load(app.state.room?.id, true);
       $("#questionHeading")!.focus();
     }
   });
-  $("#btnRefreshQuestions")!.addEventListener("click", () => void load());
+  $("#btnRefreshQuestions")!.addEventListener("click", () => void load(app.state.room?.id, true));
   list.addEventListener("click", (event) => {
     event.stopPropagation();
     const target = event.target instanceof Element ? event.target : null;
@@ -324,6 +337,7 @@ export function initQuestions(app: App) {
   const closePanels = app.closePanels;
   app.closePanels = () => {
     closePanels();
+    clearBusy();
     panel.hidden = true;
     trigger.setAttribute("aria-expanded", "false");
   };
@@ -336,6 +350,7 @@ export function initQuestions(app: App) {
   const activateRoom = app.activateRoom;
   app.activateRoom = (roomId, preserveRoomListGeneration = false) => {
     activateRoom(roomId, preserveRoomListGeneration);
+    clearBusy();
     // Error and too-long banners belong to the room that produced them.
     delete status.dataset.error;
     delete status.dataset.tooLong;
@@ -348,5 +363,6 @@ export function initQuestions(app: App) {
     applyLocale();
     if (app.state.room) render(app.state.room.id);
   };
-  setInterval(() => { if (app.state.room && !panel.hidden) void load(); }, 5000);
+  // A passive tick never competes with a user refresh that is already loading.
+  setInterval(() => { if (app.state.room && !panel.hidden && !timedLoads) void load(); }, 5000);
 }

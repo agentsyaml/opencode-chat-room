@@ -34,7 +34,7 @@ export async function renderOffice(kind, blob, body, options = {}) {
   window.__officeCalls.push({ kind, size: blob.size, width: body.clientWidth, progress: typeof options.onProgress === "function" });
   if (window.__officeMode === "fail") throw new Error("mock parse failure");
   options.onProgress?.({ page: 1 });
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await new Promise((resolve) => setTimeout(resolve, window.__officeDelay ?? 200));
   const node = document.createElement("div");
   node.className = "mock-office-doc";
   node.dataset.kind = kind;
@@ -268,16 +268,35 @@ test.skipIf(!browserModule)("Office previews and full screen work for every read
       const calls = ((window as any).__officeCalls || []).filter((call: any) => call.kind === "pptx");
       return { count: calls.length, width: calls.at(-1).width as number };
     });
+    // The deck on screen stays while the wider one is laid out, so the pane never blanks.
+    await page.evaluate(() => { (window as any).__officeDelay = 500; });
     await toggleFullscreen();
-    await page.waitForFunction((count: number) => {
-      const calls = ((window as any).__officeCalls || []).filter((call: any) => call.kind === "pptx");
-      return calls.length > count;
-    }, panePptx.count);
+    await page.waitForTimeout(250);
+    const reflow = await page.evaluate(() => {
+      const decks = Array.from(document.querySelectorAll<HTMLElement>("#docPreviewBody .mock-office-doc"));
+      return {
+        calls: ((window as any).__officeCalls || []).filter((call: any) => call.kind === "pptx").length,
+        visible: decks.filter((deck) => getComputedStyle(deck).visibility === "visible").length,
+        text: document.querySelector("#docPreviewBody")!.textContent || "",
+      };
+    });
+    expect(reflow.calls).toBeGreaterThan(panePptx.count);
+    expect(reflow.visible).toBe(1);
+    expect(reflow.text).toContain("Rendered PPTX");
+    // Two hosts exist while staging; one remains once the wider deck swaps in.
+    await page.waitForFunction(() => document.querySelectorAll("#docPreviewBody > .office-preview").length === 1);
     const fullPptx = await page.evaluate(() => {
       const calls = ((window as any).__officeCalls || []).filter((call: any) => call.kind === "pptx");
       return { count: calls.length, width: calls.at(-1).width as number };
     });
     expect(fullPptx.width).toBeGreaterThan(panePptx.width + 100);
+    // The swap leaves one visible deck, and the hidden staging host is gone.
+    const swapped = await page.evaluate(() => {
+      const decks = Array.from(document.querySelectorAll<HTMLElement>("#docPreviewBody .mock-office-doc"));
+      return { total: decks.length, visible: decks.filter((deck) => getComputedStyle(deck).visibility === "visible").length };
+    });
+    expect(swapped).toEqual({ total: 1, visible: 1 });
+    await page.evaluate(() => { delete (window as any).__officeDelay; });
     await leaveFullscreen();
     await closePreview();
 

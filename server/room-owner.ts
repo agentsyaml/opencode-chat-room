@@ -5,6 +5,23 @@ export { isOwnerEntry, isRoomAdmin, isUser } from "../src/state/roles.ts";
 
 export type OwnerEntry = { name?: string | null; protocol?: string | null; host?: string | null; receiverOwnerID?: string | null; membershipID?: string | null };
 
+// One handoff mutation shared by owner edits and the operator API: bind the new
+// owner, clear the successor, and drop the new owner's redundant admin entries.
+export function applyOwnerTransfer(room: Room, target: { name: string; membershipID?: string | null }): void {
+  room.ownerId = target.name;
+  if (target.membershipID) room.ownerMembershipID = target.membershipID; else delete room.ownerMembershipID;
+  delete room.successorId;
+  delete room.successorMembershipID;
+  if (room.adminIds) {
+    const remaining = room.adminIds.filter((name) => name !== target.name);
+    if (remaining.length) room.adminIds = remaining; else delete room.adminIds;
+  }
+  if (target.membershipID && room.adminMembershipIDs?.length) {
+    const remaining = room.adminMembershipIDs.filter((id) => id !== target.membershipID);
+    if (remaining.length) room.adminMembershipIDs = remaining; else delete room.adminMembershipIDs;
+  }
+}
+
 function humans(room: Room, registry: Record<string, OwnerEntry>): OwnerEntry[] {
   const joined = new Map([...room.participants.values()].map((member) => [member.name, member]));
   return Object.values(registry)

@@ -6,7 +6,7 @@ import { hasAdminCapability } from "./admin-auth.ts";
 import { roomPayload } from "./room-payload.ts";
 import { clearPendingAdmission } from "../src/center/queue.ts";
 import { removeRoomResources } from "../src/rooms/resources.ts";
-import { isOwnerEntry, isRoomAdmin, isUser } from "./room-owner.ts";
+import { applyOwnerTransfer, isOwnerEntry, isRoomAdmin, isUser } from "./room-owner.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const mutate = <T>(fn: (service: RoomService, registry: import("../src/state/store.ts").Registry) => T) => writeState(fn);
@@ -178,18 +178,7 @@ export async function roomManagement(req: Request, url: URL): Promise<Response |
         const target = Object.values(registry[roomId] ?? {}).find((entry) => entry.name === nextOwner && isUser(entry));
         if (!target) return { status: 409 as const, error: "the new owner must be a person in this room" };
         changes.push(`${actor.name} handed the room to ${nextOwner}`);
-        room.ownerId = nextOwner;
-        if (target.membershipID) room.ownerMembershipID = target.membershipID; else delete room.ownerMembershipID;
-        delete room.successorId;
-        delete room.successorMembershipID;
-        if (room.adminIds) {
-          const remaining = room.adminIds.filter((name) => name !== nextOwner);
-          if (remaining.length) room.adminIds = remaining; else delete room.adminIds;
-        }
-        if (target.membershipID && room.adminMembershipIDs?.length) {
-          const remaining = room.adminMembershipIDs.filter((id) => id !== target.membershipID);
-          if (remaining.length) room.adminMembershipIDs = remaining; else delete room.adminMembershipIDs;
-        }
+        applyOwnerTransfer(room, target);
       }
       if (changes.length) svc.addEvent(roomId, changes.join("; "));
       return { room };

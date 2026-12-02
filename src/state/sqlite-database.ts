@@ -85,9 +85,13 @@ async function initializePostgres(connectionString: string): Promise<StateDataba
     db.exec("SELECT pg_advisory_lock(hashtext('chat-room-schema'))");
     try {
       await initializeSchema(db);
-    } finally {
-      db.exec("SELECT pg_advisory_unlock(hashtext('chat-room-schema'))");
+    } catch (error) {
+      // Closing this session releases the session-scoped lock; reopening it
+      // just to unlock would mask the primary failure.
+      db.close();
+      throw error;
     }
+    db.exec("SELECT pg_advisory_unlock(hashtext('chat-room-schema'))");
     // Legacy rooms.json/registry.json migration is SQLite-only. The migrate
     // command copies an existing SQLite state database into PostgreSQL.
     return db;

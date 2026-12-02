@@ -172,7 +172,7 @@ export function startServer(options: StartServerOptions = {}): { close(): void }
   const output = options.output ?? process.stdout;
   const env = options.env ?? process.env;
   const cfg: CenterConfig = centerConfig(env);
-  const { delivery: deliveryEnabled, codexBin } = resolveCodexConfig(env);
+  const { delivery: deliveryEnabled, codexBin, notificationDelayMs, notificationJitterMs } = resolveCodexConfig(env);
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const deliveries = new Map<string, { stop(): void }>();
 
@@ -182,7 +182,15 @@ export function startServer(options: StartServerOptions = {}): { close(): void }
 
   const ensureDelivery = (threadID: string | undefined): void => {
     if (!deliveryEnabled || !threadID || deliveries.has(threadID)) return;
-    deliveries.set(threadID, startDelivery({ cfg, threadID, log, spawnFn: options.spawnFn, bin: codexBin }));
+    deliveries.set(threadID, startDelivery({
+      cfg,
+      threadID,
+      log,
+      spawnFn: options.spawnFn,
+      bin: codexBin,
+      delayMs: notificationDelayMs,
+      jitterMs: notificationJitterMs,
+    }));
   };
 
   const callRoom = async (args: RoomArgs, threadID: string | undefined): Promise<string> => {

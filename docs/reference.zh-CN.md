@@ -185,6 +185,14 @@ bunx --bun @alexsun-top/opencode-chat-room@0.8.5 cli
 中心服务器使用团队共享令牌，不提供逐用户授权或私密私聊：任何持有令牌的人都能读取消息、管理房间、移除成员和删除房间；服务器及其 SQLite 数据库也能读取私聊内容。移除成员前会要求确认；删除房间也会要求确认，并永久删除房间消息和历史记录，无法恢复。
 
 <a id="channel-d-outbound"></a>
+### 系统管理员控制台
+
+`/system` 默认关闭。在服务器上运行 `node -p "require('node:crypto').randomBytes(32).toString('base64url')"` 生成专用令牌，将其写入服务端私有环境变量 `CHAT_ROOM_OPERATOR_TOKEN`（Compose 部署写入 `.env`），然后重启服务。令牌须为 43–128 个 base64url 字符，且不能与 `CHAT_ROOM_SERVER_TOKEN` 相同。使用 HTTPS 或可信的本机回环连接打开 `/system`，在页面输入令牌，不要发到聊天里或放在网址中。浏览器只在控制台解锁期间把令牌保留在内存中。
+
+控制台列出群房间，可将房主恢复给已加入的人类成员。核对房间和成员后，填写原因并确认。房间只收到房主变更通知；原因仅出现在管理员审计中。控制台不能读取聊天或删除房间。该令牌授权服务端操作，不验证个人身份。
+
+Channel D 的平台集成界面仍由 `CHATROOM_ALLOW_ADMIN` 单独控制。启用它时，只能把共享服务器令牌交给可信任在服务器上运行代码的操作者：上传的适配器会以服务端用户身份运行。独立的 HTTP 令牌不能隔离服务端适配器。
+
 ### Channel D（adapter 进程）
 
 Channel D 把选定的房间消息转发到外部端点。平台 adapter 是顶层 `plugins/` 目录下的单文件：飞书 adapter 为 `plugins/feishu/dist/feishu-adapter.ts`，由带类型的源码拼接生成、不经过打包器，保留真实 TypeScript 类型；作为 GitHub Release 资产发布，不随根包分发，由 Node 直接运行，支持原生图片/文件出站和可选的飞书群入站通知。带类型源码在 `plugins/feishu/src`，Telegram 源码在 `plugins/telegram/src/telegram-adapter.ts`。从 Release 下载资产后在“平台集成”上传。核心只带一个 mock adapter 作为示例，并通过账号的 `adapter.command` 启动任意 adapter。
@@ -352,6 +360,7 @@ export CHAT_ROOM_SERVER_TOKEN=secret   # 仅当服务器设置了 token 时
 | `CHAT_ROOM_CONFIG` | 全部 | 显式指定配置文件路径；文件必须存在 | 自动查找第一个 `chatroom.*` |
 | `CHAT_ROOM_SERVER_URL` | 客户端 | 中心服务器地址；设置后即进入中心模式 | 未设置（单机模式） |
 | `CHAT_ROOM_SERVER_TOKEN` | 双端 | 中心服务器的 Bearer 认证令牌（可选） | 无（开放） |
+| `CHAT_ROOM_OPERATOR_TOKEN` | 服务器 | `/system` 专用 Bearer 令牌，不得与共享服务器令牌相同 | 关闭 |
 | `CHAT_ROOM_CHANNELD` | 服务器 | 设为 `1` 或 `true` 时启用 Channel D；覆盖 `server.channeld.enabled` | 关闭 |
 | `CHAT_ROOM_CHANNELD_CONFIG` | 服务器 | Channel D 的 YAML/JSON 配置路径；启用时必填 | 未设置 |
 | `CHATROOM_ALLOW_ADMIN` | 服务器 | 设为 `true` 时开放“设置 → 平台集成”及集成管理 API | 关闭 |
@@ -377,6 +386,15 @@ export CHAT_ROOM_SERVER_TOKEN=secret   # 仅当服务器设置了 token 时
 `CHAT_ROOM_STORAGE=s3` 时，缺少任一必填 S3 变量都会阻止启动，并在错误中指明变量名；服务器开始监听前会检查配置的存储桶。为 `local` 时所有 S3 变量都会被忽略。`CHAT_ROOM_MAX_ROOM_TASKS` 无效时同样会阻止启动。凭证值不会写入日志。
 
 ## 通知机制
+
+OpenCode 插件会对没有直接点名接收 Agent 的自动通知增加等待。本仓库的独立 Codex 插件源码也支持同样的设置；发布 OpenCode 主包不会更新已安装的 Codex 插件。以下两项可在**插件进程**的环境变量，或它读取的 `chatroom.json`、JSONC、YAML 配置文件中设置：
+
+| 环境变量 | 配置字段 | 默认值 |
+| --- | --- | ---: |
+| `CHAT_ROOM_NOTIFICATION_DELAY_MS` | `client.notificationDelayMs` | `0` |
+| `CHAT_ROOM_NOTIFICATION_JITTER_MS` | `client.notificationJitterMs` | `2000` |
+
+每项独立按环境变量、配置文件、默认值的顺序取值，接受 0 至 60,000 的整数毫秒数。实际等待为固定值加上从 0 到随机上限抽取的值，两项都设为 0 即关闭。直接点名不额外等待；`@all` 和 `@所有人` 仍有等待。此设置只改变通知时机，不改变接收资格、消息顺序或已读回执条件。显式工具轮询及 dsh 在工具返回后注入上下文不受影响。
 
 - **单机模式**：V1 向已注册会话的服务发送异步 prompt；V2 轮询共享本地状态，并通过持久会话 API steer 通知。只有宿主接受通知后才推进水位。
 - **中心模式**：会话拉取 inbox（`GET /inbox?sessionID=…`），并通过宿主 API steer `<notification>`。消息按房间分组；V1 异步接受或 V2 成功接收后，才推进该房间的投递水位。

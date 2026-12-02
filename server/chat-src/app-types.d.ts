@@ -61,6 +61,8 @@ export interface Message {
   recalledAt?: number;
   recalledBy?: string;
   pending?: boolean;
+  clientMessageID?: string;
+  replyToMessageID?: string;
   ids?: string[];
   ready?: boolean;
   canConvert?: boolean;
@@ -310,7 +312,10 @@ export interface App {
   updateSendState?: () => void;
   renderMessages: (live?: boolean, tailLimit?: number) => { skipped: number };
   rerenderMessages: () => { skipped: number };
+  settlePendingEcho?: (messages: Message[]) => void;
+  settleSentMessage?: (messages: Message[], sentID: string, clientMessageID: string) => void;
   renderMessage: (message: Message, live?: boolean) => HTMLElement;
+  decorateRow?: (row: HTMLElement, message: Message) => void;
   messageTime: (timestamp: number) => string;
   discardFailedMessage: (roomId: string, failedId: string) => void;
   retryFailedMessage: (roomId: string, failedId: string) => Promise<void>;

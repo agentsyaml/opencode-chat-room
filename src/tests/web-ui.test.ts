@@ -418,6 +418,17 @@ test.skipIf(!browserModule)("local browser covers room, GFM, and moderation flow
     await bobMember.locator(".admin-badge").waitFor();
     expect(await bobMember.locator(".admin-badge").textContent()).toBe("Admin");
     expect(await bobMember.locator(".admin-agent-badge").count()).toBe(0);
+    expect(await alice.evaluate(async (url: string) => {
+      const { app } = await import(url);
+      const badge = document.querySelector('#memberList li[data-member-name="Bob"] .admin-badge');
+      const action = document.querySelector<HTMLButtonElement>('#memberList li[data-member-name="Bob"] button');
+      action?.focus();
+      const intact = () => Boolean(badge?.isConnected && action?.isConnected && document.activeElement === action);
+      app.renderMembers();
+      const during = intact();
+      await app.loadManageableMembers();
+      return { during, after: intact() };
+    }, "/assets/chat/state.js")).toEqual({ during: true, after: true });
     await alice.locator("#btnMembers").click();
     await bob.locator("#btnMembers").click();
     await bob.locator("#memberList").getByRole("button", { name: "Remove" }).waitFor();

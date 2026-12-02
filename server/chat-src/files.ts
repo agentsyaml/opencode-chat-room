@@ -6,6 +6,7 @@ import { icon } from "./icons.js";
 import { docPreviewFormat, isDocPreviewResource, OFFICE_KINDS, TEXT_PREVIEW_LIMIT } from "./resource-format.js";
 import { createCopyButton, copyResourceText } from "./copy-action.js";
 import { closeOnBackdrop } from "./panels.js";
+import { waitForRefresh } from "./refresh-timing.js";
 
 const PAGE_SIZE = 500;
 const UNKNOWN_UPLOADER = "__unknown_uploader__";
@@ -275,12 +276,14 @@ export function initFiles(app: App) {
     closePreview();
     rebuildUploaders();
     const visible = visibleItems();
-    list.textContent = "";
+    const fragment = document.createDocumentFragment();
     visible.forEach((resource, index) => {
       const row = buildRow(resource);
       row.style.setProperty("--file-i", String(Math.min(index, 9)));
-      list.append(row);
+      fragment.append(row);
     });
+    // One atomic commit: a refresh swaps the whole list in a single reflow.
+    list.replaceChildren(fragment);
     empty.hidden = visible.length > 0;
     if (!visible.length) app.setText(empty, items.length ? "filesEmptyFiltered" : "filesEmpty");
     more.hidden = items.length >= total;
@@ -292,25 +295,21 @@ export function initFiles(app: App) {
     loading = busy;
     dialog.setAttribute("aria-busy", String(busy));
     const refresh = $<HTMLButtonElement>("#btnRefreshFiles");
-    if (refresh) refresh.disabled = busy;
+    // A same-room refresh spins the reload glyph in place; nothing else moves.
+    if (refresh) { refresh.disabled = busy; refresh.classList.toggle("is-refreshing", busy); }
     more.disabled = busy;
   };
 
   const load = async (reset: boolean) => {
     const room = app.state.room;
     if (!room || loading) return;
-    if (reset) {
-      generation++;
-      items = [];
-      total = 0;
-      hiddenState();
-      closePreview();
-      list.textContent = "";
-      hideError();
-    }
+    if (reset) generation++;
     const request = generation;
     setBusy(true);
+    // A same-room refresh keeps the rows, preview and scroll position in place;
+    // only the spinner moves until the new set lands in one commit.
     if (!items.length) summary.textContent = app.t("filesLoading");
+    const started = performance.now();
     try {
       const offset = reset ? 0 : items.length;
       const lastItem = items.at(-1);
@@ -318,22 +317,28 @@ export function initFiles(app: App) {
       const page = await app.api(`/rooms/${encodeURIComponent(room.id)}/resources?limit=${PAGE_SIZE}&offset=${offset}${before}`, {
         headers: { "x-session-id": LS.sessionID },
       });
+      await waitForRefresh(started);
       if (request !== generation || app.state.room?.id !== room.id) return;
       const payload = isRecord(page) ? page : {};
-      const seen = new Set(items.map((item) => item.id));
+      const next = reset ? [] : items;
+      const seen = new Set(next.map((item) => item.id));
       for (const value of Array.isArray(payload.resources) ? payload.resources : []) {
         const resource = readResource(value);
         if (!resource || seen.has(resource.id)) continue;
         seen.add(resource.id);
-        items.push(resource);
+        next.push(resource);
       }
+      items = next;
       total = Number(payload.total) || items.length;
+      // A retry clears an earlier error at the same moment the rows swap.
+      hideError();
       render();
     } catch {
-      if (request !== generation) return;
+      await waitForRefresh(started);
+      if (request !== generation || app.state.room?.id !== room.id) return;
       showError("filesLoadFailed");
-      summary.textContent = "";
-      empty.hidden = true;
+      // Keep the visible rows instead of blanking the browser behind an error.
+      if (!items.length) { summary.textContent = ""; empty.hidden = true; }
     } finally {
       if (request === generation) setBusy(false);
     }
@@ -391,7 +396,7 @@ export function initFiles(app: App) {
     roomName.textContent = app.state.room.name ? ` · ${app.state.room.name}` : "";
     show();
     heading.focus();
-    Promise.resolve(app.loadManageableMembers?.()).then(() => { if (dialog.open && items.length) render(); });
+    void app.loadManageableMembers?.();
     void load(true);
   };
   app.openFilesDialog = open;

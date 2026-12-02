@@ -224,7 +224,7 @@ export async function readInboxPage(file: string, sessionID: string, roomFilter:
   return db.transaction(() => {
   const take = Math.min(200, Math.max(1, limit));
   const members = db.query("SELECT room_id,last_queued_ts FROM registry WHERE session_id=? AND (? IS NULL OR room_id=?)").all(sessionID, roomFilter, roomFilter) as Array<{ room_id: string; last_queued_ts: number | null }>;
-  const rows = db.query(`SELECT m.id,m.room_id,m.sender_id,m.sender_session_id,m.text,m.created_at,m.is_question,m.answer_to,m.answered_by,r.name AS room_name,r.kind AS room_kind,q.text AS answer_question_text
+  const rows = db.query(`SELECT m.id,m.room_id,m.sender_id,m.sender_session_id,m.text,m.created_at,m.is_question,m.answer_to,m.answered_by,m.client_msg_id,r.name AS room_name,r.kind AS room_kind,q.text AS answer_question_text
     FROM messages m JOIN registry g ON g.room_id=m.room_id JOIN rooms r ON r.id=m.room_id LEFT JOIN messages q ON q.room_id=m.room_id AND q.id=m.answer_to AND q.is_question=1 AND q.recalled_at IS NULL
     WHERE g.session_id=? AND (? IS NULL OR m.room_id=?) AND m.recalled_at IS NULL AND
     m.created_at > coalesce(?,CASE WHEN ? THEN max(coalesce(g.last_read_ts,0),coalesce(g.last_queued_ts,0)) ELSE coalesce(g.last_read_ts,0) END) AND
@@ -234,7 +234,12 @@ export async function readInboxPage(file: string, sessionID: string, roomFilter:
   const hasMore = rows.length > take;
   const items = rows.slice(0, take).map((row) => {
     const message = rowMessage(row);
-    return { ...message, ...(row.answer_question_text !== null ? { answerQuestionExcerpt: questionExcerpt(String(row.answer_question_text)) } : {}), roomName: String(row.room_name), roomKind: (row.room_kind === "direct" ? "direct" : "group") as "direct" | "group" };
+    // The browser's incremental room poll includes the caller's own echo; only
+    // there does the sender get its retry key back, so it can confirm the
+    // optimistic row by exact id. History, wake and plugin reads stay unchanged.
+    const echo = afterTs !== undefined && !excludeSelf && row.sender_session_id === sessionID
+      && row.client_msg_id !== null && row.client_msg_id !== undefined ? { clientMessageID: String(row.client_msg_id) } : {};
+    return { ...message, ...echo, ...(row.answer_question_text !== null ? { answerQuestionExcerpt: questionExcerpt(String(row.answer_question_text)) } : {}), roomName: String(row.room_name), roomKind: (row.room_kind === "direct" ? "direct" : "group") as "direct" | "group" };
   });
   const queuedTs = Object.fromEntries(members.map((member) => [member.room_id, member.last_queued_ts ?? 0]));
     const versionRows = db.query("SELECT coalesce(v.version,0) AS version FROM registry g LEFT JOIN room_recall_versions v ON v.room_id=g.room_id WHERE g.session_id=? AND (? IS NULL OR g.room_id=?)")

@@ -40,6 +40,7 @@ let port: MessagePort | undefined;
 let readyFlag: Int32Array | undefined;
 let statementTimeout = 4_500;
 let connected = false;
+let lost: Error | undefined;
 let draining = false;
 let closing = false;
 const queue: Request[] = [];
@@ -73,16 +74,42 @@ function signalReady(): void {
 }
 
 function reply(request: Request, payload: Record<string, unknown>): void {
-  port?.postMessage({ id: request.id, ...payload });
+  try { port?.postMessage({ id: request.id, ...payload }); } catch { /* port already retired */ }
   const flag = new Int32Array(request.signal);
   Atomics.store(flag, 0, 1);
   Atomics.notify(flag, 0);
 }
 
+function markLost(error: unknown): Error {
+  if (!lost) lost = error instanceof Error ? error : new Error(String(error));
+  connected = false;
+  return lost;
+}
+
+// Session-level failures (backend termination, server shutdown, socket error)
+// leave the client unusable. Ordinary statement errors such as 57014 keep it.
+function unusable(error: unknown): boolean {
+  if (lost) return true;
+  const source = (error ?? {}) as { severity?: unknown; code?: unknown };
+  if (source.severity === "FATAL" || source.severity === "PANIC") return true;
+  // SQLSTATE class 08 is a connection exception, not a statement failure.
+  return typeof source.code === "string" && source.code.startsWith("08");
+}
+
+// pg emits "error" on the client when the socket dies without an active query
+// (idle connection). Without this listener the event is uncaught and the worker
+// dies, which used to take the whole server process with it.
+function clientLost(error: unknown): void {
+  if (closing) return;
+  markLost(error);
+  if (queue.length && !draining) void drain();
+}
+
 async function handle(request: Request): Promise<void> {
   const db = client;
-  if (!db) {
-    return reply(request, { ok: false, error: { message: "PostgreSQL worker is not connected" } });
+  if (!db || lost) {
+    const error = lost ?? new Error("PostgreSQL worker is not connected");
+    return reply(request, { ok: false, error: serialize(error), broken: true });
   }
   try {
     const text = translate(request.sql);
@@ -100,7 +127,9 @@ async function handle(request: Request): Promise<void> {
     // keep the API shape without pretending to know an insert id.
     return reply(request, { ok: true, changes: last?.rowCount ?? 0, lastInsertRowid: 0 });
   } catch (error) {
-    return reply(request, { ok: false, error: serialize(error) });
+    if (!unusable(error)) return reply(request, { ok: false, error: serialize(error) });
+    markLost(error);
+    return reply(request, { ok: false, error: serialize(error), broken: true });
   }
 }
 
@@ -130,7 +159,9 @@ function handlePortMessage(message: PortMessage): void {
     return;
   }
   queue.push(message);
-  if (connected && !draining) void drain();
+  // After a loss the queue is still served, but every reply is marked broken so
+  // the main thread reopens immediately instead of waiting for its timeout.
+  if (!draining && (connected || lost)) void drain();
 }
 
 async function startup(connectionString: string, ready: SharedArrayBuffer, timeout: number): Promise<void> {
@@ -142,6 +173,10 @@ async function startup(connectionString: string, ready: SharedArrayBuffer, timeo
       application_name: "chat-room-channeld",
       statement_timeout: statementTimeout,
     });
+    db.on("error", clientLost);
+    // pg normally emits "error" before "end"; "end" alone still means the
+    // connection is gone, and the first failure keeps its message.
+    db.on("end", () => clientLost(new Error("PostgreSQL connection ended")));
     client = db;
     await db.connect();
     connected = true;

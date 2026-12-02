@@ -9,6 +9,7 @@ import type {
   RoomFileConfig,
   ServerSettings,
 } from "../protocol/config.ts";
+import { NOTIFICATION_DELAY_MAX_MS } from "../protocol/config.ts";
 
 export type { ChannelDSettings, ClientSettings, RoomFileConfig, ServerSettings };
 
@@ -86,6 +87,8 @@ function parseClient(value: unknown): RoomFileConfig["client"] {
   if (requestTimeoutMs !== undefined && requestTimeoutMs < 1000) {
     throw new Error("chatroom config: client.requestTimeoutMs must be at least 1000");
   }
+  const notificationDelayMs = delayMs(raw.notificationDelayMs, "client.notificationDelayMs");
+  const notificationJitterMs = delayMs(raw.notificationJitterMs, "client.notificationJitterMs");
   return {
     url: optionalString(raw.url, "client.url"),
     token: optionalString(raw.token, "client.token"),
@@ -94,8 +97,18 @@ function parseClient(value: unknown): RoomFileConfig["client"] {
     delivery: optionalBoolean(raw.delivery, "client.delivery"),
     deliveryIntervalMs,
     requestTimeoutMs,
+    notificationDelayMs,
+    notificationJitterMs,
     codexBin: optionalString(raw.codexBin, "client.codexBin"),
   };
+}
+
+function delayMs(value: unknown, where: string): number | undefined {
+  const ms = optionalNumber(value, where);
+  if (ms !== undefined && (!Number.isInteger(ms) || ms < 0 || ms > NOTIFICATION_DELAY_MAX_MS)) {
+    throw new Error(`chatroom config: ${where} must be an integer from 0 to ${NOTIFICATION_DELAY_MAX_MS}`);
+  }
+  return ms;
 }
 
 function parsePeers(value: unknown): RoomFileConfig["p2p"] {
@@ -271,11 +284,23 @@ export function resolveServerSettings(file: RoomFileConfig | null, env: NodeJS.P
   };
 }
 
+function notificationMsEnv(env: NodeJS.ProcessEnv, key: string): number | undefined {
+  const raw = envValue(env, key)?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value > NOTIFICATION_DELAY_MAX_MS) {
+    throw new Error(`${key} must be an integer from 0 to ${NOTIFICATION_DELAY_MAX_MS}`);
+  }
+  return value;
+}
+
 /** Environment overrides the file; client.url/token fall back to top-level. */
 export function resolveClientSettings(file: RoomFileConfig | null, env: NodeJS.ProcessEnv = process.env): ClientSettings {
   return {
     url: envValue(env, "CHAT_ROOM_SERVER_URL") ?? file?.client?.url ?? file?.url ?? "",
     token: envValue(env, "CHAT_ROOM_SERVER_TOKEN") ?? file?.client?.token ?? file?.token ?? "",
     wakeServeUrl: envValue(env, "CHAT_ROOM_WAKE_SERVE_URL") ?? file?.client?.wakeServeUrl ?? file?.server?.wakeServeUrl ?? "",
+    notificationDelayMs: notificationMsEnv(env, "CHAT_ROOM_NOTIFICATION_DELAY_MS") ?? file?.client?.notificationDelayMs ?? 0,
+    notificationJitterMs: notificationMsEnv(env, "CHAT_ROOM_NOTIFICATION_JITTER_MS") ?? file?.client?.notificationJitterMs ?? 2000,
   };
 }

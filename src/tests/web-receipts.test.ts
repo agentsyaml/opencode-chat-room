@@ -118,9 +118,13 @@ test.skipIf(!browserModule)("room activity and per-message receipts stay identit
     await page.locator("#readerPanel").waitFor({ state: "hidden" });
     // Once every other member has read the note, the count becomes a check mark.
     const twinB = members.find((member: any) => member.sessionID === "twin-b");
-    for (const reader of [twinB, agent]) {
-      await api(origin, `/rooms/${roomId}/receipts`, "POST", { sessionID: reader.sessionID, membershipID: reader.membershipID, messageIDs: [ownMessageID, ownCodeMessageID], evidence: "displayed", ...(reader.sessionID === "agent-twin" ? { receiverOwnerID } : {}) });
-    }
+    await api(origin, `/rooms/${roomId}/receipts`, "POST", { sessionID: twinB.sessionID, membershipID: twinB.membershipID, messageIDs: [ownMessageID, ownCodeMessageID], evidence: "displayed" });
+    await refreshReceiptView(page, origin, roomId, ownMessageID);
+    await refreshReceiptView(page, origin, roomId, ownCodeMessageID);
+    // The eligible Agent is still unread, so the badge stays numeric.
+    expect(await ownReceiptButton.textContent()).toBe("2");
+    expect(await ownReceiptButton.getAttribute("data-reader-state")).toBe("read");
+    await api(origin, `/rooms/${roomId}/receipts`, "POST", { sessionID: agent.sessionID, membershipID: agent.membershipID, messageIDs: [ownMessageID, ownCodeMessageID], evidence: "displayed", receiverOwnerID });
     await refreshReceiptView(page, origin, roomId, ownMessageID);
     await refreshReceiptView(page, origin, roomId, ownCodeMessageID);
     await page.waitForFunction((id: string) => document.querySelector(`[data-msg-id="${id}"] .message-readers`)?.getAttribute("data-reader-state") === "all", ownMessageID);
@@ -227,7 +231,9 @@ test.skipIf(!browserModule)("room activity and per-message receipts stay identit
     expect(receiptLayout.gap).toBeGreaterThanOrEqual(0);
     expect(receiptLayout.gap).toBeLessThan(12);
     expect(receiptLayout.overlap).toBeGreaterThan(0);
-    expect(receiptLayout.label).toContain("Read by");
+    // The incoming author is excluded from "everyone", so this may be the
+    // all-read check once every other member's receipt has arrived.
+    expect(["Read by", "Everyone has read"].some((text) => receiptLayout.label?.includes(text))).toBe(true);
     await page.evaluate(async (url: string) => (await import(url)).app.setLocale("zh-CN"), "/assets/chat/state.js");
     const copyButton = page.locator(`[data-msg-id="${targetMessageID}"] .message-copy`);
     expect(await copyButton.locator(".message-copy-icon").count()).toBe(1);

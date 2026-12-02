@@ -505,7 +505,10 @@ export function initEvents(app: EventsApp) {
       // Same switch as a rail row click on a joined room, in the order the rail renders.
       const joined = (app.state.availableRooms || []).filter((room) => app.state.rooms.has(room.id));
       const index = joined.findIndex((room) => room.id === app.state.room?.id);
-      if (event.defaultPrevented || joined.length < 2 || index < 0 || document.querySelector("dialog[open]")) return;
+      // The read-only announcements list must not eat room switching; editors,
+      // confirmations, and prompts still do.
+      const blocking = Array.from(document.querySelectorAll("dialog[open]")).some((dialog) => dialog.id !== "announcementsDialog");
+      if (event.defaultPrevented || joined.length < 2 || index < 0 || blocking) return;
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
       const nextRoom = joined[(index + step + joined.length) % joined.length];

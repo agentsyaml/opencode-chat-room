@@ -54,10 +54,45 @@ test.skipIf(!browserModule)("windowed history paginates upward, caches locally, 
     expect(await page.locator("#roomIdShort").textContent()).toBe(room.id.slice(0, 8));
     // Scrolling to the top pages older history in without teleporting the viewport. The
     // reader reaches the top with real input, which is what ends following the bottom.
+    // The page answers fast, yet the loading pill must stay for the minimum and must
+    // not move the rows it covers.
+    await page.route("**/history?**", async (route: any) => { await new Promise((resolve) => setTimeout(resolve, 20)); return route.continue(); });
+    await page.evaluate(() => {
+      const list = document.querySelector<HTMLElement>("#msgList")!;
+      const target = Array.from(list.querySelectorAll<HTMLElement>("[data-msg-id]"))[3];
+      const probe: any = { id: target?.dataset.msgId ?? "", first: 0, gone: 0, top: 0, bottom: 0, anchorHeight: -1, position: "" };
+      (window as any).__historyProbe = probe;
+      const rowTop = () => {
+        const row = probe.id ? document.querySelector<HTMLElement>(`#msgList [data-msg-id="${CSS.escape(probe.id)}"]`) : null;
+        return row?.getBoundingClientRect().top ?? 0;
+      };
+      new MutationObserver(() => {
+        const pill = document.querySelector("#msgList .history-loading");
+        const anchor = document.querySelector<HTMLElement>("#msgList .history-anchor");
+        if (pill && !probe.first) {
+          probe.first = performance.now();
+          probe.top = rowTop();
+          probe.anchorHeight = anchor?.getBoundingClientRect().height ?? -1;
+          probe.position = anchor ? getComputedStyle(anchor).position : "";
+        }
+        if (!pill && probe.first && !probe.gone) {
+          probe.gone = performance.now();
+          probe.bottom = rowTop();
+        }
+      }).observe(list, { childList: true, subtree: true });
+    });
     const threadBox = await page.locator("#thread").boundingBox();
     await page.mouse.move(threadBox!.x + threadBox!.width / 2, threadBox!.y + threadBox!.height / 2);
     await page.mouse.wheel(0, -20000);
     await page.waitForFunction(() => document.querySelectorAll("#msgList [data-msg-id]").length > 100);
+    await page.waitForFunction(() => ((window as any).__historyProbe?.gone ?? 0) > 0);
+    const probe = await page.evaluate(() => (window as any).__historyProbe);
+    expect(probe.first).toBeGreaterThan(0);
+    expect(probe.gone - probe.first).toBeGreaterThanOrEqual(140);
+    expect(probe.anchorHeight).toBe(0);
+    expect(probe.position).toBe("sticky");
+    expect(Math.abs(probe.bottom - probe.top)).toBeLessThanOrEqual(1);
+    await page.unroute("**/history?**");
     const after = await page.evaluate(() => { const t = document.querySelector<HTMLElement>("#thread")!; return { scrollTop: t.scrollTop, rows: document.querySelectorAll("#msgList [data-msg-id]").length }; });
     expect(after.scrollTop).toBeGreaterThan(0);
     expect(after.rows).toBeGreaterThan(100);

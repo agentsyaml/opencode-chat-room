@@ -4,7 +4,8 @@ import { formatRoomPreview, setRoomPreview } from "./system-messages.js";
 import { watchRoom } from "./room-watcher.js";
 import { cacheRoomSoon, deleteCachedRoom, loadCachedRooms } from "./message-cache.js";
 import type { App, Member, Room, RoomEntry } from "./app-types.js";
-import { renderRoomOptions } from "./room-list.js";
+import { renderRoomOptions, consumeRoomListRefresh, setRoomListBusy } from "./room-list.js";
+import { waitForRefresh } from "./refresh-timing.js";
 import { initPanels } from "./panels.js";
 
 type Composer = HTMLTextAreaElement & { draftValue: string };
@@ -344,13 +345,18 @@ export function initRooms(app: App) {
 
   app.refreshRoomList = (automatic = false) => {
     if (automatic && autoRefresh?.generation === roomListGeneration) return autoRefresh.promise;
-    const generation = invalidateRoomList(), promise = loadRoomList(generation);
+    const explicit = !automatic && consumeRoomListRefresh();
+    const generation = invalidateRoomList(), promise = loadRoomList(generation, explicit);
     if (automatic) { autoRefresh = { generation, promise }; const clear = () => { if (autoRefresh?.promise === promise) autoRefresh = undefined; }; void promise.then(clear, clear); }
     return promise;
   };
 
-  async function loadRoomList(generation: number) {
+  async function loadRoomList(generation: number, explicit = false) {
     const empty = $("#roomListEmpty"), chatEmpty = $("#roomListChatEmpty");
+    // An explicit refresh keeps the old rows under a steady busy state for 150ms,
+    // even when the server answers faster. Errors skip the wait.
+    const startedAt = explicit ? performance.now() : 0;
+    if (explicit) setRoomListBusy(true);
     try {
       const rooms = await app.api(`/rooms?sessionID=${encodeURIComponent(LS.sessionID)}`) as Room[];
       if (generation !== roomListGeneration) return;
@@ -361,6 +367,8 @@ export function initRooms(app: App) {
         syncCachedRooms(rooms, app);
         await app.discoverDirectRooms(rooms, generation);
       }
+      if (generation !== roomListGeneration) return;
+      if (explicit) await waitForRefresh(startedAt);
       if (generation !== roomListGeneration) return;
       app.renderRoomOptions($("#roomList"), rooms);
       app.renderRoomOptions($("#roomListChat"), rooms);
@@ -384,6 +392,8 @@ export function initRooms(app: App) {
         app.state.restorePending = new Set([...app.state.joinedIds, LS.roomId].filter((id): id is string => Boolean(id)));
         app.startRoomWatcher();
       }
+    } finally {
+      if (explicit) setRoomListBusy(false);
     }
   }
 

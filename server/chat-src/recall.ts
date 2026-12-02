@@ -50,10 +50,16 @@ export function initRecall(app: App) {
 
   app.renderMessage = (message, live) => {
     const row = base(message, live);
-    if (message.recalledAt) return renderTombstone(row, message, app, false);
-    if (!app.canRecallMessage(message)) return row;
+    // Decoration already ran inside the inner render wrapper; a recalled message
+    // gets no actions and is replaced by the tombstone here.
+    return message.recalledAt ? renderTombstone(row, message, app, false) : row;
+  };
+  // A confirmed optimistic row is decorated in place instead of re-rendered.
+  const decorate = app.decorateRow;
+  app.decorateRow = (row, message) => {
+    decorate?.(row, message);
+    if (!app.canRecallMessage(message)) return;
     row.querySelector(".message-actions")?.append(recallButton(message, app));
-    return row;
   };
 
   const msgList = $("#msgList");

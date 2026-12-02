@@ -90,19 +90,6 @@
 .code-block.is-wrapped pre { overflow-x: hidden; }
 .code-block.is-wrapped pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.code-language {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ink-3);
-  font: 600 10.5px/1.5 var(--font-mono);
-  letter-spacing: .07em;
-  text-transform: uppercase;
-}
-
-.code-block:hover .code-language { color: var(--ink-2); }
-
 .code-toolbar {
   display: flex;
   flex: none;

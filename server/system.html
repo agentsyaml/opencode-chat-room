@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Server administration · OC Chat</title>
+<link rel="stylesheet" href="/system/operator.css">
+<script type="module" src="/system/operator.js"></script>
+</head>
+<body>
+<div class="shell">
+  <header class="operator-top">
+    <div class="operator-brand">
+      <span class="operator-mark" aria-hidden="true">OC</span>
+      <div>
+        <p class="eyebrow">Server administration</p>
+        <h1 id="pageHeading" tabindex="-1">Room ownership</h1>
+      </div>
+    </div>
+    <button id="btnLock" class="btn ghost small" type="button" hidden>Lock</button>
+  </header>
+
+  <main>
+    <section id="gateView" class="gate" aria-labelledby="gateHeading">
+      <form id="gateForm" class="card gate-card" novalidate>
+        <h2 id="gateHeading" tabindex="-1">Open server administration</h2>
+        <p class="lead">Review room owners and recover ownership when the current owner cannot hand over the room. This page is separate from room owners, room administrators, and the management agent.</p>
+        <label class="field" for="tokenInput">
+          <span class="label">Server access key</span>
+        </label>
+        <input id="tokenInput" class="input" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="tokenHint">
+        <p id="tokenHint" class="hint">Kept in this tab only. Reloading asks again.</p>
+        <p id="gateError" class="error" role="alert" hidden></p>
+        <p id="gateStatus" class="hint" role="status" aria-live="polite" hidden></p>
+        <button id="btnUnlock" class="btn primary" type="submit">Continue</button>
+      </form>
+    </section>
+
+    <section id="roomsView" hidden aria-labelledby="roomsHeading">
+      <div class="section-head">
+        <div>
+          <h2 id="roomsHeading" tabindex="-1">Rooms</h2>
+          <p class="hint">Select a room to review its owner and recent ownership changes.</p>
+        </div>
+        <button id="btnRefresh" class="btn ghost small" type="button">Refresh rooms</button>
+      </div>
+      <div class="status-slot" id="roomsStatusSlot"><p id="roomsStatus" class="hint" role="status" aria-live="polite" hidden></p></div>
+      <p id="roomsError" class="error" role="alert" hidden></p>
+      <ul id="roomList" class="room-list" aria-busy="false"></ul>
+      <p id="roomsEmpty" class="hint" hidden>No rooms are available on this server.</p>
+    </section>
+
+    <section id="detailView" hidden aria-labelledby="detailHeading">
+      <button id="btnBack" class="btn ghost small back" type="button">Back to rooms</button>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Room</p>
+          <h2 id="detailHeading" tabindex="-1"></h2>
+          <p id="detailMeta" class="hint"></p>
+        </div>
+      </div>
+      <p id="detailStatus" class="hint" role="status" aria-live="polite" hidden></p>
+      <p id="detailError" class="error" role="alert" hidden></p>
+
+      <form id="recoverForm" class="card" novalidate hidden>
+        <h3>Recover ownership</h3>
+        <p class="lead">Use this when the current owner cannot hand over the room. The new owner must already be in the room. The current owner loses control immediately; messages, files, and settings stay as they are.</p>
+        <fieldset id="candidateField" class="candidates">
+          <legend class="label">New owner</legend>
+          <div id="candidateList" class="candidate-list"></div>
+          <p id="candidateEmpty" class="hint" hidden>No other people are in this room, so nobody can take ownership.</p>
+        </fieldset>
+        <label class="field" for="reasonInput">
+          <span class="label">Reason for recovery</span>
+        </label>
+        <textarea id="reasonInput" class="input" rows="3" maxlength="200" aria-describedby="reasonHint"></textarea>
+        <p id="reasonHint" class="hint">Stored in the server audit log. Room members only see that ownership changed. <span id="reasonCount">0</span>/200</p>
+        <p id="recoverError" class="error" role="alert" hidden></p>
+        <button id="btnReview" class="btn primary" type="submit">Review recovery</button>
+      </form>
+
+      <section class="audit" aria-labelledby="auditHeading">
+        <h3 id="auditHeading">Recent ownership changes</h3>
+        <ul id="auditList" class="audit-list"></ul>
+        <p id="auditEmpty" class="hint" hidden>No ownership changes recorded.</p>
+      </section>
+    </section>
+  </main>
+</div>
+
+<dialog id="confirmDialog" class="confirm" aria-labelledby="confirmHeading" aria-describedby="confirmBody">
+  <h2 id="confirmHeading" tabindex="-1">Confirm ownership recovery</h2>
+  <div id="confirmBody">
+    <p>Room <strong id="confirmRoom"></strong></p>
+    <p>Current owner: <strong id="confirmFrom"></strong></p>
+    <p>New owner: <strong id="confirmTo"></strong></p>
+    <p class="hint">Reason: <span id="confirmReason"></span></p>
+    <p class="warning">The current owner loses control immediately. This cannot be undone from this page.</p>
+  </div>
+  <div class="dialog-actions">
+    <button id="btnCancelConfirm" class="btn ghost" type="button">Cancel</button>
+    <button id="btnConfirm" class="btn primary" type="button">Confirm recovery</button>
+  </div>
+</dialog>
+</body>
+</html>

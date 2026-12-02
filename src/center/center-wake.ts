@@ -14,12 +14,47 @@ import {
   prunePendingAdmission,
   rejectPendingAdmission,
   type PendingAdmission,
+  type QueueItem,
 } from "./queue.ts";
 import { markQueued, request, type CenterOpts } from "./center-client.ts";
 import { pushItemsToSession, serializeSessionPush, type InboxItem } from "./center-inbox.ts";
+import { forgetNotificationWait, markNotificationAttempt, notificationPacing, scheduleNotificationRetry } from "./notification-delay.ts";
 import { sendAsyncNotification, sendQueue, type QueueTransport } from "./queue-transport.ts";
 
 const checking = new WeakSet<QueueTransport>();
+// One-session wake retries that arrived while a sweep was in flight. Each keeps
+// its own eligible set, so a retry for one recipient never widens another's.
+const wakeRetries = new WeakMap<QueueTransport, Set<string>>();
+const wakeRetryKeys = new WeakMap<QueueTransport, string>();
+let wakeRetryKeySeq = 0;
+
+function wakeRetryKey(transport: QueueTransport): string {
+  const key = wakeRetryKeys.get(transport) ?? `center-wake:${wakeRetryKeySeq++}`;
+  wakeRetryKeys.set(transport, key);
+  return key;
+}
+
+function wakeSessionRetry(
+  opts: CenterOpts, transport: QueueTransport, serveUrl: string, sessionID: string,
+): Promise<void> {
+  if (checking.has(transport)) {
+    const ids = wakeRetries.get(transport) ?? new Set<string>();
+    ids.add(sessionID);
+    wakeRetries.set(transport, ids);
+    return Promise.resolve();
+  }
+  return wakeSessions(opts, transport, serveUrl, new Set([sessionID]));
+}
+
+function scheduleWakeDrain(opts: CenterOpts, transport: QueueTransport, serveUrl: string): void {
+  if (!wakeRetries.get(transport)?.size) return;
+  scheduleNotificationRetry(wakeRetryKey(transport), Date.now(), async () => {
+    const ids = wakeRetries.get(transport);
+    wakeRetries.delete(transport);
+    if (!ids) return;
+    for (const sessionID of ids) await wakeSessionRetry(opts, transport, serveUrl, sessionID);
+  });
+}
 
 async function wakeViaServe(
   serveUrl: string,
@@ -28,6 +63,7 @@ async function wakeViaServe(
   opts: CenterOpts,
   transport: QueueTransport,
   admission: PendingAdmission,
+  delta: readonly QueueItem[],
   roomName: string,
   expectedHost: string | undefined,
   expectedDirectory: string | undefined,
@@ -51,7 +87,7 @@ async function wakeViaServe(
   }>;
   const current = registry[sessionID];
   const cutoff = Math.max(current?.lastReadTs ?? 0, current?.lastQueuedTs ?? 0);
-  const fresh = prunePendingAdmission(sessionID, roomId, cutoff, (items) => {
+  const freshAdmission = prunePendingAdmission(sessionID, roomId, cutoff, (items) => {
     const { lines, capped } = formatNotificationLines(items);
     return { prompt: formatServeWakePrompt(roomName, roomId, lines), capped };
   });
@@ -59,11 +95,22 @@ async function wakeViaServe(
     (transport.protocol === "v2" && current.receiverOwnerID !== transport.receiverOwnerID) ||
     current.host !== expectedHost || current.directory !== expectedDirectory ||
     (current.roomKind ?? "group") !== expectedRoomKind ||
-    !fresh || fresh.id !== admission.id || admission.maxTs <= cutoff) {
+    !freshAdmission || freshAdmission.id !== admission.id || admission.maxTs <= cutoff) {
     rejectPendingAdmission(sessionID, roomId, admission.id);
     clearPendingAdmission(sessionID, roomId, Number.MAX_SAFE_INTEGER);
+    forgetNotificationWait(admission.id);
     return false;
   }
+  const deferred = notificationPacing(freshAdmission, delta, current.name, sessionID);
+  if (deferred && "deferAt" in deferred) {
+    // A busy wake sweep records this one-session retry and drains it after the
+    // sweep, so the pending admission keeps its deadline and eligible target.
+    scheduleNotificationRetry(`center-wake:${JSON.stringify([sessionID, roomId])}`, deferred.deferAt,
+      () => wakeSessionRetry(opts, transport, serveUrl, sessionID));
+    return false;
+  }
+  const flush = deferred?.flush === true;
+  markNotificationAttempt(admission.id);
   const target: QueueTransport = { serverUrl: serveUrl, directory: transport.directory, protocol: transport.protocol };
   const result = transport.protocol === "v1"
     ? await sendAsyncNotification(target, sessionID, admission.prompt)
@@ -71,11 +118,17 @@ async function wakeViaServe(
   if (result === "delivered") {
     void request(opts, "/active", "POST", { sessionID }).catch(() => {});
     markPendingAdmissionAdmitted(sessionID, roomId, admission.id);
+    forgetNotificationWait(admission.id);
     if (admission.maxTs > 0 && await markQueued(opts, roomId, sessionID, admission.maxTs)) {
       clearPendingAdmission(sessionID, roomId, admission.maxTs);
     }
+    if (flush) {
+      scheduleNotificationRetry(`center-wake:${JSON.stringify([sessionID, roomId])}`, Date.now(),
+        () => wakeSessionRetry(opts, transport, serveUrl, sessionID));
+    }
   } else if (result === "rejected") {
     rejectPendingAdmission(sessionID, roomId, admission.id);
+    forgetNotificationWait(admission.id);
   }
   return result === "delivered";
 }
@@ -149,7 +202,7 @@ export async function wakeSessions(
             const prompt = formatServeWakePrompt(items[0]!.roomName, roomId, lines);
             const maxTs = deliverable.reduce((max, item) => Math.max(max, item.createdAt), 0);
             const admission = getOrCreatePendingAdmission(sessionID, roomId, displayDelta, prompt, maxTs, capped);
-            await wakeViaServe(serveUrl, sessionID, roomId, opts, target, admission,
+            await wakeViaServe(serveUrl, sessionID, roomId, opts, target, admission, delta,
               items[0]!.roomName, entry.host, entry.directory, roomKind);
           });
         }
@@ -161,5 +214,6 @@ export async function wakeSessions(
     // The next wake sweep retries center failures.
   } finally {
     checking.delete(transport);
+    scheduleWakeDrain(opts, transport, serveUrl);
   }
 }

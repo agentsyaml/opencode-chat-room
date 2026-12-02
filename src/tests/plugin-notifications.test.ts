@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
 import type { QueueTransport } from "../center/queue-transport.ts";
 
-const envKeys = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CHAT_ROOM_STATE_DIR", "CHAT_ROOM_SERVER_URL", "CHAT_ROOM_SERVER_TOKEN", "CHAT_ROOM_WAKE_SERVE_URL"] as const;
+const envKeys = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CHAT_ROOM_STATE_DIR", "CHAT_ROOM_SERVER_URL", "CHAT_ROOM_SERVER_TOKEN", "CHAT_ROOM_WAKE_SERVE_URL", "CHAT_ROOM_NOTIFICATION_JITTER_MS"] as const;
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 for (const key of envKeys.slice(4)) delete process.env[key];
 const sandbox = mkdtempSync(path.join(tmpdir(), "chat-room-notifier-"));
@@ -12,6 +12,7 @@ process.env.HOME = `${sandbox}/home`;
 process.env.XDG_CONFIG_HOME = `${sandbox}/config`;
 process.env.XDG_STATE_HOME = `${sandbox}/state`;
 process.env.CHAT_ROOM_STATE_DIR = `${sandbox}/chat-room`;
+process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
 
 const [{ createNotifier }, store, queue, inbox] = await Promise.all([
   import("../runtime/plugin-notifications.ts"), import("../state/store.ts"), import("../center/queue.ts"), import("../center/center-inbox.ts"),

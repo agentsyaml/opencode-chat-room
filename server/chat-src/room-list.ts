@@ -1,15 +1,129 @@
 import { formatRoomPreview } from "./system-messages.js";
+import { iconNode } from "./icons.js";
 import type { App, Room } from "./app-types.js";
+
+const LIST_IDS = ["roomList", "roomListChat"] as const;
+let dragging: { roomId: string; joined: boolean } | null = null;
+let suppressClickUntil = 0;
+let explicitRefresh = false;
+let busyCount = 0;
+// Only an explicit reorder returns focus to a row; ordinary rerenders must leave the
+// caret in the composer instead of pinning it to the row a click landed on.
+let keepRowFocus = false;
+const clickGuarded = new WeakSet<Element>();
+
+// Capture runs before the refresh button's own click handler, which calls refreshRoomList.
+document.addEventListener("click", (event) => {
+  if (event.target instanceof Element && event.target.closest("#btnRefreshRooms")) explicitRefresh = true;
+}, true);
+
+// Escape cancels a drag natively; it must not also close the room drawer.
+document.addEventListener("keydown", (event) => {
+  if (dragging && event.key === "Escape") event.stopPropagation();
+}, true);
+
+export function consumeRoomListRefresh() {
+  const value = explicitRefresh;
+  explicitRefresh = false;
+  return value;
+}
+
+export function setRoomListBusy(active: boolean) {
+  busyCount = Math.max(0, busyCount + (active ? 1 : -1));
+  for (const id of LIST_IDS) {
+    const list = document.getElementById(id);
+    if (!list) continue;
+    if (busyCount) list.setAttribute("aria-busy", "true");
+    else list.removeAttribute("aria-busy");
+  }
+  document.getElementById("btnRefreshRooms")?.classList.toggle("is-refreshing", busyCount > 0);
+}
+
+const joinedRoomIds = (app: App, rooms: Room[]) =>
+  new Set(rooms.filter((room) => app.state.rooms.has(room.id) || room.joined).map((room) => room.id));
+
+// Joined rooms stay first; the saved order ranks each group, and rooms without a
+// saved rank keep their incoming order.
+function orderRooms(app: App, rooms: Room[]) {
+  const joined = joinedRoomIds(app, rooms);
+  const rank = new Map(app.LS.roomOrder.map((id, index) => [id, index]));
+  const position = new Map(rooms.map((room, index) => [room.id, index]));
+  return [...rooms].sort((left, right) =>
+    Number(joined.has(right.id)) - Number(joined.has(left.id)) ||
+    (rank.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(right.id) ?? Number.MAX_SAFE_INTEGER) ||
+    position.get(left.id)! - position.get(right.id)!);
+}
+
+function announce(name: string) {
+  let status = document.getElementById("roomOrderStatus");
+  if (!status) {
+    status = document.createElement("p");
+    status.id = "roomOrderStatus";
+    status.className = "room-order-status";
+    status.setAttribute("aria-live", "polite");
+    document.body.append(status);
+  }
+  status.textContent = name;
+}
+
+// Both lists show one order; the renderer keeps focus and scroll on its own.
+function rerender(app: App) {
+  for (const id of LIST_IDS) {
+    const list = document.getElementById(id);
+    if (list) app.renderRoomOptions(list, app.state.availableRooms || []);
+  }
+}
+
+function moveRoom(app: App, roomId: string, targetId: string) {
+  const ids = (app.state.availableRooms || []).map((room) => room.id);
+  const from = ids.indexOf(roomId), to = ids.indexOf(targetId);
+  if (from < 0 || to < 0 || from === to) return;
+  ids.splice(to, 0, ...ids.splice(from, 1));
+  app.LS.roomOrder = ids;
+  const room = (app.state.availableRooms || []).find((item) => item.id === roomId);
+  keepRowFocus = true;
+  try { rerender(app); } finally { keepRowFocus = false; }
+  if (room) announce(app.t("roomMoved", { name: room.name }));
+}
+
+function stepRoom(app: App, roomId: string, joined: boolean, step: number) {
+  const rooms = app.state.availableRooms || [], joinedIds = joinedRoomIds(app, rooms);
+  const group = rooms.filter((room) => joinedIds.has(room.id) === joined);
+  const index = group.findIndex((room) => room.id === roomId);
+  const target = group[index + step];
+  if (index < 0 || !target) return;
+  moveRoom(app, roomId, target.id);
+}
 
 // The room rows in the rail and the mobile drawer share one renderer.
 export function renderRoomOptions(app: App, list: Element | null, rooms: Room[]) {
     if (!list) return;
+    // Keep the scroll offset across frequent rerenders; focus returns only after a reorder.
+    const active = document.activeElement;
+    const focusedId = keepRowFocus && active && list.contains(active) ? active.closest("li")?.querySelector<HTMLElement>(".room-row")?.dataset.roomId : undefined;
+    const scrollTop = list.scrollTop;
+    if (!clickGuarded.has(list)) {
+      clickGuarded.add(list);
+      // A drag release can still emit a click that would join or close the drawer.
+      list.addEventListener("click", (event) => {
+        if (Date.now() >= suppressClickUntil) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }, true);
+    }
+    const ordered = orderRooms(app, rooms);
+    if (!document.getElementById("roomOrderStatus")) announce("");
+    if (rooms === app.state.availableRooms) rooms.splice(0, rooms.length, ...ordered);
+    const joinedIds = joinedRoomIds(app, rooms);
+    const group = (isJoined: boolean) => ordered.filter((room) => joinedIds.has(room.id) === isJoined);
+    const joinedGroup = group(true), otherGroup = group(false);
     list.textContent = "";
-    const ordered = [...rooms].sort((left, right) => Number(app.state.rooms.has(right.id) || right.joined) - Number(app.state.rooms.has(left.id) || left.joined));
     for (const room of ordered) {
       const row = document.createElement("li"), button = document.createElement("button");
       button.type = "button";
       button.dataset.roomId = room.id;
+      button.draggable = true;
+      button.setAttribute("aria-keyshortcuts", "Alt+Shift+ArrowUp Alt+Shift+ArrowDown");
       const entry = app.state.rooms.get(room.id);
       const joined = Boolean(entry || room.joined);
       const pending = !joined && Boolean(app.state.pendingJoinIds?.has(room.id));
@@ -47,6 +161,7 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
         button.append(badge);
       }
       button.addEventListener("click", () => {
+        if (Date.now() < suppressClickUntil) return;
         const name = app.state.myName || app.$<HTMLInputElement>("#inName")?.value.trim() || app.t("guest");
         // A protected room must ask before turning a click into a join request.
         if (!joined && approval && !pending && app.confirmAction) {
@@ -55,9 +170,63 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
         }
         void app.joinRoom(room.id, name);
       });
-      row.append(button);
+      // Drag only reorders inside one group, so joined rooms stay above the rest.
+      button.addEventListener("dragstart", (event) => {
+        dragging = { roomId: room.id, joined };
+        suppressClickUntil = Date.now() + 500;
+        event.dataTransfer?.setData("text/plain", room.id);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+        button.classList.add("dragging");
+      });
+      button.addEventListener("dragend", () => {
+        dragging = null;
+        suppressClickUntil = Date.now() + 250;
+        button.classList.remove("dragging");
+        for (const marked of list.querySelectorAll(".drop-target")) marked.classList.remove("drop-target");
+      });
+      button.addEventListener("dragover", (event) => {
+        if (!dragging || dragging.joined !== joined || dragging.roomId === room.id) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+        button.classList.add("drop-target");
+      });
+      button.addEventListener("dragleave", (event) => { if (!button.contains(event.relatedTarget as Node | null)) button.classList.remove("drop-target"); });
+      button.addEventListener("drop", (event) => {
+        event.preventDefault();
+        button.classList.remove("drop-target");
+        const source = dragging;
+        dragging = null;
+        if (!source || source.joined !== joined || source.roomId === room.id) return;
+        moveRoom(app, source.roomId, room.id);
+      });
+      button.addEventListener("keydown", (event) => {
+        if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
+        const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        event.stopPropagation();
+        stepRoom(app, room.id, joined, step);
+      });
+      // Coarse pointers cannot start a native drag: give touch an explicit control.
+      const moves = document.createElement("span");
+      moves.className = "room-move";
+      for (const step of [-1, 1]) {
+        const move = document.createElement("button");
+        move.type = "button";
+        move.className = "room-move-btn";
+        move.setAttribute("aria-label", app.t(step < 0 ? "roomMoveUp" : "roomMoveDown", { name: room.name }));
+        move.append(iconNode(step < 0 ? "chevron_up" : "chevron_down"));
+        const peers = joined ? joinedGroup : otherGroup;
+        const index = peers.findIndex((item) => item.id === room.id);
+        move.disabled = index < 0 || index + step < 0 || index + step >= peers.length;
+        move.addEventListener("click", () => stepRoom(app, room.id, joined, step));
+        moves.append(move);
+      }
+      row.append(button, moves);
       list.append(row);
     }
+    list.scrollTop = scrollTop;
+    if (focusedId) list.querySelector<HTMLElement>(`.room-row[data-room-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
     // Other rooms' unread changes only reach the title through this rerender.
     app.updateTitle();
     const keyHint = document.getElementById("railKeyHint");

@@ -2,6 +2,59 @@ import type { App, Message, ReadingPosition } from "./app-types.js";
 
 interface FlashRow extends HTMLElement { _jumpFlashTimer?: number }
 
+// Turn an optimistic bubble into its confirmed self without replacing the row, so
+// confirming a send is a style change instead of a re-render that moves the scroll.
+function confirmRow(app: App, row: HTMLElement, message: Message) {
+  row.dataset.msgId = message.id;
+  row.dataset.ts = String(message.createdAt);
+  row.classList.remove("pending");
+  const stack = row.querySelector<HTMLElement>(".msg-receipt-stack");
+  if (stack && !stack.querySelector(".message-readers")) stack.append(app.createReceiptButton(message, row.classList.contains("own")));
+  const time = row.querySelector<HTMLElement>(".msg-time");
+  // A grouped row keeps its clock in the receipt column instead of the meta line.
+  if (time) time.textContent = stack?.contains(time) ? app.timeHM(message.createdAt) : app.messageTime(message.createdAt);
+  // Reply, recall and other per-message controls need the server id, so they land now.
+  app.decorateRow?.(row, message);
+}
+
+// Patch an optimistic bubble onto the server's copy of the same message. The row
+// survives only when the stored body and reply target are unchanged, so the DOM
+// keeps the exact content the reader already sees.
+function keepRow(app: App, placeholder: Message, message: Message): boolean {
+  const row = app.$("#msgList")?.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(placeholder.id)}"]`);
+  if (!row || message.text !== placeholder.text) return false;
+  if ((message.answerToMessageID ?? "") !== (placeholder.replyToMessageID ?? "")) return false;
+  confirmRow(app, row, message);
+  return true;
+}
+
+// A poll echo carries the sender's retry key only on its own message, so the pair
+// is exact even when another tab or member sent the same body.
+export function settlePendingEcho(app: App, messages: Message[]) {
+  const list = app.$("#msgList");
+  if (!list || !messages.some((message) => message.pending)) return;
+  const shown = new Set([...list.querySelectorAll<HTMLElement>("[data-msg-id]")].map((row) => row.dataset.msgId));
+  for (const placeholder of messages.filter((message) => message.pending && message.clientMessageID)) {
+    const index = messages.findIndex((message) => !message.pending && !shown.has(message.id)
+      && message.clientMessageID === placeholder.clientMessageID);
+    if (index < 0) continue;
+    shown.add(messages[index]!.id);
+    keepRow(app, placeholder, messages[index]!);
+    messages.splice(messages.indexOf(placeholder), 1);
+  }
+}
+
+// The send response names the stored message id: only that message may replace
+// the placeholder. A changed body or reply target leaves the row to re-render.
+export function settleSentMessage(app: App, messages: Message[], sentID: string, clientMessageID: string) {
+  const index = messages.findIndex((item) => item.pending && item.clientMessageID === clientMessageID);
+  if (index < 0) return;
+  const placeholder = messages[index]!;
+  messages.splice(index, 1);
+  const message = messages.find((item) => item.id === sentID);
+  if (message) keepRow(app, placeholder, message);
+}
+
 export function pruneMessageRows(list: HTMLElement, messages: Message[]) {
   const ids = new Set(messages.map((message) => message.id));
   for (const row of list.querySelectorAll<HTMLElement>("[data-msg-id]")) if (!row.dataset.msgId || !ids.has(row.dataset.msgId)) row.remove();

@@ -176,6 +176,9 @@ export function initMessagePolling(app: App, isUnreadMessage: (message: Message,
       if (entry) entry.receivedTs = items.reduce((latest, item) => Number.isSafeInteger(item.createdAt) ? Math.max(latest, item.createdAt) : latest, previousReceivedTs);
       if (entry) entry.unreadOverflow = Boolean(data.hasMore);
        if (messages.length > LOADED_MESSAGE_LIMIT) { const position = app.state.positions.get(roomId), anchorId = typeof position === "object" ? position?.messageId : undefined, anchor = anchorId && messages.find((item) => item.id === anchorId); messages.splice(0, messages.length - LOADED_MESSAGE_LIMIT); if (anchor && !messages.includes(anchor)) messages.unshift(anchor); }
+       // An own message that arrives here before its send resolves keeps the
+       // optimistic bubble instead of adding a second row.
+       app.settlePendingEcho?.(messages);
        app.cacheRoomSoon?.(roomId);
       const rendered = app.renderMessages(true);
       if (sawSystem || sawQuestion) {

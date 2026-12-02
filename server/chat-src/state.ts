@@ -191,6 +191,13 @@ export function createAuth(
       } catch { return {}; }
     },
     set panelMode(value) { write("chat.panelMode", JSON.stringify(value || {})); },
+    get roomOrder() {
+      try {
+        const ids = JSON.parse(read("chat.roomOrder") || "[]");
+        return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+      } catch { return []; }
+    },
+    set roomOrder(ids) { write("chat.roomOrder", JSON.stringify([...new Set(ids)])); },
     get pageStep() { const raw = read("chat.pageStep"); const value = Number(raw); return raw !== null && raw !== "" && Number.isFinite(value) ? Math.min(200, Math.max(20, Math.round(value))) : 90; }, set pageStep(value) { const next = Number(value); write("chat.pageStep", Number.isFinite(next) ? String(Math.min(200, Math.max(20, Math.round(next)))) : null); },
 
     get joinedRoomIds() {
@@ -405,7 +412,7 @@ export const messages: Record<string, TranslationDictionary> & { en: Translation
     shortcutsOpen: "All shortcuts",
     shortcutsWriting: "Writing", shortcutsSend: "Send the message", shortcutsNewline: "Start a new line",
     shortcutsMention: "Choose a member to mention", shortcutsRooms: "Rooms", shortcutsSearch: "Search and commands", shortcutsOpenPalette: "Open search and commands",
-    shortcutsSwitchRoom: "Switch to the previous or next room", shortcutsNumberRoom: "Switch to a joined room by number", shortcutsReading: "Reading",
+    shortcutsSwitchRoom: "Switch to the previous or next room", shortcutsNumberRoom: "Switch to a joined room by number", shortcutsMoveRoom: "Move the focused room up or down", shortcutsReading: "Reading",
     shortcutsScroll: "Scroll messages while typing", shortcutsJump: "Jump to the start or end of the conversation", shortcutsMenus: "Menus and dialogs",
     shortcutsClose: "Close the open menu, panel, or dialog",
     paletteTitle: "Search and commands", paletteSearchLabel: "Search messages",
@@ -464,6 +471,7 @@ export const messages: Record<string, TranslationDictionary> & { en: Translation
     failedMessages: "Messages not sent", retryFailed: "Retry", discardFailed: "Discard",
     roomListError: "Unable to load rooms. You can enter a room ID directly.", guest: "Guest",
     roomsLabel: "Rooms", refreshRooms: "Refresh rooms", identityLabel: ({ name }) => `Chatting as ${name}`,
+    roomMoveUp: ({ name }) => `Move ${name} up`, roomMoveDown: ({ name }) => `Move ${name} down`, roomMoved: ({ name }) => `Moved ${name}`,
     roomsMenu: "Open room list", closeRoomList: "Close room list",
     direct: "Direct", messagePrivately: "Message privately", removeMember: "Remove",
     kickConfirm: ({ name }) => `Remove ${name} from this room? They can rejoin with the room ID.`,
@@ -608,7 +616,7 @@ export const messages: Record<string, TranslationDictionary> & { en: Translation
     shortcutsOpen: "全部快捷键",
     shortcutsWriting: "输入", shortcutsSend: "发送消息", shortcutsNewline: "换行",
     shortcutsMention: "选择要提及的成员", shortcutsRooms: "房间", shortcutsSearch: "搜索与命令", shortcutsOpenPalette: "打开搜索与命令面板",
-    shortcutsSwitchRoom: "切换到上一个或下一个房间", shortcutsNumberRoom: "按编号切换到已加入的房间", shortcutsReading: "阅读",
+    shortcutsSwitchRoom: "切换到上一个或下一个房间", shortcutsNumberRoom: "按编号切换到已加入的房间", shortcutsMoveRoom: "上移或下移聚焦的房间", shortcutsReading: "阅读",
     shortcutsScroll: "输入时滚动消息", shortcutsJump: "跳到会话开头或结尾", shortcutsMenus: "菜单和对话框",
     shortcutsClose: "关闭当前菜单、面板或对话框",
     paletteTitle: "搜索与命令", paletteSearchLabel: "搜索消息",
@@ -666,6 +674,7 @@ export const messages: Record<string, TranslationDictionary> & { en: Translation
     failedMessages: "未发送的消息", retryFailed: "重试", discardFailed: "删除",
     roomListError: "无法加载房间列表，可直接输入房间 ID 加入。", guest: "访客", roomsLabel: "房间列表",
     refreshRooms: "刷新房间", identityLabel: ({ name }) => `当前昵称：${name}`, roomsMenu: "打开房间列表", closeRoomList: "关闭房间列表", direct: "私聊",
+    roomMoveUp: ({ name }) => `上移 ${name}`, roomMoveDown: ({ name }) => `下移 ${name}`, roomMoved: ({ name }) => `已移动 ${name}`,
     messagePrivately: "私聊", removeMember: "移除", kickConfirm: ({ name }) => `确定将 ${name} 移出此房间？对方仍可用房间 ID 重新加入。`,
     leaveRoomConfirm: ({ name }) => `离开“${name}”？你将离开这个房间，之后可以用房间 ID 重新加入。`,
     deleteRoom: "删除房间", deleteConfirm: ({ name }) => `删除“${name}”及全部聊天记录？此操作无法撤销。`,

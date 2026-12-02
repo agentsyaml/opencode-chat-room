@@ -278,6 +278,8 @@
     display: inline-block;
     width: max-content;
     max-width: min(86%, 540px);
+    /* Confirming a send only lifts the pending dimming, so fade it instead of snapping. */
+    transition: opacity .16s ease;
     padding: 9px 13px;
     border: 1px solid color-mix(in srgb, var(--ink) 5%, transparent);
     border-radius: 16px;
@@ -705,3 +707,24 @@
 #msgList.room-content-out-prev { animation: room-content-out-prev .14s ease-in both; }
 #msgList.room-content-in-next { animation: room-content-in-next .2s ease-out both; }
 #msgList.room-content-in-prev { animation: room-content-in-prev .2s ease-out both; }
+
+/* Room reordering: native drag on pointer devices, move buttons where dragging is unavailable. */
+#roomList > li, #roomListChat > li { display: flex; align-items: center; }
+#roomList > li > .room-row, #roomListChat > li > .room-row { flex: 1; min-width: 0; }
+.room-row[draggable="true"] { cursor: grab; }
+.room-row.dragging { opacity: .45; }
+.room-row.drop-target { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.room-move { display: none; flex-direction: column; gap: 2px; margin-left: 2px; }
+.room-move-btn { display: grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 7px; color: var(--ink-3); background: transparent; cursor: pointer; }
+.room-move-btn:hover { color: var(--accent); border-color: var(--line); background: var(--surface); }
+.room-move-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.room-move-btn:disabled { opacity: .3; cursor: default; }
+.room-move-btn svg { width: 14px; height: 14px; }
+@media (hover: none), (pointer: coarse) {
+  .room-move { display: flex; }
+  .room-row[draggable="true"] { cursor: pointer; }
+}
+#roomList[aria-busy="true"], #roomListChat[aria-busy="true"] { opacity: .6; transition: opacity .15s ease; }
+#btnRefreshRooms.is-refreshing svg { animation: spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { #btnRefreshRooms.is-refreshing svg { animation: none; opacity: .6; } }
+.room-order-status { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

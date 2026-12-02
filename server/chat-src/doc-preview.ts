@@ -210,18 +210,30 @@ export function initDocPreview(app: App) {
     // finish after the user has switched files; it must never touch the live body.
     const host = document.createElement("div");
     host.className = "office-preview";
-    body.replaceChildren(host);
+    if (width) {
+      // A reflow (resize, full screen) keeps the deck already on screen while the
+      // new one is laid out in a hidden, out-of-flow host, then swaps in one paint.
+      host.style.cssText = `position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;width:${width}px;`;
+      body.append(host);
+    } else body.replaceChildren(host);
     empty.hidden = true;
     notice.hidden = true;
     // The blob is already here, so download stays available while parsing or after a failure.
     download.disabled = false;
     const module = await import("/assets/chat/office-preview.js");
-    if (request !== token || render !== officeRender) return;
-    await module.renderOffice(kind, data, host, {
-      width: width || undefined,
-      onProgress: () => { if (request === token && render === officeRender) status.textContent = app.t("resourceLoading"); },
-    });
-    if (request !== token || render !== officeRender || !host.isConnected) return;
+    if (request !== token || render !== officeRender || !host.isConnected) { host.remove(); return; }
+    try {
+      await module.renderOffice(kind, data, host, {
+        width: width || undefined,
+        onProgress: () => { if (request === token && render === officeRender) status.textContent = app.t("resourceLoading"); },
+      });
+    } catch (error) {
+      host.remove();
+      if (request === token && render === officeRender) status.textContent = "";
+      throw error;
+    }
+    if (request !== token || render !== officeRender || !host.isConnected) { host.remove(); return; }
+    host.style.cssText = "";
     body.replaceChildren(host);
     if (kind === "pptx") pptxWidth = Math.round(width || body.clientWidth);
     status.textContent = "";

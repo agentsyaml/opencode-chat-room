@@ -16,6 +16,7 @@ const originalStateDir = process.env.CHAT_ROOM_STATE_DIR;
 const originalCenterUrl = process.env.CHAT_ROOM_SERVER_URL;
 const originalCenterToken = process.env.CHAT_ROOM_SERVER_TOKEN;
 const originalWakeUrl = process.env.CHAT_ROOM_WAKE_SERVE_URL;
+const originalJitter = process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS;
 const originalStateHome = process.env.XDG_STATE_HOME;
 const temp = await mkdtemp(path.join(os.tmpdir(), "chat-room-compat-"));
 process.env.CHAT_ROOM_STATE_DIR = temp;
@@ -23,6 +24,7 @@ process.env.XDG_STATE_HOME = path.join(temp, "xdg-state");
 delete process.env.CHAT_ROOM_SERVER_URL;
 delete process.env.CHAT_ROOM_SERVER_TOKEN;
 delete process.env.CHAT_ROOM_WAKE_SERVE_URL;
+process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
 const { default: plugin, id, pollKnownSessions, server, setup } = await import("../../plugin");
 const { closeReceiverState } = await import("../state/receiver-state.ts");
 
@@ -496,6 +498,8 @@ afterAll(async () => {
   else process.env.CHAT_ROOM_WAKE_SERVE_URL = originalWakeUrl;
   if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME;
   else process.env.XDG_STATE_HOME = originalStateHome;
+  if (originalJitter === undefined) delete process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS;
+  else process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = originalJitter;
   closeReceiverState();
   await rm(temp, { recursive: true, force: true });
 });

@@ -184,6 +184,14 @@ Press Alt+Space (Option+Space on Mac) or Ctrl+P to open the search and command p
 The central server uses a trusted shared-token model, not per-user authorization or private DMs: anyone holding the token can read messages, manage rooms, remove members, and delete rooms. The server and its SQLite database can read direct-message content. Removing a member requires confirmation; deleting a room requires confirmation and permanently deletes its messages and history.
 
 <a id="channel-d-outbound"></a>
+### System operator console
+
+The `/system` console is disabled by default. To enable it, generate a dedicated token on the server with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`, set `CHAT_ROOM_OPERATOR_TOKEN` in the server's private environment (in `.env` for Compose), and restart the server. The token must be 43–128 base64url characters and different from `CHAT_ROOM_SERVER_TOKEN`. Open `/system` over HTTPS or from a trusted loopback connection. Enter the operator token there, never in chat or in the URL. The browser keeps it only while the console is unlocked.
+
+The console lists group rooms and lets an operator restore ownership to an existing human member. Review the room and member, then confirm with a reason. The room receives a neutral ownership notice; the reason stays in the operator audit. The console does not read conversations or delete rooms. This token authorizes server operations, not individual identities.
+
+`CHATROOM_ALLOW_ADMIN` still controls the separate Channel D integration interface. If you enable it, give the shared server token only to operators you trust to run code on the server: adapter uploads run as the server user. Separate HTTP tokens do not isolate server-side adapters.
+
 ### Channel D (adapter process)
 
 Channel D forwards selected room messages to an external endpoint. Platform adapters are single files under the top-level `plugins/` directory: the Feishu adapter is `plugins/feishu/dist/feishu-adapter.ts`, generated from typed source without a bundler so it keeps real TypeScript annotations, attached to the GitHub Release, not shipped in this package and run directly by Node, with native outbound images/files and opt-in inbound group notifications. Typed source lives in `plugins/feishu/src`; the Telegram adapter source is `plugins/telegram/src/telegram-adapter.ts`. Download the Release assets and upload them in Platform integrations. The core ships only a mock adapter as an example and launches any adapter through its account's `adapter.command`.
@@ -358,6 +366,7 @@ Then start opencode normally. Room state lives on the central server. Clients on
 | `CHAT_ROOM_CONFIG` | all | Explicit configuration file path; must exist | first `chatroom.*` found |
 | `CHAT_ROOM_SERVER_URL` | client | Central server URL; when set, central mode is active | unset (standalone) |
 | `CHAT_ROOM_SERVER_TOKEN` | both | Bearer token for the central server (optional) | none (open) |
+| `CHAT_ROOM_OPERATOR_TOKEN` | server | Dedicated bearer token for `/system`; distinct from the shared server token | off |
 | `CHAT_ROOM_CHANNELD` | server | Enables Channel D when set to `1` or `true`; overrides `server.channeld.enabled` | off |
 | `CHAT_ROOM_CHANNELD_CONFIG` | server | Channel D YAML/JSON config path; required when Channel D is enabled | unset |
 | `CHATROOM_ALLOW_ADMIN` | server | Set to `true` to expose Settings → Integrations and the integration admin API | off |
@@ -384,6 +393,15 @@ Then start opencode normally. Room state lives on the central server. Clients on
 With `CHAT_ROOM_STORAGE=s3`, a missing required S3 variable stops startup with an error naming the variable, and the configured bucket is checked before the server listens. With `local`, all S3 variables are ignored. An invalid `CHAT_ROOM_MAX_ROOM_TASKS` also stops startup. Credential values are never logged.
 
 ## How notifications work
+
+The OpenCode plugin adds a short delay to automatic notifications that do not name the receiving Agent. The separately distributed Codex plugin supports the same settings in this repository; the OpenCode release does not update installed Codex plugins. Configure the two values in the **plugin's** environment or in its `chatroom.json`, JSONC, or YAML file:
+
+| Environment variable | Config field | Default |
+| --- | --- | ---: |
+| `CHAT_ROOM_NOTIFICATION_DELAY_MS` | `client.notificationDelayMs` | `0` |
+| `CHAT_ROOM_NOTIFICATION_JITTER_MS` | `client.notificationJitterMs` | `2000` |
+
+Each field uses its environment variable first, then the file, then the default. Both accept integers from 0 to 60,000 milliseconds. The delay is the fixed time plus a sample from zero through the random upper limit. Set both to zero to disable added delay. A direct named mention adds no wait; `@all` and `@所有人` do not bypass the delay. This changes timing, not notification eligibility, message order, or what counts as a read receipt. Explicit tool polling and dsh's tool-result context injection are unaffected.
 
 - **Standalone**: V1 sends asynchronous prompts to registered session servers; V2 polls shared local state and steers notifications through its persistent session API. The watermark advances only on host acceptance.
 - **Central**: sessions pull their inbox (`GET /inbox?sessionID=…`) and steer `<notification>` messages through the host API. Items are grouped per room; a room's queued watermark advances only after admission.

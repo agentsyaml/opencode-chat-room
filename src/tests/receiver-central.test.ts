@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
 
 const childMode = process.env.CHAT_ROOM_RECEIVER_TEST_CHILD === "1";
+process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
 if (!childMode) {
   test("runs central receiver fixtures in an isolated process", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "receiver-test-"));

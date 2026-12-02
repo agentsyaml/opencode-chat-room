@@ -9,7 +9,9 @@
         "CHAT_ROOM_SERVER_URL",
         "CHAT_ROOM_SERVER_TOKEN",
         "CHAT_ROOM_DELIVERY",
-        "CHAT_ROOM_CODEX_BIN"
+        "CHAT_ROOM_CODEX_BIN",
+        "CHAT_ROOM_NOTIFICATION_DELAY_MS",
+        "CHAT_ROOM_NOTIFICATION_JITTER_MS"
       ],
       "required": false
     }

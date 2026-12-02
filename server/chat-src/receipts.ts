@@ -107,7 +107,9 @@ export function initReceipts(app: App): void {
   }
   function updateButton(button: HTMLButtonElement, message: Message, own = button.dataset.ownMessage === "true"): void {
     const readers = readersFor(message), count = readers.length, known = hasReceiptData(message);
-    const allRead = own && known && readByEveryone(message, readers);
+    // A message needs no receipt from its own author: the check means every other
+    // known member read it, for incoming and outgoing messages alike.
+    const allRead = known && readByEveryone(message, readers);
     const label = allRead ? app.t("receiptAllRead") : readerStatus(message, readers);
     button.hidden = !own && count === 0;
     if (allRead) button.innerHTML = READ_ALL_ICON;
@@ -119,7 +121,14 @@ export function initReceipts(app: App): void {
   }
   function readByEveryone(message: Message, readers: ReceiptReader[]): boolean {
     const senderID = message.senderSessionID || (app.state.room?.kind === "direct" ? message.senderId : "");
-    const eligible = (app.state.memberSessions.get(app.state.room?.id ?? "") || []).filter((member) => member.sessionID && member.sessionID !== senderID);
+    // Without a resolvable author the author cannot be excluded, so "everyone"
+    // is never provable; keep the count instead of inventing a self receipt.
+    if (!senderID) return false;
+    // Only human/agent members must read. A known other kind (e.g. a channel
+    // account) never holds the check back; a missing type is a real legacy
+    // member and stays required so a partial roster cannot turn green.
+    const eligible = (app.state.memberSessions.get(app.state.room?.id ?? "") || []).filter((member) =>
+      member.sessionID && member.sessionID !== senderID && (!member.type || member.type === "human" || member.type === "agent"));
     if (!eligible.length) return false;
     const seen = new Set(readers.map((reader) => reader.sessionID));
     return eligible.every((member) => seen.has(member.sessionID));

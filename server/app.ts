@@ -8,6 +8,8 @@ import { joinRequestRoutes } from "./join-requests.ts";
 import { memberRoutes } from "./member-routes.ts";
 import { messageRecallRoutes } from "./message-recall-routes.ts";
 import { roomManagement } from "./newrooms.ts";
+import { operatorRoutes } from "./operator-routes.ts";
+import { resolveOperatorToken } from "./operator-auth.ts";
 import { resourceRoutes } from "./resource-routes.ts";
 import { roomReminderRoutes } from "./room-reminders.ts";
 import { inboxRoutes } from "./routes/inbox.ts";
@@ -19,6 +21,7 @@ import { roomCreateRoute, roomDetailRoutes, roomListRoutes } from "./routes/room
 export type AppOptions = {
   here: string;
   token?: string;
+  operatorToken?: string;
   serveWakeUrl: string;
   channeld: () => ChannelController | undefined;
 };
@@ -30,10 +33,16 @@ const json = (body: unknown, status = 200) =>
   });
 
 export function createApp(options: AppOptions): (req: Request) => Promise<Response> {
+  // Resolve the opt-in operator token once; identity can change here only.
+  const operatorToken = resolveOperatorToken(options.operatorToken, options.token);
   // Database callbacks finish synchronously before any HTTP or long-poll wait.
   return async function handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const p = url.pathname;
+    // The operator panel owns /system before any page, asset or shared-token path.
+    if (p === "/system" || p.startsWith("/system/")) {
+      return operatorRoutes(req, url, { here: options.here, token: operatorToken });
+    }
     const page = await pageRoutes(req, url, options.here, options.channeld()?.enabled ?? false);
     if (page) return page;
     // ponytail: F1 — reject non-JSON POSTs; a text/plain simple request from a

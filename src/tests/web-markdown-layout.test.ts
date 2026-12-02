@@ -123,7 +123,7 @@ test.skipIf(!browserModule)("markdown rhythm and room notices hold at desktop an
     expect(tableBox.scrollWidth).toBeGreaterThan(tableBox.clientWidth + 10);
 
     const block = message.locator(".code-block").first();
-    expect((await block.locator(".code-language").textContent())?.trim()).toBe("ts");
+    expect(await page.locator(".msg-text .code-language").count()).toBe(0);
     const codeHead = block.locator(".code-block-head");
     expect(await codeHead.evaluate((node: Element) => getComputedStyle(node).opacity)).toBe("0");
     await block.hover();
@@ -314,7 +314,8 @@ test.skipIf(!browserModule)("markdown rhythm and room notices hold at desktop an
         pageOverflow: document.documentElement.scrollWidth > innerWidth + 1,
         tableScrolls: table.scrollWidth > table.clientWidth + 10,
         headerVisible: getComputedStyle(block.querySelector<HTMLElement>(".code-block-head")!).opacity === "1",
-        language: block.querySelector(".code-language")?.textContent,
+        codeLabels: block.querySelectorAll(".code-language").length,
+        codeTopPadding: parseFloat(getComputedStyle(block.querySelector<HTMLElement>("pre")!).paddingTop),
         eventFits: event.getBoundingClientRect().right <= innerWidth + 1,
         eventText: event.querySelector(".sys-text")?.textContent,
       };
@@ -322,7 +323,8 @@ test.skipIf(!browserModule)("markdown rhythm and room notices hold at desktop an
     expect(mobileLayout.pageOverflow).toBe(false);
     expect(mobileLayout.tableScrolls).toBe(true);
     expect(mobileLayout.headerVisible).toBe(true);
-    expect(mobileLayout.language).toBe("ts");
+    expect(mobileLayout.codeLabels).toBe(0);
+    expect(mobileLayout.codeTopPadding).toBe(11);
     expect(mobileLayout.eventFits).toBe(true);
     expect(mobileLayout.eventText.trim()).toBe("MarkdownPeer joined the room");
     await mobileMessage.screenshot({ path: path.join(artifactDir, "markdown-message-mobile.png") });

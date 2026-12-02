@@ -11,6 +11,11 @@ import type { QueryStatement, SQLQueryBindings, StateDatabase, Transaction } fro
 // PostgreSQL support is experimental through the 0.8.2 multi-instance
 // milestone. Writers serialize per transaction with an advisory xact lock;
 // separate processes may share the database and apply disjoint diffs.
+//
+// A bridge timeout or a lost backend closes the worker instead of poisoning
+// this handle: the connection is reopened by the next operation issued outside
+// a transaction. The failed operation itself is never replayed, because its
+// outcome is unknown (a timed-out INSERT may already have committed).
 
 type Reply = {
   id: number;
@@ -20,6 +25,7 @@ type Reply = {
   changes?: number;
   lastInsertRowid?: number;
   error?: Record<string, unknown>;
+  broken?: true;
 };
 
 type ReadyMessage = { type: "ready" } | { type: "fatal"; error?: Record<string, unknown> };
@@ -37,52 +43,105 @@ function databaseError(error: Record<string, unknown> | undefined): Error {
   return result;
 }
 
+// A lost transport is not a retryable SQL condition: immediate() retries busy
+// errors, and replaying a statement with an unknown outcome is unsafe.
+function lostError(error: unknown): Error {
+  const cause = error instanceof Error ? error : new Error(String(error));
+  return Object.assign(new Error(`PostgreSQL connection lost: ${cause.message}`, { cause }), {
+    code: "PG_BRIDGE_LOST",
+  });
+}
+
 export class PgDatabase implements StateDatabase {
-  readonly #worker: Worker;
-  readonly #port: MessagePort;
+  readonly #connectionString: string;
   readonly #timeout: number;
   readonly #lockTimeout: number;
+  #worker: Worker | undefined;
+  #port: MessagePort | undefined;
+  #generation = 0;
   #nextID = 1;
   #depth = 0;
   #savepoints = 0;
-  #broken: Error | undefined;
+  #dead: Error | undefined;
   #closed = false;
 
   constructor(connectionString: string, options: { timeout?: number } = {}) {
     if (!connectionString) throw new Error("PostgreSQL connection string is empty");
+    this.#connectionString = connectionString;
     this.#timeout = options.timeout ?? 5_000;
     this.#lockTimeout = Math.max(1, this.#timeout - 1_000);
+    this.#open();
+  }
+
+  // Starts one worker and one pg.Client. Generation numbers hide events from a
+  // worker that was already discarded, so a late error or exit cannot mark the
+  // replacement connection dead.
+  #open(): void {
+    const generation = ++this.#generation;
     const ready = new SharedArrayBuffer(4);
     const { port1, port2 } = new MessageChannel();
+    const worker = new Worker(workerURL());
+    worker.unref();
+    port1.unref();
+    this.#worker = worker;
     this.#port = port1;
-    this.#worker = new Worker(workerURL());
-    this.#worker.unref();
-    this.#port.unref();
+    this.#nextID = 1;
+    // Without an "error" listener an uncaught worker failure kills the server
+    // process; the worker forwards every connection failure it can observe, and
+    // these handlers cover the rest (including a failed startup).
+    worker.on("error", (error: Error) => this.#lose(generation, error));
+    worker.on("exit", (code: number) => this.#lose(generation, new Error(`PostgreSQL worker exited with code ${code}`)));
     try {
       // No workerData: some Bun versions break `pg` when a worker starts with
       // any workerData. The default worker channel carries one init message
       // and transfers the request port.
-      this.#worker.postMessage({
+      worker.postMessage({
         type: "init",
-        connectionString,
+        connectionString: this.#connectionString,
         ready,
         statementTimeout: Math.max(1, this.#timeout - 500),
         port: port2,
       }, [port2]);
+      const status = Atomics.wait(new Int32Array(ready), 0, 0, this.#timeout);
+      if (status === "timed-out") throw new Error(`PostgreSQL bridge did not become ready within ${this.#timeout}ms`);
+      const message = receiveMessageOnPort(port1)?.message as ReadyMessage | undefined;
+      if (message?.type === "fatal") throw databaseError(message.error);
+      if (message?.type !== "ready") throw new Error("PostgreSQL bridge did not report readiness");
     } catch (error) {
-      void this.#worker.terminate();
-      this.#port.close();
-      throw error;
+      if (!this.#dead) this.#dead = error instanceof Error ? error : new Error(String(error));
+      this.#discard();
+      throw this.#dead;
     }
-    const status = Atomics.wait(new Int32Array(ready), 0, 0, this.#timeout);
-    if (status === "timed-out") {
-      void this.#worker.terminate();
-      throw new Error(`PostgreSQL bridge did not become ready within ${this.#timeout}ms`);
-    }
-    const message = receiveMessageOnPort(this.#port)?.message as ReadyMessage | undefined;
-    if (message?.type === "fatal") {
-      void this.#worker.terminate();
-      throw databaseError(message.error);
+    this.#dead = undefined;
+  }
+
+  #discard(): void {
+    const worker = this.#worker;
+    const port = this.#port;
+    this.#worker = undefined;
+    this.#port = undefined;
+    try { port?.close(); } catch { /* already closed */ }
+    if (worker) void worker.terminate();
+  }
+
+  #lose(generation: number, error: Error): void {
+    if (generation !== this.#generation || this.#dead || this.#closed) return;
+    this.#dead = lostError(error);
+    this.#discard();
+  }
+
+  // Fails fast inside a transaction: the old transaction is already lost, so
+  // reopening here would run its remaining statements outside that transaction.
+  // A closed handle never reopens, even when it was also lost.
+  #ensureOpen(): void {
+    if (this.#closed) throw new Error("PostgreSQL database is closed");
+    if (!this.#dead) return;
+    if (this.#depth > 0) throw this.#dead;
+    this.#discard();
+    try {
+      this.#open();
+    } catch (error) {
+      throw lostError(error instanceof Error ? error : new Error(String(error)));
     }
   }
 
@@ -112,37 +171,37 @@ export class PgDatabase implements StateDatabase {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    const port = this.#port;
+    if (!port || this.#dead) { this.#discard(); return; }
     const signal = new SharedArrayBuffer(4);
     try {
-      this.#port.postMessage({ type: "close", signal });
+      port.postMessage({ type: "close", signal });
       // Give client.end() time to flush before a caller opens the next
       // connection (migration and restart tests rely on it).
       Atomics.wait(new Int32Array(signal), 0, 0, 2_000);
     } catch { /* worker already gone */ }
-    this.#port.close();
-    void this.#worker.terminate();
+    this.#discard();
   }
 
   #run<T>(fn: () => T, immediate: boolean): T {
     const nested = this.#depth > 0;
+    // Reopen only before the transaction starts. Once #depth is set, a lost
+    // connection fails the transaction instead of running its ROLLBACK on a
+    // replacement session.
+    if (!nested) this.#ensureOpen();
     const savepoint = `chat_room_savepoint_${this.#savepoints++}`;
-    if (nested) {
-      this.exec(`SAVEPOINT ${savepoint}`);
-    } else {
-      // Deferred reads need one stable snapshot; immediate writers are
-      // serialized by the transaction-level advisory lock.
-      this.exec(immediate ? "BEGIN" : "BEGIN ISOLATION LEVEL REPEATABLE READ");
-      if (immediate) {
-        try {
-          this.exec(`SET LOCAL lock_timeout = '${this.#lockTimeout}ms'; SELECT pg_advisory_xact_lock(hashtext('chat-room-state')); SET LOCAL lock_timeout = 0`);
-        } catch (error) {
-          try { this.exec("ROLLBACK"); } catch { /* keep the original error */ }
-          throw error;
-        }
-      }
-    }
     this.#depth++;
     try {
+      if (nested) {
+        this.exec(`SAVEPOINT ${savepoint}`);
+      } else {
+        // Deferred reads need one stable snapshot; immediate writers are
+        // serialized by the transaction-level advisory lock.
+        this.exec(immediate ? "BEGIN" : "BEGIN ISOLATION LEVEL REPEATABLE READ");
+        if (immediate) {
+          this.exec(`SET LOCAL lock_timeout = '${this.#lockTimeout}ms'; SELECT pg_advisory_xact_lock(hashtext('chat-room-state')); SET LOCAL lock_timeout = 0`);
+        }
+      }
       const result = fn();
       this.exec(nested ? `RELEASE ${savepoint}` : "COMMIT");
       return result;
@@ -157,27 +216,52 @@ export class PgDatabase implements StateDatabase {
   }
 
   #request(mode: "all" | "get" | "run" | "exec", sql: string, params: SQLQueryBindings[]): Reply {
-    if (this.#broken) throw this.#broken;
-    if (this.#closed) throw new Error("PostgreSQL database is closed");
+    this.#ensureOpen();
+    const port = this.#port as MessagePort;
     const id = this.#nextID++;
     const signal = new SharedArrayBuffer(4);
-    this.#port.postMessage({ id, mode, sql, params, signal });
+    try {
+      port.postMessage({ id, mode, sql, params, signal });
+    } catch (error) {
+      // The bridge is gone, not the statement: retire it so the next operation
+      // reopens instead of surfacing a generic port error.
+      const failure = lostError(error instanceof Error ? error : new Error(String(error)));
+      this.#fail(failure);
+      throw failure;
+    }
     const status = Atomics.wait(new Int32Array(signal), 0, 0, this.#timeout);
+    const message = receiveMessageOnPort(port)?.message as Reply | undefined;
     if (status === "timed-out") {
-      // The worker may still be inside the query. Its connection and queue are
-      // no longer trustworthy, so fail closed rather than desynchronize later calls.
-      this.#broken = Object.assign(
-        new Error(`PostgreSQL bridge timed out after ${this.#timeout}ms; the database connection must be reopened`),
+      // The worker may still be inside the statement, so its outcome is unknown.
+      // Closing the connection aborts its transaction; the statement is never
+      // replayed and a later independent operation reconnects.
+      const error = Object.assign(
+        new Error(`PostgreSQL bridge timed out after ${this.#timeout}ms; the connection was closed and reopens on the next operation`),
         { code: "PG_BRIDGE_TIMEOUT" },
       );
-      throw this.#broken;
+      this.#fail(error);
+      throw error;
     }
-    const message = receiveMessageOnPort(this.#port)?.message as Reply | undefined;
     if (!message || message.id !== id) {
-      this.#broken = Object.assign(new Error("PostgreSQL bridge reply out of sequence"), { code: "PG_BRIDGE_SEQUENCE" });
-      throw this.#broken;
+      const error = this.#dead ?? Object.assign(new Error("PostgreSQL bridge reply out of sequence"), { code: "PG_BRIDGE_SEQUENCE" });
+      this.#fail(error);
+      throw error;
     }
-    if (!message.ok) throw databaseError(message.error);
+    if (!message.ok) {
+      const error = databaseError(message.error);
+      if (message.broken) {
+        const lost = lostError(error);
+        this.#fail(lost);
+        throw lost;
+      }
+      throw error;
+    }
     return message;
+  }
+
+  #fail(error: Error): void {
+    if (this.#dead) return;
+    this.#dead = error;
+    this.#discard();
   }
 }

@@ -5,6 +5,8 @@ export type InboxItem = Pick<Message, "id" | "roomId" | "senderId" | "senderSess
   roomName: string;
   roomKind?: "group" | "direct";
   answerQuestionExcerpt?: string;
+  // Only on the sender's own message in an incremental, room-scoped poll.
+  clientMessageID?: string;
 };
 export type InboxResult = { member: boolean; items: InboxItem[]; queuedTs: Record<string, number>; hasMore: boolean; recallVersion: number };
 

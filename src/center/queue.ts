@@ -80,6 +80,8 @@ export function getOrCreatePendingAdmission(
   prompt: string,
   maxTs: number,
   capped: boolean,
+  // Replace an unattempted pending admission with the merged batch named @ needs.
+  replace = false,
 ): PendingAdmission {
   const now = Date.now();
   const existing = readPendingAdmission<PendingAdmission>(sessionID, roomId, now);
@@ -91,6 +93,7 @@ export function getOrCreatePendingAdmission(
   const covered = existing?.state === "admitted" &&
     items.every((item) => !item.id || existing.items.some((delivered) => delivered.id === item.id));
   if (
+    !replace &&
     existing &&
     (existing.state === "admitted" ? maxTs <= existing.maxTs && covered : existing.id === id || retriesOriginal)
   ) {

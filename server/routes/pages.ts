@@ -75,6 +75,8 @@ export async function pageRoutes(
     catch { return json({ error: "invalid asset path" }, 400); }
     const root = path.resolve(here, "assets");
     const file = path.resolve(root, relative);
+    // The operator script is built with the chat modules but served only under /system.
+    if (file === path.join(root, "chat", "operator.js")) return json({ error: "not found" }, 404);
     if (!relative || !file.startsWith(`${root}${path.sep}`) || !/\.(?:css|js|mjs|svg|png|jpg|ttf|woff2?)$/i.test(file)) return json({ error: "not found" }, 404);
     const data = await fs.readFile(file).catch(() => null);
     if (!data) return json({ error: "not found" }, 404);

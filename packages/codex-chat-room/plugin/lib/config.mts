@@ -13,6 +13,8 @@ export interface ClientConfig {
   token?: string;
   delivery?: boolean;
   codexBin?: string;
+  notificationDelayMs?: number;
+  notificationJitterMs?: number;
 }
 
 export interface ChatroomFileConfig {
@@ -26,6 +28,8 @@ export interface ResolvedCodexConfig {
   token: string;
   delivery: boolean;
   codexBin: string;
+  notificationDelayMs: number;
+  notificationJitterMs: number;
 }
 
 type YamlModule = { parse(text: string): unknown };
@@ -67,6 +71,25 @@ function optionalBoolean(value: unknown, where: string): boolean | undefined {
   return value;
 }
 
+const MAX_NOTIFICATION_MS = 60000;
+
+function optionalMilliseconds(value: unknown, where: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > MAX_NOTIFICATION_MS) {
+    throw new Error(`chatroom config: ${where} must be an integer from 0 to ${MAX_NOTIFICATION_MS}`);
+  }
+  return value;
+}
+
+function envMilliseconds(env: Env, key: string): number | undefined {
+  const value = envValue(env, key);
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value) || Number(value) > MAX_NOTIFICATION_MS) {
+    throw new Error(`chatroom config: ${key} must be an integer from 0 to ${MAX_NOTIFICATION_MS}`);
+  }
+  return Number(value);
+}
+
 function parseClient(value: unknown): ClientConfig | undefined {
   const raw = asRecord(value, "client");
   if (!raw) return undefined;
@@ -75,6 +98,8 @@ function parseClient(value: unknown): ClientConfig | undefined {
     token: optionalString(raw.token, "client.token"),
     delivery: optionalBoolean(raw.delivery, "client.delivery"),
     codexBin: optionalString(raw.codexBin, "client.codexBin"),
+    notificationDelayMs: optionalMilliseconds(raw.notificationDelayMs, "client.notificationDelayMs"),
+    notificationJitterMs: optionalMilliseconds(raw.notificationJitterMs, "client.notificationJitterMs"),
   };
 }
 
@@ -214,5 +239,11 @@ export function resolveCodexConfig(env: Env = process.env, cwd: string = process
     token: envValue(env, "CHAT_ROOM_SERVER_TOKEN") ?? file?.client?.token ?? file?.token ?? "",
     delivery: delivery === undefined ? file?.client?.delivery ?? true : delivery !== "0",
     codexBin: envValue(env, "CHAT_ROOM_CODEX_BIN") ?? file?.client?.codexBin ?? "codex",
+    // Only unmentioned recipients wait: delay is fixed, jitter spreads the
+    // rest so many agents do not queue at the same instant.
+    notificationDelayMs:
+      envMilliseconds(env, "CHAT_ROOM_NOTIFICATION_DELAY_MS") ?? file?.client?.notificationDelayMs ?? 0,
+    notificationJitterMs:
+      envMilliseconds(env, "CHAT_ROOM_NOTIFICATION_JITTER_MS") ?? file?.client?.notificationJitterMs ?? 2000,
   };
 }

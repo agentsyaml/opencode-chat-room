@@ -1,6 +1,7 @@
 import { LS } from "./state.js";
 import type { App, ChatError } from "./app-types.js";
 import { closeOnBackdrop } from "./panels.js";
+import { waitForRefresh } from "./refresh-timing.js";
 
 type ScheduleDraft = { type: string; at?: string; expression?: string; timezone?: string };
 type ReminderSchedule = { type: string; at?: string; expression?: string; timezone?: string };
@@ -23,6 +24,16 @@ export function initReminders(app: App) {
   const drafts = new Map<string, ReminderDraft>();
   const roomId = (): string | undefined => app.state.room?.id;
   const status = (text: string) => { $("#reminderStatus").textContent = text; };
+  const refreshButton = $<HTMLButtonElement>("#btnRefreshReminders");
+  // The token makes the newest refresh own the spinner; a stale answer cannot clear it.
+  let busyToken = 0;
+  const applyBusy = (busy: boolean) => {
+    if (busy) { refreshButton.setAttribute("aria-busy", "true"); list.setAttribute("aria-busy", "true"); }
+    else { refreshButton.removeAttribute("aria-busy"); list.removeAttribute("aria-busy"); }
+  };
+  const startBusy = () => { const token = ++busyToken; applyBusy(true); return token; };
+  const endBusy = (token: number) => { if (token === busyToken) applyBusy(false); };
+  const clearBusy = () => { busyToken++; applyBusy(false); };
   const formStatus = (text: string) => { $("#reminderDialogStatus").textContent = text; };
   function openDialog(reminder: Reminder | null = null) {
     // Opening an edit parks the create draft; the next New puts it back.
@@ -65,6 +76,7 @@ export function initReminders(app: App) {
   };
   const closeSurface = (focus = true) => {
     restoreSurfaceFocus = focus;
+    clearBusy();
     if (surface.open) surface.close();
   };
   function openSurface() {
@@ -77,7 +89,7 @@ export function initReminders(app: App) {
       ? active : $("#btnRoomOptions");
     showSurface();
     panelHeading.focus();
-    void load();
+    void load(roomId(), true);
   }
   const current = (id: string | undefined, context: number) => roomId() === id && roomGeneration === context;
   const invalidateLoads = () => { generation++; };
@@ -134,15 +146,23 @@ export function initReminders(app: App) {
       row.append(text, detail, edit, toggle, remove); list.append(row);
     }
   }
-  async function load(id: string | undefined = roomId()) {
+  async function load(id: string | undefined = roomId(), timed = false) {
     if (!id) return;
-    const request = ++generation, context = roomGeneration; status(app.t("reminderLoading"));
+    const request = ++generation, context = roomGeneration, started = performance.now();
+    status(app.t("reminderLoading"));
+    const token = timed ? startBusy() : 0;
     try {
       const query = new URLSearchParams({ sessionID: LS.sessionID });
       const result = await app.api(`/rooms/${encodeURIComponent(id)}/reminders?${query}`) as { reminders?: Reminder[] };
+      // Hold the loading line for a beat so a fast answer cannot flash the old rows.
+      if (timed) await waitForRefresh(started);
       if (!current(id, context) || generation !== request) return;
       reminders = Array.isArray(result.reminders) ? result.reminders : []; render();
-    } catch (error) { if (current(id, context) && generation === request) status(errorText(error)); }
+    } catch (error) {
+      if (current(id, context) && generation === request) status(errorText(error));
+    } finally {
+      if (token) endBusy(token);
+    }
   }
   function validCron(expression: string) {
     return expression.trim().split(/\s+/).length === 5;
@@ -199,7 +219,7 @@ export function initReminders(app: App) {
     } catch (error) { if (current(id, context)) { invalidateLoads(); formStatus(errorText(error)); } }
     finally { if (token === saveToken) { saving = false; submit.disabled = false; } }
   });
-  $("#btnRefreshReminders").addEventListener("click", () => void load());
+  $("#btnRefreshReminders").addEventListener("click", () => void load(roomId(), true));
   newButton.addEventListener("click", () => openDialog());
   $("#btnCloseReminder").addEventListener("click", () => dialog.close());
   $("#btnCancelReminder").addEventListener("click", () => dialog.close());
@@ -211,6 +231,7 @@ export function initReminders(app: App) {
   surface.addEventListener("cancel", (event) => { event.preventDefault(); closeSurface(); });
   surface.addEventListener("close", () => {
     if (pendingReopen) { pendingReopen = false; return; }
+    clearBusy();
     clearPane();
     const focus = restoreSurfaceFocus;
     restoreSurfaceFocus = true;
@@ -229,6 +250,7 @@ export function initReminders(app: App) {
   const closePanels = app.closePanels;
   app.closePanels = () => { closePanels(); if (dialog.open) dialog.close(); };
   document.addEventListener("chat-room-activated", (event) => {
+    clearBusy();
     if (activeRoomId) drafts.set(activeRoomId, createDraft ?? formDraft());
     if (dialog.open) dialog.close();
     if (surface.open && !surface.classList.contains("is-pane")) closeSurface(false);

@@ -127,7 +127,11 @@
   padding: 4px 28px 4px 9px;
   font-size: 12px;
 }
-.tasks-summary { margin: 0 0 0 auto; color: var(--ink-3); font-size: 11.5px; line-height: 1.4; }
+/* The fixed line box keeps an empty summary from shrinking the toolbar. */
+.tasks-summary { min-height: 1.4em; margin: 0 0 0 auto; color: var(--ink-3); font-size: 11.5px; line-height: 1.4; }
+/* A reload spins the reload glyph in place, so the rows and the toolbar hold
+   their geometry while the request is in flight. */
+#btnRefreshTasks.is-refreshing svg { animation: spin .8s linear infinite; }
 
 .tasks-error {
   display: flex;
@@ -466,4 +470,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   #tasksDialog[open], #taskEditDialog[open], .task-row { animation: none; }
+  #btnRefreshTasks.is-refreshing svg { animation: none; opacity: .7; }
 }

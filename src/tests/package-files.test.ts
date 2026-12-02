@@ -7,7 +7,7 @@ test("every server module is listed in the published files", async () => {
   const files: string[] = JSON.parse(await Bun.file(path.join(root, "package.json")).text()).files;
   const shipped = (await readdir(path.join(root, "server"), { withFileTypes: true }))
     // sw.ts is source; build:web emits the shipped sw.js.
-    .filter((entry) => entry.isFile() && entry.name !== "sw.ts" && /\.(?:ts|js|webmanifest)$/.test(entry.name) && !entry.name.endsWith(".test.ts"))
+    .filter((entry) => entry.isFile() && entry.name !== "sw.ts" && /\.(?:ts|js|html|css|webmanifest)$/.test(entry.name) && !entry.name.endsWith(".test.ts"))
     .map((entry) => `server/${entry.name}`);
   // A missing import here makes the published server fail to start, which no test loads.
   const missing = shipped.filter((file) => !files.some((entry) => entry === file || file.startsWith(`${entry}/`)));

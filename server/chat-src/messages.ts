@@ -1,6 +1,6 @@
 import { createRandomId, LS, LOADED_MESSAGE_LIMIT } from "./state.js";
 import { renderMarkdown } from "./markdown.js";
-import { hasMessageSelection, pruneMessageRows, trimMessages, focusedMessage } from "./message-window.js";
+import { hasMessageSelection, pruneMessageRows, trimMessages, focusedMessage, settlePendingEcho, settleSentMessage } from "./message-window.js";
 import { setRoomPreview } from "./system-messages.js";
 import { renderSystemRow } from "./system-events.js";
 import { installEditor, type EditorElement } from "./editor.js";
@@ -235,13 +235,12 @@ export function initMessages(app: App): void {
       renderMarkdown(body, message.text, app);
       const content = document.createElement("div");
       content.className = "msg-content";
-      content.append(body);
-      if (!message.pending) {
-        const stack = document.createElement("div");
-        stack.className = "msg-receipt-stack";
-        stack.append(app.createReceiptButton(message, own));
-        content.append(stack);
-      }
+      const stack = document.createElement("div");
+      stack.className = "msg-receipt-stack";
+      // An optimistic row already reserves the receipt column, so confirming it
+      // never reflows the bubble; only the button arrives with the server copy.
+      if (!message.pending) stack.append(app.createReceiptButton(message, own));
+      content.append(body, stack);
       row.append(meta, content);
     }
     if (message.senderId !== "system") {
@@ -265,6 +264,10 @@ export function initMessages(app: App): void {
     if (live) row.classList.add("in");
     return row;
   };
+
+  // Confirms an optimistic bubble in place, by exact correlation only.
+  app.settlePendingEcho = (messages) => settlePendingEcho(app, messages);
+  app.settleSentMessage = (messages, sentID, key) => settleSentMessage(app, messages, sentID, key);
 
   app.renderMessages = (live = false, tailLimit = 0) => {
     const room = app.state.room; if (!room) return { skipped: 0 };
@@ -400,7 +403,7 @@ export function initMessages(app: App): void {
     const pending: Message = {
       id: `pending-${createRandomId()}`, roomId: room.id, text,
       senderId: room.kind === "direct" ? LS.sessionID : app.state.myName,
-      senderSessionID: LS.sessionID, createdAt: Date.now(), pending: true,
+      senderSessionID: LS.sessionID, createdAt: Date.now(), pending: true, clientMessageID,
       ...(replyTarget ? { replyToMessageID: replyTarget.id } : {}),
     };
     room.messages.push(pending);
@@ -416,17 +419,30 @@ export function initMessages(app: App): void {
       // long-poll is still waiting to time out.
       app.setOnline(true);
       app.completeAttachments?.(room.id, message.ids);
-      const pendingIndex = room.messages.findIndex((item) => item.id === pending.id);
-      if (pendingIndex >= 0) room.messages.splice(pendingIndex, 1);
-      if (app.state.room?.id !== room.id) return true;
+      if (app.state.room?.id !== room.id) {
+        const pendingIndex = room.messages.findIndex((item) => item.id === pending.id);
+        if (pendingIndex >= 0) room.messages.splice(pendingIndex, 1);
+        return true;
+      }
       const entry = app.state.rooms.get(room.id);
       // The POST snapshot is older than anything polling received while it was
-      // in flight; merge instead of dropping those messages.
+      // in flight; merge instead of dropping those messages. The optimistic
+      // placeholder rides through so its bubble is confirmed in place.
       let current: Room = updated;
       if (entry) {
-        const merged = new Map<string, Message>([...entry.room.messages, ...updated.messages].filter((item) => !item.pending).map((item): [string, Message] => [item.id, { ...item, roomId: updated.id }]));
+        const merged = new Map<string, Message>([...entry.room.messages, ...updated.messages].map((item): [string, Message] => [item.id, { ...item, roomId: updated.id }]));
         const messages = [...merged.values()].sort((a, b) => a.createdAt - b.createdAt);
         if (messages.length > LOADED_MESSAGE_LIMIT) messages.splice(0, messages.length - LOADED_MESSAGE_LIMIT);
+        // Only the id the server named may confirm the row; an older server that
+        // returns no id falls back to a normal render below.
+        const sent = updated as Room & { sentMessageID?: unknown };
+        const sentMessageID = sent.sentMessageID;
+        delete sent.sentMessageID;
+        if (typeof sentMessageID === "string" && sentMessageID) app.settleSentMessage?.(messages, sentMessageID, clientMessageID);
+        // Nothing claimed the placeholder (changed body, older response, trimmed
+        // window): keep it out of the room state either way.
+        const stale = messages.findIndex((item) => item.pending);
+        if (stale >= 0) messages.splice(stale, 1);
         app.cacheRoomSoon?.(room.id);
         current = { ...updated, messages };
       }
@@ -437,8 +453,10 @@ export function initMessages(app: App): void {
         if (latest) setRoomPreview(entry, latest);
       }
       app.renderMessages(true);
-      // Reading history and sending must not teleport to the newest message or mark it read.
-      if (followedBottom) $("#thread")!.scrollTop = $("#thread")!.scrollHeight;
+      // A reader who scrolled away while the send was in flight keeps their place;
+      // the tail is only pinned when they are still following it.
+      const threadEl = $("#thread")!;
+      if (followedBottom && threadEl.scrollHeight - threadEl.scrollTop - threadEl.clientHeight <= 80) threadEl.scrollTop = threadEl.scrollHeight;
       app.renderMembers();
       app.state.unread = entry ? entry.unreadIds.size + (entry.unreadOverflow ? 100 : 0) : 0;
       app.updateBadge();
@@ -451,11 +469,16 @@ export function initMessages(app: App): void {
       const pendingIndex = room.messages.findIndex((item) => item.id === pending.id);
       if (pendingIndex >= 0) room.messages.splice(pendingIndex, 1);
       if (app.state.room?.id === room.id) app.renderMessages(false);
+      // An echo that already carries this retry key is proof the server stored
+      // the message: a lost response must not turn it into a failed or twin send.
+      const stored = (app.state.rooms.get(room.id)?.room ?? room).messages
+        .some((item) => !item.pending && item.clientMessageID === clientMessageID);
       const unchanged = (app.state.draftRevision.get(room.id) || 0) === revision;
       // Someone answered the question first; retrying the answer can never succeed,
       // so keep the text as a draft instead of a failed message.
       const staleReply = Boolean(replyTarget?.isQuestion) && (failure.status === 409 || failure.status === 404);
-      if (staleReply) app.saveDraft(room.id, text);
+      if (stored) { /* delivered; nothing to retry */ }
+      else if (staleReply) app.saveDraft(room.id, text);
       else {
         const failures = app.state.failedMessages.get(room.id) || [];
         app.saveFailedMessages(room.id, [...failures, { id: createRandomId(), text, clientMessageID, ...(replyTarget ? { replyToMessageID: replyTarget.id, replyTarget } : {}) }]);
@@ -468,6 +491,7 @@ export function initMessages(app: App): void {
       autoGrow(input);
       app.updateSendState?.();
       app.updateDraftCount?.();
+      if (stored) return false;
       if (failure.status === 401) { app.openChatSettings(); app.showSendError("sendAuth"); }
       else app.showSendError(failure.network ? "sendNetwork" : "sendFailed", { message: failure.message });
       return false;

@@ -36,10 +36,12 @@ import { readAgentResource, resourceReadFailure } from "./src/rooms/resource-rea
 import { adminTool, adminToolDescription, adminToolSchema } from "./src/agent/admin-client.ts";
 import { runReminderTool } from "./src/center/reminder-client.ts";
 import { loadRoomConfig, resolveClientSettings } from "./src/config/file-config.ts";
+import { configureNotificationDelay } from "./src/center/notification-delay.ts";
 // ponytail: CHAT_ROOM_SERVER_URL switches to central mode (all state on a
 // central server); unset = standalone local-file mode. A chatroom.json(c)/yaml
 // file is the shared fallback; environment variables still override it.
 const connection = resolveClientSettings(loadRoomConfig());
+configureNotificationDelay(connection);
 const centerUrl = connection.url;
 const centerToken = connection.token;
 // A configured OpenCode serve URL is required to wake exited sessions.

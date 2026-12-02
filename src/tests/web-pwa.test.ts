@@ -9,6 +9,7 @@ import path from "node:path";
 
 const browserModule = process.env.CHAT_UI_BROWSER_MODULE;
 const token = "chat-pwa-token";
+const operatorPaths = ["/system", "/system/operator.css", "/system/operator.js"];
 
 test.skipIf(!browserModule)("installs as an app and starts from the shell while offline", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
@@ -89,6 +90,14 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
     expect(await page.locator("#btnPwaUpdate").isHidden()).toBe(true);
     const version = /const VERSION = "([^"]+)"/.exec(worker)?.[1] ?? "";
     expect(version).not.toBe("");
+    for (const pathname of operatorPaths) {
+      const response = await page.evaluate(async (url: string) => {
+        const result = await fetch(url);
+        return [result.status, result.headers.get("cache-control")];
+      }, pathname);
+      expect(response).toEqual([200, "no-store"]);
+    }
+    expect(await page.evaluate(async () => (await fetch("/assets/chat/operator.js")).status)).toBe(404);
     const cached = await page.evaluate(async () => {
       const urls: string[] = [];
       for (const name of await caches.keys()) {
@@ -113,6 +122,7 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
     for (const module of ["/assets/chat/index.js", "/assets/chat/locales/index.js", "/assets/chat/locales/de.js", "/assets/chat/locales/ja.js", "/assets/chat/tasks.js", "/assets/chat/task-form.js", "/assets/chat/task-row.js"]) {
       expect(cached).toContain(module);
     }
+    expect(cached.filter((url: string) => /^\/system(?:\/|$)|\/operator\.(?:js|css)(?:\?|$)/.test(url))).toEqual([]);
     // Every asset on this reload must come from the worker's cache, not the network.
     const offlineAssets: { url: string; fromWorker: boolean }[] = [];
     page.on("response", (response: any) => {
@@ -147,6 +157,9 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
     await page.locator("#chatSettings").waitFor({ state: "hidden" });
     // Chat data must never come from a cache: a stale answer would show deleted rooms.
     expect(await page.evaluate(() => fetch("/rooms/summary").then(() => "served", () => "blocked"))).toBe("blocked");
+    for (const pathname of operatorPaths) {
+      expect(await page.evaluate((url: string) => fetch(url).then(() => "served", () => "blocked"), pathname)).toBe("blocked");
+    }
     await context.setOffline(false);
     await context.close();
   } finally {
@@ -160,7 +173,7 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
 function isolatedEnv(stateDir: string, port: number): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of ["CHAT_ROOM_SERVER_URL", "CHAT_ROOM_SERVER_TOKEN", "CHAT_ROOM_WAKE_SERVE_URL"]) delete env[key];
-  return { ...env, HOME: path.join(stateDir, "home"), XDG_STATE_HOME: path.join(stateDir, "state"), CHAT_ROOM_STATE_DIR: stateDir, CHAT_ROOM_SERVER_HOST: "127.0.0.1", CHAT_ROOM_SERVER_PORT: String(port), CHAT_ROOM_SERVER_TOKEN: token, CHAT_ROOM_TEST_ACCESS_LOG: "1" };
+  return { ...env, HOME: path.join(stateDir, "home"), XDG_STATE_HOME: path.join(stateDir, "state"), CHAT_ROOM_STATE_DIR: stateDir, CHAT_ROOM_SERVER_HOST: "127.0.0.1", CHAT_ROOM_SERVER_PORT: String(port), CHAT_ROOM_SERVER_TOKEN: token, CHAT_ROOM_OPERATOR_TOKEN: "x".repeat(43), CHAT_ROOM_TEST_ACCESS_LOG: "1" };
 }
 
 async function unusedPort() {

@@ -1,6 +1,7 @@
 import type { App, ChatError } from "./app-types.js";
 import { LS } from "./state.js";
 import { closeOnBackdrop } from "./panels.js";
+import { waitForRefresh } from "./refresh-timing.js";
 
 interface AnnouncementEntry { name: string; content?: string; updatedAt?: number }
 interface AnnouncementDraft { name: string; content: string }
@@ -37,6 +38,13 @@ export function initAnnouncements(app: App) {
   }
   function status(text: string) { $("#announcementStatus").textContent = text; }
   function formStatus(text: string) { $("#announcementDialogStatus").textContent = text; }
+  // Show motion without touching the rows, so a fast refresh never collapses the list.
+  const setLoading = (loading: boolean) => {
+    const line = $("#announcementStatus");
+    if (!loading && line.classList.contains("is-loading")) line.textContent = "";
+    line.classList.toggle("is-loading", loading);
+    if (loading) list.setAttribute("aria-busy", "true"); else list.removeAttribute("aria-busy");
+  };
   function count() { $("#announcementCount").textContent = app.t("announcementCount", { count: Array.from($<HTMLTextAreaElement>("#announcementContent").value).length }); }
   const clearPane = () => {
     surface.classList.remove("is-pane");
@@ -80,15 +88,26 @@ export function initAnnouncements(app: App) {
     panelHeading.focus();
     void load(id);
   }
+  function updateSelection() {
+    for (const button of Array.from(list.querySelectorAll("button"))) {
+      if (button.textContent === selected) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+  }
+  // One atomic commit: the old rows survive until the new set replaces them together.
   function render() {
-    list.textContent = "";
+    const fragment = document.createDocumentFragment();
     for (const entry of items) {
       const li = document.createElement("li"), button = document.createElement("button");
       button.type = "button"; button.textContent = entry.name; button.setAttribute("aria-haspopup", "dialog");
-      if (entry.name === selected) button.setAttribute("aria-current", "true");
       button.addEventListener("click", (event) => { event.stopPropagation(); openEditor(entry); });
-      li.append(button); list.append(li);
+      li.append(button); fragment.append(li);
     }
+    const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement)
+      ? document.activeElement.textContent : "";
+    list.replaceChildren(fragment);
+    updateSelection();
+    if (focused) Array.from(list.querySelectorAll("button")).find((button) => button.textContent === focused)?.focus({ preventScroll: true });
     if (!items.length) status(app.t("announcementEmpty"));
   }
   function select(entry: AnnouncementEntry | null) {
@@ -102,7 +121,7 @@ export function initAnnouncements(app: App) {
     name.value = selected || saved?.name || "";
     content.value = saved?.content ?? entry?.content ?? "";
     $("#btnDeleteAnnouncement").hidden = !selected;
-    render(); count();
+    updateSelection(); count();
   }
   function openEditor(entry: AnnouncementEntry | null) {
     select(entry);
@@ -114,27 +133,33 @@ export function initAnnouncements(app: App) {
   }
   async function load(id = roomId()) {
     if (!id) return;
-    const request = ++generation, context = roomGeneration; status(app.t("announcementLoading"));
-    try {
-      const result = await app.api(`/rooms/${encodeURIComponent(id)}/announcements`) as AnnouncementList;
-      if (roomId() !== id || context !== roomGeneration || generation !== request) return;
-      items = Array.isArray(result.announcements) ? result.announcements : [];
-      status("");
-      const chosen = items.find((item) => item.name === selected);
-      if (!chosen) {
-        const stale = selected && draft(id, selected);
-        if (stale) {
-          drafts.set(key(id, ""), { ...stale, name: $<HTMLInputElement>("#announcementName").value.trim() || stale.name });
-          drafts.delete(key(id, selected));
-        }
-        select(null);
-      } else select(chosen);
-      render();
-    } catch (error) {
-      if (roomId() !== id || context !== roomGeneration || generation !== request) return;
+    const request = ++generation, context = roomGeneration;
+    status(app.t("announcementLoading"));
+    setLoading(true);
+    const started = performance.now();
+    let result: AnnouncementList | null = null, failure: ChatError | null = null;
+    try { result = await app.api(`/rooms/${encodeURIComponent(id)}/announcements`) as AnnouncementList; }
+    catch (error) { failure = error as ChatError; }
+    if (failure?.status !== 401) await waitForRefresh(started);
+    if (roomId() !== id || context !== roomGeneration || generation !== request) return;
+    setLoading(false);
+    if (failure) {
       status(app.t("announcementLoadFailed"));
-      if ((error as ChatError).status === 401) app.openChatSettings();
+      if (failure.status === 401) app.openChatSettings();
+      return;
     }
+    items = Array.isArray(result?.announcements) ? result.announcements : [];
+    const chosen = items.find((item) => item.name === selected);
+    if (!chosen) {
+      const stale = selected && draft(id, selected);
+      if (stale) {
+        drafts.set(key(id, ""), { ...stale, name: $<HTMLInputElement>("#announcementName").value.trim() || stale.name });
+        drafts.delete(key(id, selected));
+      }
+      select(null);
+    } else select(chosen);
+    render();
+    if (items.length) status("");
   }
   $<HTMLTextAreaElement>("#announcementContent").addEventListener("input", () => {
     editorRevision++; count(); storeDraft();
@@ -154,7 +179,7 @@ export function initAnnouncements(app: App) {
         method: "PUT", body: JSON.stringify({ sessionID: LS.sessionID, content }),
       }) as AnnouncementSaved;
       if (currentRoom(id, context)) {
-        generation++; items = [...items.filter((item) => item.name !== name), result.announcement]; render();
+        generation++; setLoading(false); items = [...items.filter((item) => item.name !== name), result.announcement]; render();
         clearDraftIfUnchanged(id, draftName, captured);
         if (editorMatches(captured)) { select(result.announcement); status(app.t("announcementSaved")); formStatus(""); dialog.close(); }
         else if (!selected) {
@@ -184,7 +209,7 @@ export function initAnnouncements(app: App) {
       if (!(await app.confirmAction(app.t("announcementDeleteConfirm", { name })))) return;
       await app.api(`/rooms/${encodeURIComponent(id)}/announcements/${encodeURIComponent(name)}`, { method: "DELETE", body: JSON.stringify({ sessionID: LS.sessionID }) });
       if (currentRoom(id, context)) {
-        generation++; items = items.filter((item) => item.name !== name); render();
+        generation++; setLoading(false); items = items.filter((item) => item.name !== name); render();
         clearDraftIfUnchanged(id, name, captured);
         if (editorMatches(captured)) { select(null); status(app.t("announcementDeleted")); formStatus(""); dialog.close(); }
       }
@@ -228,6 +253,7 @@ export function initAnnouncements(app: App) {
     if (surface.open && !surface.classList.contains("is-pane")) closeSurface(false);
     formStatus("");
     roomGeneration++; generation++; saveToken++; $<HTMLButtonElement>("#btnSaveAnnouncement").disabled = false;
-    selected = ""; items = []; select(null); void load(id);
+    // Drop the old room's rows before the new request starts, never during it.
+    selected = ""; items = []; setLoading(false); list.replaceChildren(); select(null); void load(id);
   });
 }

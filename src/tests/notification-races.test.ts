@@ -4,13 +4,14 @@ import path from "node:path";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { backgroundServiceKey } from "../center/queue-transport.ts";
 
-const keys = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CHAT_ROOM_STATE_DIR"] as const;
+const keys = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CHAT_ROOM_STATE_DIR", "CHAT_ROOM_NOTIFICATION_JITTER_MS"] as const;
 const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 const root = mkdtempSync(path.join(tmpdir(), "room-notification-races-"));
 process.env.HOME = path.join(root, "home");
 process.env.XDG_CONFIG_HOME = path.join(root, "config");
 process.env.XDG_STATE_HOME = path.join(root, "xdg-state");
 process.env.CHAT_ROOM_STATE_DIR = path.join(root, "rooms");
+process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
 const [store, { createNotifier }, receiverState, queue, inbox, { wakeSessions }] = await Promise.all([
   import("../state/store.ts"), import("../runtime/plugin-notifications.ts"), import("../state/receiver-state.ts"), import("../center/queue.ts"), import("../center/center-inbox.ts"), import("../center/center-wake.ts"),
 ]);

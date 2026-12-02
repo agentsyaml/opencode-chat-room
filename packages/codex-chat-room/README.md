@@ -77,13 +77,15 @@ codex plugin add chat-room@codex-chat-room
 
 Start Codex with the server settings in its environment. The plugin declaration
 forwards `CHAT_ROOM_CONFIG`, `CHAT_ROOM_SERVER_URL`, `CHAT_ROOM_SERVER_TOKEN`,
-`CHAT_ROOM_DELIVERY`, and `CHAT_ROOM_CODEX_BIN` to the MCP process; Codex does
-not pass other environment variables through.
+`CHAT_ROOM_DELIVERY`, `CHAT_ROOM_CODEX_BIN`,
+`CHAT_ROOM_NOTIFICATION_DELAY_MS`, and `CHAT_ROOM_NOTIFICATION_JITTER_MS` to the
+MCP process; Codex does not pass other environment variables through.
 
 The plugin also reads `chatroom.json`, `chatroom.jsonc`, `chatroom.yaml`, or
 `chatroom.yml` from the current directory, then `$XDG_CONFIG_HOME/chatroom/`
 (usually `~/.config/chatroom/`). `client.url`, `client.token`,
-`client.delivery`, and `client.codexBin` apply; environment variables still win.
+`client.delivery`, `client.codexBin`, `client.notificationDelayMs`, and
+`client.notificationJitterMs` apply; environment variables still win.
 Set `CHAT_ROOM_CONFIG` to choose a file explicitly.
 
 Codex copies plugin files into its cache without `node_modules`, so prefer JSON or
@@ -107,6 +109,15 @@ optional and must match the server's `CHAT_ROOM_SERVER_TOKEN`.
 
 Set `CHAT_ROOM_DELIVERY=0` to disable automatic delivery and use `room poll`
 only. `CHAT_ROOM_CODEX_BIN` overrides the `codex` executable used for queueing.
+
+Delivery waits only for rooms where the session is not named with `@`. A named
+mention queues at once; `@all`/`@所有人`, system notices, and mentions beyond the
+first 300 characters do not skip the wait. The wait is the fixed
+`client.notificationDelayMs` plus a random `0..client.notificationJitterMs`
+sample. Both default to `0` and `2000` ms, accept integers from `0` to `60000`,
+and can be set with `CHAT_ROOM_NOTIFICATION_DELAY_MS` and
+`CHAT_ROOM_NOTIFICATION_JITTER_MS`. Set both to `0` to restore immediate
+delivery everywhere.
 
 ## Use
 

@@ -84,12 +84,13 @@ async function freePort(): Promise<number> {
   });
 }
 
-function startChatServer(stateDir: string, port: number, token: string) {
+function startChatServer(stateDir: string, port: number, token: string, operatorToken = "") {
   const env: NodeJS.ProcessEnv = {
     ...envFor(stateDir, true),
     CHAT_ROOM_SERVER_HOST: "127.0.0.1",
     CHAT_ROOM_SERVER_PORT: String(port),
     CHAT_ROOM_SERVER_TOKEN: token,
+    CHAT_ROOM_OPERATOR_TOKEN: operatorToken,
     CHAT_ROOM_STORAGE: "local",
     CHAT_ROOM_CHANNELD: "0",
   };
@@ -288,9 +289,10 @@ async function stopChatServer(started: ReturnType<typeof startChatServer>): Prom
     const port = await freePort();
     const secondPort = await freePort();
     const token = `pg-server-${randomBytes(6).toString("hex")}`;
+    const operatorToken = randomBytes(32).toString("base64url");
     const base = `http://127.0.0.1:${port}`;
     const secondBase = `http://127.0.0.1:${secondPort}`;
-    const first = startChatServer(stateDir, port, token);
+    const first = startChatServer(stateDir, port, token, operatorToken);
     let restarted: ReturnType<typeof startChatServer> | undefined;
     let second: ReturnType<typeof startChatServer> | undefined;
     try {
@@ -300,7 +302,7 @@ async function stopChatServer(started: ReturnType<typeof startChatServer>): Prom
       const sent = await api(base, token, `/rooms/${encodeURIComponent(room.id)}/messages`, "POST", { sessionID: "owner", text: "server hello" }) as { messages: Array<{ text: string }> };
       expect(sent.messages.at(-1)?.text).toBe("server hello");
 
-      second = startChatServer(stateDir, secondPort, token);
+      second = startChatServer(stateDir, secondPort, token, operatorToken);
       await waitForServer(secondBase, token, second);
       const secondRoom = await api(secondBase, token, "/rooms", "POST", { name: "second instance room", ownerId: "owner", sessionID: "owner" }) as { id: string };
       const secondSent = await api(secondBase, token, `/rooms/${encodeURIComponent(room.id)}/messages`, "POST", { sessionID: "owner", text: "from second instance" }) as { messages: Array<{ text: string }> };
@@ -311,22 +313,97 @@ async function stopChatServer(started: ReturnType<typeof startChatServer>): Prom
         expect(rooms.map((item) => item.id)).toEqual(expect.arrayContaining([room.id, secondRoom.id]));
       }
 
+      for (const name of ["Alice", "Bob", "Departing"]) {
+        await api(base, token, `/rooms/${room.id}/join`, "POST", { sessionID: `human-${name}`, participantId: name, participantName: name });
+      }
+      const systemRoom = `/system/rooms/${room.id}`;
+      const detail = await api(base, operatorToken, systemRoom) as {
+        room: { ownerId: string; ownerMembershipID: string | null };
+        candidates: Array<{ name: string; membershipID: string }>;
+        audit: unknown[];
+      };
+      const transfer = (address: string, name: string) => {
+        const target = detail.candidates.find((candidate) => candidate.name === name);
+        if (!target) throw new Error(`Missing preview candidate: ${name}`);
+        return fetch(`${address}${systemRoom}/owner`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${operatorToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            membershipID: target.membershipID,
+            expectedOwnerId: detail.room.ownerId,
+            expectedOwnerMembershipID: detail.room.ownerMembershipID,
+            reason: "Isolated PostgreSQL recovery",
+          }),
+        });
+      };
+      await api(secondBase, token, `/rooms/${room.id}/leave`, "POST", { sessionID: "human-Departing" });
+      expect((await transfer(base, "Departing")).status).toBe(409);
+      const afterDeparture = await api(base, operatorToken, systemRoom) as typeof detail;
+      expect(afterDeparture.room).toEqual(detail.room);
+      expect(afterDeparture.audit).toEqual(detail.audit);
+      expect(afterDeparture.candidates.map(({ name }) => name)).not.toContain("Departing");
+
+      const results = await Promise.all([transfer(base, "Alice"), transfer(secondBase, "Bob")]);
+      expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+
       await stopChatServer(second);
       second = undefined;
       first.child.kill("SIGTERM");
       await exitOf(first.child);
       await sleep(500);
 
-      restarted = startChatServer(stateDir, port, token);
+      restarted = startChatServer(stateDir, port, token, operatorToken);
       await waitForServer(base, token, restarted);
       const history = await api(base, token, `/rooms/${encodeURIComponent(room.id)}/history?limit=100`) as { messages: Array<{ text: string }> };
       expect(history.messages.map((message) => message.text)).toEqual(expect.arrayContaining(["server hello", "from second instance"]));
+      const recovered = await api(base, operatorToken, systemRoom) as {
+        room: { ownerId: string };
+        audit: Array<{ previousOwner: string; targetName: string; reason: string }>;
+      };
+      expect(recovered.room.ownerId).toBe(results[0]?.ok ? "Alice" : "Bob");
+      expect(recovered.audit).toEqual([expect.objectContaining({
+        previousOwner: detail.room.ownerId, targetName: recovered.room.ownerId, reason: "Isolated PostgreSQL recovery",
+      })]);
+      expect(history.messages.filter(({ text }) => text === `System operator handed the room to ${recovered.room.ownerId}`)).toHaveLength(1);
+      expect(history.messages.some(({ text }) => text.includes("Isolated PostgreSQL recovery"))).toBe(false);
     } finally {
       if (restarted) await stopChatServer(restarted);
       if (second) await stopChatServer(second);
       await stopChatServer(first);
     }
   });
+
+  test("recovers HTTP reads and writes after PostgreSQL loses the server connection", async () => {
+    const stateDir = path.join(root, "http-recovery");
+    mkdirSync(stateDir, { recursive: true });
+    await dropSchema();
+    const port = await freePort();
+    const token = randomBytes(16).toString("hex");
+    const base = `http://127.0.0.1:${port}`;
+    const started = startChatServer(stateDir, port, token);
+    const headers = { Authorization: `Bearer ${token}` };
+    try {
+      await waitForServer(base, token, started);
+      const before = await api(base, token, "/rooms", "POST", { name: "__Test_before_disconnect", ownerId: "owner", sessionID: "owner" }) as { id: string };
+      const admin = new PgDatabase(url);
+      try {
+        const backends = admin.query("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'opencode-chat-room' AND pid <> pg_backend_pid()").all() as { pid: number }[];
+        expect(backends).toHaveLength(1);
+        expect(admin.query("SELECT pg_terminate_backend(?) AS ended").get(backends[0]!.pid)).toEqual({ ended: true });
+      } finally {
+        admin.close();
+      }
+      const first = await fetch(`${base}/rooms`, { headers, signal: AbortSignal.timeout(12_000) });
+      expect([200, 500]).toContain(first.status);
+      await first.arrayBuffer();
+      const after = await api(base, token, "/rooms", "POST", { name: "__Test_after_disconnect", ownerId: "owner", sessionID: "owner" }) as { id: string };
+      const rooms = await api(base, token, "/rooms") as { id: string }[];
+      expect(rooms.map(({ id }) => id).sort()).toEqual([before.id, after.id].sort());
+      expect(started.child.exitCode).toBeNull();
+    } finally {
+      await stopChatServer(started);
+    }
+  }, 60_000);
 
   test("migrates empty SQLite state into PostgreSQL", async () => {
     const stateDir = path.join(root, "empty-source");
@@ -376,6 +453,8 @@ async function stopChatServer(started: ReturnType<typeof startChatServer>): Prom
       .run(roomID, roomID, "admin-session", "admin-owner", "admin-membership", 1, "enrollment-hash", now + 60_000, null, now);
     sourceDb.query("INSERT INTO room_reminders(id,room_id,creator_session_id,text,schedule_type,at,expression,timezone,paused,next_run_at,created_at,initiator) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
       .run("reminder-1", roomID, "admin-session", "reminder text", "once", null, null, null, 0, now + 60_000, now, "owner");
+    sourceDb.query("INSERT INTO system_operator_audit(id,room_id,actor,previous_owner,previous_owner_membership,target_name,target_membership,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
+      .run("audit-1", roomID, "operator", "owner", null, "next owner", "next-membership", "Migration fixture", now);
     await closeStateDatabases();
     await dropSchema();
 
@@ -394,6 +473,8 @@ async function stopChatServer(started: ReturnType<typeof startChatServer>): Prom
     const db = await openStateDatabase(store.databasePath());
     expect(Number((db.query("SELECT COUNT(*) AS count FROM admin_rooms").get() as { count: number }).count)).toBe(1);
     expect(Number((db.query("SELECT COUNT(*) AS count FROM room_reminders").get() as { count: number }).count)).toBe(1);
+    expect(db.query("SELECT room_id, reason FROM system_operator_audit WHERE id=?").get("audit-1"))
+      .toMatchObject({ room_id: roomID, reason: "Migration fixture" });
     const inserted = db.query("INSERT INTO messages(id,room_id,sender_id,text,created_at) VALUES(?,?,?,?,?) RETURNING seq")
       .get("pg-only", roomID, "owner", "written while PostgreSQL is active", Date.now()) as { seq: number };
     expect(inserted.seq).toBe(4);

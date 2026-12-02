@@ -15,6 +15,10 @@ const activityState = (member: Member): string => {
 
 export function initMembers(app: App) {
   const $ = app.$;
+  let renderedRoster = "", memberRequest = 0;
+  const rosterKey = (room: Room) => JSON.stringify([
+    room.id, room.kind, room.ownerId, room.adminIds ?? [], room.adminSessionID, app.state.myName, app.locale,
+  ]);
 
   app.mentionNames = () => {
     const room = app.state.room, members = room && app.state.memberSessions.get(room.id);
@@ -26,22 +30,26 @@ export function initMembers(app: App) {
   app.mentionExists = (name: string) => name === "all" || name === app.state.myName || app.mentionNames().has(name);
 
   app.renderMembers = () => {
-    const people = app.state.room?.participants || [];
+    const room = app.state.room, people = room?.participants || [];
     const membersLabel = $<I18nElement>("#btnMembers .action-label");
     if (membersLabel) app.setText(membersLabel, "membersCount", { count: people.length });
     const list = $("#memberList");
     if (!list) return;
-    list.textContent = "";
-    for (const person of people) {
-      const row = document.createElement("li"), name = document.createElement("span"), time = document.createElement("span");
-      name.textContent = person.name;
-      time.className = "m-time";
-      time.textContent = app.fmtTime(person.joinedAt ?? 0);
-      row.append(name, time);
-      list.append(row);
+    if (!room || renderedRoster !== rosterKey(room)) {
+      renderedRoster = "";
+      const rows = document.createDocumentFragment();
+      for (const person of people) {
+        const row = document.createElement("li"), name = document.createElement("span"), time = document.createElement("span");
+        name.textContent = person.name;
+        time.className = "m-time";
+        time.textContent = app.fmtTime(person.joinedAt ?? 0);
+        row.append(name, time);
+        rows.append(row);
+      }
+      list.replaceChildren(rows);
+      const memberEmpty = $("#memberEmpty");
+      if (memberEmpty) memberEmpty.hidden = people.length > 0;
     }
-    const memberEmpty = $("#memberEmpty");
-    if (memberEmpty) memberEmpty.hidden = people.length > 0;
     if (app.mentionActive) app.updateMentionList?.();
     void app.loadManageableMembers();
   };
@@ -51,11 +59,13 @@ export function initMembers(app: App) {
     if (!room || app.state.memberApiUnavailable.has(room.id)) return;
     const list = $("#memberList");
     if (!list) return;
-    const generation = app.state.pollGeneration;
+    const generation = app.state.pollGeneration, request = ++memberRequest;
+    const isCurrent = () => request === memberRequest && current(app, room.id, generation);
     clearTimeout(app.state.memberRefreshTimer);
     try {
       const members = await app.api(`/rooms/${encodeURIComponent(room.id)}/members`) as Member[];
-      if (!current(app, room.id, generation)) return;
+      const active = app.state.room;
+      if (!isCurrent() || !active) return;
       const previous = app.state.memberSessions.get(room.id) || [];
       const signature = (items: ReadonlyArray<{ sessionID?: string; name?: string; type?: string }>) => items.map((member) => `${member.sessionID}\0${member.name}\0${member.type}`).sort().join("\u0001");
       const changed = signature(previous) !== signature(members);
@@ -63,11 +73,9 @@ export function initMembers(app: App) {
       if (changed && app.mentionActive) app.updateMentionList?.();
       if (changed && room.kind !== "direct" && room.messages.some((message) => !message.senderSessionID && message.senderId === app.state.myName)) app.rerenderMessages();
       const rows = Array.from<HTMLElement>(list.querySelectorAll("li[data-member-session-id]"));
-      const actionKey = `${room.ownerId}\u0000${(room.adminIds ?? []).join("\u0000")}`;
-      const actionsChanged = list.dataset.actionKey !== actionKey;
-      list.dataset.actionKey = actionKey;
+      const actionKey = rosterKey(active), actionsChanged = renderedRoster !== actionKey;
       if (actionsChanged || signature(rows.map((row) => ({ sessionID: row.dataset.memberSessionId, name: row.dataset.memberName, type: row.dataset.memberType }))) !== signature(members)) {
-        list.textContent = "";
+        const nextRows = document.createDocumentFragment();
         const selfIsAgent = members.find((member) => member.sessionID === LS.sessionID)?.type === "agent";
         for (const member of members) {
           const row = document.createElement("li"), name = document.createElement("span"), identity = document.createElement("span"), actions = document.createElement("span");
@@ -83,8 +91,10 @@ export function initMembers(app: App) {
             // The backend binds the real membership; the UI only hides impossible actions.
             if (canRemoveMember(app, member, selfIsAgent, LS.sessionID)) actions.append(actionButton(member, "removeMember", app.kickMember));
           }
-          row.append(actions); list.append(row);
+          row.append(actions); nextRows.append(row);
         }
+        list.replaceChildren(nextRows);
+        renderedRoster = actionKey;
       } else for (const member of members) updateActivity(list.querySelector(`[data-member-session-id="${CSS.escape(member.sessionID)}"]`), member, app);
       const memberEmpty = $("#memberEmpty");
       if (memberEmpty) memberEmpty.hidden = members.length > 0;
@@ -94,6 +104,7 @@ export function initMembers(app: App) {
         if (current(app, room.id, generation) && !document.hidden) void app.loadManageableMembers();
       }, 5000);
     } catch (error) {
+      if (!isCurrent()) return;
       const status = errorStatus(error);
       if (status === 401) app.openChatSettings();
       else if (status === 404) app.state.memberApiUnavailable.add(room.id);

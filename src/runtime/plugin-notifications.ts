@@ -16,6 +16,7 @@ import { withMessageIds } from "../center/message-ids.ts";
 import { notificationPrefix } from "../center/notification-budget.ts";
 import { claimBackgroundAttempt } from "../state/receiver-state.ts";
 import { serializeSessionPush } from "../center/center-inbox.ts";
+import { forgetNotificationWait, markNotificationAttempt, notificationMergeable, notificationPacing, scheduleNotificationRetry } from "../center/notification-delay.ts";
 import { prepareReceiptCandidate, receiptDestination } from "../agent/agent-receipts.ts";
 import {
   getOrCreatePendingAdmission,
@@ -47,6 +48,11 @@ export function createNotifier(deps: {
         : `${head} FAIL ${r.value.status} ${r.value.url}`;
     });
     await fs.appendFile(notifyPath(), lines.join("\n") + "\n", "utf8").catch(() => {});
+  }
+
+  async function logDefer(roomId: string, waitMs: number) {
+    const line = `[${timeOf(Date.now())}] room=${roomId} DEFER ${Math.max(0, Math.round(waitMs))}ms`;
+    await fs.appendFile(notifyPath(), `${line}\n`, "utf8").catch(() => {});
   }
 
   function render(batch: NotifyBatch, name: string, roomKind: "group" | "direct", items: QueueItem[]) {
@@ -147,9 +153,14 @@ export function createNotifier(deps: {
     const displayDelta = withMessageIds(deliverable);
     const { prompt, capped } = render(batch, entry.name, roomKind, displayDelta);
     const deltaTs = deliverable.reduce((max, m) => Math.max(max, m.createdAt), 0);
+    // An unattempted pending admission can be replaced by the merged in-order
+    // batch, so a later named @ is one prompt instead of two.
+    const pending = existing?.state === "pending" ? pendingAdmission(sessionID, batch.roomId) : undefined;
+    const merge = pending !== undefined && notificationMergeable(pending, deliverable, entry.name, sessionID);
     const admission = getOrCreatePendingAdmission(
-      sessionID, batch.roomId, displayDelta, prompt, deltaTs, capped,
+      sessionID, batch.roomId, displayDelta, prompt, deltaTs, capped, merge,
     );
+    if (merge && pending && admission.id !== pending.id) forgetNotificationWait(pending.id);
     if (admission.state === "admitted" && deltaTs <= admission.maxTs) {
       await deps.bumpQueued(batch.roomId, sessionID, admission.maxTs);
       return { url, status: entry.protocol === "v2" ? 200 : 204 };
@@ -164,6 +175,7 @@ export function createNotifier(deps: {
       (protocol === "v2" && currentEntry.receiverOwnerID !== transport.receiverOwnerID) || currentKind !== roomKind) {
       rejectPendingAdmission(sessionID, batch.roomId, admission.id);
       clearPendingAdmission(sessionID, batch.roomId, Number.MAX_SAFE_INTEGER);
+      forgetNotificationWait(admission.id);
       return undefined;
     }
     const currentCutoff = Math.max(currentEntry.lastReadTs ?? 0, currentEntry.lastQueuedTs ?? 0);
@@ -172,6 +184,15 @@ export function createNotifier(deps: {
     if (!currentAdmission || currentAdmission.id !== admission.id) {
       return notifyTargetUnlocked(sessionID, batch, transport);
     }
+    const deferred = notificationPacing(currentAdmission, delta, currentEntry.name, sessionID);
+    if (deferred && "deferAt" in deferred) {
+      if (deferred.sampled) void logDefer(batch.roomId, deferred.deferAt - Date.now());
+      scheduleNotificationRetry(`notify:${JSON.stringify([sessionID, batch.roomId])}`, deferred.deferAt,
+        () => queueTarget(sessionID, batch, transport));
+      return undefined;
+    }
+    const flush = deferred?.flush === true;
+    markNotificationAttempt(admission.id);
     if (protocol === "v2") prepareReceiptCandidate({
       admissionID: admission.id, sessionID, roomID: batch.roomId, membershipID: currentEntry.membershipID,
       receiverOwnerID: currentEntry.receiverOwnerID, destination: receiptDestination(""),
@@ -183,11 +204,19 @@ export function createNotifier(deps: {
     if (result !== "delivered") {
       // Keep one line per failure: an idle host that never receives is otherwise invisible.
       console.warn(`[chat-room] delivery ${result} room=${batch.roomId} session=${sessionID} protocol=${entry.protocol}`);
-      if (result === "rejected") rejectPendingAdmission(sessionID, batch.roomId, admission.id);
+      if (result === "rejected") {
+        rejectPendingAdmission(sessionID, batch.roomId, admission.id);
+        forgetNotificationWait(admission.id);
+      }
       return { url, status: result === "unreachable" ? 0 : 400 };
     }
     markPendingAdmissionAdmitted(sessionID, batch.roomId, admission.id);
+    forgetNotificationWait(admission.id);
     if (admission.maxTs > 0) await deps.bumpQueued(batch.roomId, sessionID, admission.maxTs);
+    if (flush) {
+      scheduleNotificationRetry(`notify:${JSON.stringify([sessionID, batch.roomId])}`, Date.now(),
+        () => queueTarget(sessionID, batch, transport));
+    }
     if (entry.protocol === "v2" && addressedTs > 0 && targetTransport.backgroundSession && claimBackgroundAttempt(
       sessionID, batch.roomId, service, addressedTs,
     )) {
@@ -201,7 +230,7 @@ export function createNotifier(deps: {
     return batch.messages.reduce((max, message) => Math.max(max, message.createdAt), 0);
   }
 
-  function queueTarget(sessionID: string, batch: NotifyBatch): Promise<NotifyAttempt[]> {
+  function queueTarget(sessionID: string, batch: NotifyBatch, transport?: QueueTransport): Promise<NotifyAttempt[]> {
     const key = JSON.stringify([batch.roomId, sessionID]);
     const existing = queues.get(key);
     if (existing) {
@@ -220,7 +249,7 @@ export function createNotifier(deps: {
         const current = state.latest;
         state.latest = undefined;
         try {
-          const attempt = await notifyTarget(sessionID, current);
+          const attempt = await notifyTarget(sessionID, current, transport);
           if (attempt) attempts.push(attempt);
         } catch (error) {
           firstError ??= error;

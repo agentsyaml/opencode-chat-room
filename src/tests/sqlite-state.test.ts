@@ -11,6 +11,7 @@ process.env.HOME = path.join(root, "home");
 process.env.XDG_CONFIG_HOME = path.join(root, "config");
 process.env.XDG_STATE_HOME = path.join(root, "state");
 process.env.CHAT_ROOM_STATE_DIR = path.join(root, "state-data");
+process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
 const store = await import("../state/store.ts");
 const { pollKnownSessions } = await import("../../plugin");
 const { closeReceiverState } = await import("../state/receiver-state.ts");

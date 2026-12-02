@@ -16,6 +16,7 @@ import { claimBackgroundAttempt } from "../state/receiver-state.ts";
 import { prepareReceiptCandidate, receiptDestination } from "../agent/agent-receipts.ts";
 import { serializeSessionPush } from "./session-delivery.ts";
 export { serializeSessionPush } from "./session-delivery.ts";
+import { forgetNotificationWait, markNotificationAttempt, notificationMergeable, notificationPacing, scheduleNotificationRetry } from "./notification-delay.ts";
 import {
   sendAsyncNotification,
   sendQueue,
@@ -28,8 +29,18 @@ import {
 
 export type InboxItem = QueueItem & { roomId: string; roomName: string; roomKind?: "group" | "direct" };
 const inboxChecks = new Set<string>();
+// A timer that fired during an in-flight check: run once after that check ends.
+const inboxRetries = new Set<string>();
 const restoreScans = new Map<string, { beforeSeq?: number; untilTs?: number }>();
 const restoreKey = (sessionID: string, roomID: string) => JSON.stringify([sessionID, roomID]);
+
+function scheduleInboxRetry(opts: CenterOpts, sessionID: string, transport: QueueTransport): void {
+  if (!inboxRetries.has(sessionID)) return;
+  scheduleNotificationRetry(`center-inbox:${sessionID}`, Date.now(), async () => {
+    if (!inboxRetries.delete(sessionID)) return;
+    await checkCenterInbox(opts, sessionID, transport);
+  });
+}
 
 function render(roomName: string, roomId: string, roomKind: "group" | "direct", name: string, items: QueueItem[]) {
   const { lines, capped } = formatNotificationLines(items);
@@ -42,7 +53,10 @@ export async function checkCenterInbox(
   sessionID: string,
   transport: QueueTransport,
 ): Promise<void> {
-  if (inboxChecks.has(sessionID)) return;
+  if (inboxChecks.has(sessionID)) {
+    inboxRetries.add(sessionID);
+    return;
+  }
   inboxChecks.add(sessionID);
   try {
     await serializeSessionPush(sessionID, async () => {
@@ -75,6 +89,7 @@ export async function checkCenterInbox(
     // The next inbox poll retries failed delivery.
   } finally {
     inboxChecks.delete(sessionID);
+    scheduleInboxRetry(opts, sessionID, transport);
   }
 }
 
@@ -206,7 +221,10 @@ export async function pushItemsToSession(
     const deltaTs = deliverable.reduce((max, item) => Math.max(max, item.createdAt), 0);
     const displayDelta = withMessageIds(deliverable);
     const { prompt, capped } = render(batch[0]!.roomName, roomId, roomKind, recipient.name ?? "you", displayDelta);
-    const admission = getOrCreatePendingAdmission(sessionID, roomId, displayDelta, prompt, deltaTs, capped);
+    const pending = existing?.state === "pending" ? pendingAdmission(sessionID, roomId) : undefined;
+    const merge = pending !== undefined && notificationMergeable(pending, deliverable, recipient.name, sessionID);
+    const admission = getOrCreatePendingAdmission(sessionID, roomId, displayDelta, prompt, deltaTs, capped, merge);
+    if (merge && pending && admission.id !== pending.id) forgetNotificationWait(pending.id);
     const addressedTs = recipient.name
       ? admission.items.filter((item) => explicitlyAddresses(item, recipient.name!, sessionID, roomKind))
         .reduce((max, item) => Math.max(max, item.createdAt), 0)
@@ -222,6 +240,7 @@ export async function pushItemsToSession(
       (current.roomKind ?? "group") !== roomKind) {
       rejectPendingAdmission(sessionID, roomId, admission.id);
       clearPendingAdmission(sessionID, roomId, Number.MAX_SAFE_INTEGER);
+      forgetNotificationWait(admission.id);
       continue;
     }
     const currentCutoff = Math.max(current.lastReadTs ?? 0, current.lastQueuedTs ?? 0, queuedTs[roomId] ?? 0);
@@ -230,6 +249,16 @@ export async function pushItemsToSession(
     if (!currentAdmission || currentAdmission.id !== admission.id) {
       continue;
     }
+    const deferred = notificationPacing(currentAdmission, delta, current.name ?? recipient.name, sessionID);
+    if (deferred && "deferAt" in deferred) {
+      // A busy check coalesces this timer into its after-sweep drain; otherwise
+      // this timer runs the check itself with the same sampled deadline.
+      scheduleNotificationRetry(`center-inbox:${sessionID}`, deferred.deferAt,
+        () => checkCenterInbox(opts, sessionID, transport));
+      continue;
+    }
+    const flush = deferred?.flush === true;
+    markNotificationAttempt(admission.id);
     if (transport.protocol === "v2" && current.protocol === "v2") prepareReceiptCandidate({
       admissionID: admission.id, sessionID, roomID: roomId, membershipID: current.membershipID,
       receiverOwnerID: current.receiverOwnerID, destination: receiptDestination(opts.center),
@@ -241,14 +270,22 @@ export async function pushItemsToSession(
     if (result !== "delivered") {
       // Keep one line per failure: an idle host that never receives is otherwise invisible.
       console.warn(`[chat-room] delivery ${result} room=${roomId} session=${sessionID} protocol=${transport.protocol}`);
-      if (result === "rejected") rejectPendingAdmission(sessionID, roomId, admission.id);
+      if (result === "rejected") {
+        rejectPendingAdmission(sessionID, roomId, admission.id);
+        forgetNotificationWait(admission.id);
+      }
       if (result === "rejected" || worst === "delivered") worst = result;
       continue;
     }
     markPendingAdmissionAdmitted(sessionID, roomId, admission.id);
+    forgetNotificationWait(admission.id);
     void request(opts, "/active", "POST", { sessionID }).catch(() => {});
     if (admission.maxTs > 0 && await markQueued(opts, roomId, sessionID, admission.maxTs)) {
       clearPendingAdmission(sessionID, roomId, admission.maxTs);
+    }
+    if (flush) {
+      scheduleNotificationRetry(`center-inbox:${sessionID}`, Date.now(),
+        () => checkCenterInbox(opts, sessionID, transport));
     }
     if (transport.protocol === "v2" && transport.backgroundSession && addressedTs > 0 &&
       claimBackgroundAttempt(sessionID, roomId, backgroundServiceKey(target, opts.center), addressedTs)) {

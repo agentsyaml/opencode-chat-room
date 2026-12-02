@@ -1,6 +1,6 @@
 {
   "name": "@alexsun-top/opencode-chat-room",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "description": "A chat-room server, web client, terminal client, and OpenCode/Codex/dsh plugins.",
   "license": "MIT",
   "repository": {
@@ -52,6 +52,9 @@
     "server/message-recall-routes.ts",
     "server/room-payload.ts",
     "server/room-owner.ts",
+    "server/operator-auth.ts",
+    "server/operator-routes.ts",
+    "server/operator-state.ts",
     "server/newrooms.ts",
     "server/join-requests.ts",
     "server/room-join.ts",
@@ -65,6 +68,8 @@
     "server/room-reminders.ts",
     "server/wake.ts",
     "server/chat.html",
+    "server/system.html",
+    "server/operator.css",
     "server/manifest.webmanifest",
     "server/sw.js",
     "server/assets",

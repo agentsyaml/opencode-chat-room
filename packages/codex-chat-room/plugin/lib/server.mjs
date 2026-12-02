@@ -92,7 +92,7 @@ export function startServer(options = {}) {
     const output = options.output ?? process.stdout;
     const env = options.env ?? process.env;
     const cfg = centerConfig(env);
-    const { delivery: deliveryEnabled, codexBin } = resolveCodexConfig(env);
+    const { delivery: deliveryEnabled, codexBin, notificationDelayMs, notificationJitterMs } = resolveCodexConfig(env);
     const log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
     const deliveries = new Map();
     const send = (message) => {
@@ -101,7 +101,15 @@ export function startServer(options = {}) {
     const ensureDelivery = (threadID) => {
         if (!deliveryEnabled || !threadID || deliveries.has(threadID))
             return;
-        deliveries.set(threadID, startDelivery({ cfg, threadID, log, spawnFn: options.spawnFn, bin: codexBin }));
+        deliveries.set(threadID, startDelivery({
+            cfg,
+            threadID,
+            log,
+            spawnFn: options.spawnFn,
+            bin: codexBin,
+            delayMs: notificationDelayMs,
+            jitterMs: notificationJitterMs,
+        }));
     };
     const callRoom = async (args, threadID) => {
         if (!threadID) {

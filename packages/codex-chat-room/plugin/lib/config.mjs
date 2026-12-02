@@ -44,6 +44,24 @@ function optionalBoolean(value, where) {
         throw new Error(`chatroom config: ${where} must be true or false`);
     return value;
 }
+const MAX_NOTIFICATION_MS = 60000;
+function optionalMilliseconds(value, where) {
+    if (value === undefined)
+        return undefined;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > MAX_NOTIFICATION_MS) {
+        throw new Error(`chatroom config: ${where} must be an integer from 0 to ${MAX_NOTIFICATION_MS}`);
+    }
+    return value;
+}
+function envMilliseconds(env, key) {
+    const value = envValue(env, key);
+    if (value === undefined)
+        return undefined;
+    if (!/^\d+$/.test(value) || Number(value) > MAX_NOTIFICATION_MS) {
+        throw new Error(`chatroom config: ${key} must be an integer from 0 to ${MAX_NOTIFICATION_MS}`);
+    }
+    return Number(value);
+}
 function parseClient(value) {
     const raw = asRecord(value, "client");
     if (!raw)
@@ -53,6 +71,8 @@ function parseClient(value) {
         token: optionalString(raw.token, "client.token"),
         delivery: optionalBoolean(raw.delivery, "client.delivery"),
         codexBin: optionalString(raw.codexBin, "client.codexBin"),
+        notificationDelayMs: optionalMilliseconds(raw.notificationDelayMs, "client.notificationDelayMs"),
+        notificationJitterMs: optionalMilliseconds(raw.notificationJitterMs, "client.notificationJitterMs"),
     };
 }
 function parseRoomConfig(value) {
@@ -199,5 +219,9 @@ export function resolveCodexConfig(env = process.env, cwd = process.cwd()) {
         token: envValue(env, "CHAT_ROOM_SERVER_TOKEN") ?? file?.client?.token ?? file?.token ?? "",
         delivery: delivery === undefined ? file?.client?.delivery ?? true : delivery !== "0",
         codexBin: envValue(env, "CHAT_ROOM_CODEX_BIN") ?? file?.client?.codexBin ?? "codex",
+        // Only unmentioned recipients wait: delay is fixed, jitter spreads the
+        // rest so many agents do not queue at the same instant.
+        notificationDelayMs: envMilliseconds(env, "CHAT_ROOM_NOTIFICATION_DELAY_MS") ?? file?.client?.notificationDelayMs ?? 0,
+        notificationJitterMs: envMilliseconds(env, "CHAT_ROOM_NOTIFICATION_JITTER_MS") ?? file?.client?.notificationJitterMs ?? 2000,
     };
 }

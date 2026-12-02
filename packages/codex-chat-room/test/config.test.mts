@@ -47,12 +47,16 @@ test("reads JSON and prefers client settings over top-level values", () => {
     token: "client-token",
     delivery: false,
     codexBin: "/opt/codex",
+    notificationDelayMs: undefined,
+    notificationJitterMs: undefined,
   });
   assert.deepEqual(resolveCodexConfig(env, root), {
     url: "https://client.example",
     token: "client-token",
     delivery: false,
     codexBin: "/opt/codex",
+    notificationDelayMs: 0,
+    notificationJitterMs: 2000,
   });
 });
 
@@ -72,6 +76,8 @@ test("reads JSONC with comments, trailing commas and // inside strings", () => {
     token: "jsonc-token",
     delivery: true,
     codexBin: "codex",
+    notificationDelayMs: 0,
+    notificationJitterMs: 2000,
   });
 });
 
@@ -89,6 +95,8 @@ client:
     token: "yaml-token",
     delivery: false,
     codexBin: "/usr/local/bin/codex",
+    notificationDelayMs: 0,
+    notificationJitterMs: 2000,
   });
 });
 
@@ -124,6 +132,8 @@ test("environment values override the file", () => {
     token: "env-token",
     delivery: false,
     codexBin: "/env/codex",
+    notificationDelayMs: 0,
+    notificationJitterMs: 2000,
   });
 });
 
@@ -164,4 +174,51 @@ test("invalid known fields fail without echoing the token", () => {
       return true;
     },
   );
+});
+
+test("notification timing comes from the file with env overrides and explicit zero", () => {
+  const root = temp();
+  const file = write(root, "chatroom.json", JSON.stringify({
+    client: { notificationDelayMs: 1500, notificationJitterMs: 300 },
+  }));
+  const env = { ...envFor(root), CHAT_ROOM_CONFIG: file };
+  const fromFile = resolveCodexConfig(env, root);
+  assert.equal(fromFile.notificationDelayMs, 1500);
+  assert.equal(fromFile.notificationJitterMs, 300);
+
+  const zero = {
+    ...env,
+    CHAT_ROOM_NOTIFICATION_DELAY_MS: "0",
+    CHAT_ROOM_NOTIFICATION_JITTER_MS: "0",
+  };
+  assert.equal(resolveCodexConfig(zero, root).notificationDelayMs, 0);
+  assert.equal(resolveCodexConfig(zero, root).notificationJitterMs, 0);
+
+  const envOverride = {
+    ...env,
+    CHAT_ROOM_NOTIFICATION_DELAY_MS: "2500",
+    CHAT_ROOM_NOTIFICATION_JITTER_MS: "4000",
+  };
+  const fromEnv = resolveCodexConfig(envOverride, root);
+  assert.equal(fromEnv.notificationDelayMs, 2500);
+  assert.equal(fromEnv.notificationJitterMs, 4000);
+});
+
+test("notification timing rejects non-integers outside 0..60000", () => {
+  const root = temp();
+  for (const value of [-1, 1.5, 60001]) {
+    const file = write(root, `bad-${value}.json`, JSON.stringify({
+      client: { notificationDelayMs: value },
+    }));
+    assert.throws(
+      () => loadRoomConfig({ ...envFor(root), CHAT_ROOM_CONFIG: file }, root),
+      /client\.notificationDelayMs must be an integer from 0 to 60000/,
+    );
+  }
+  for (const value of ["-1", "1.5", "60001", "abc"]) {
+    assert.throws(
+      () => resolveCodexConfig({ ...envFor(root), CHAT_ROOM_NOTIFICATION_JITTER_MS: value }, root),
+      /CHAT_ROOM_NOTIFICATION_JITTER_MS must be an integer from 0 to 60000/,
+    );
+  }
 });
