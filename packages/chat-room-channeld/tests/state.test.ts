@@ -74,6 +74,65 @@ describe("channel state", () => {
     state.close();
   });
 
+  test("event and planned deliveries roll back together when enqueue fails", () => {
+    const file = tempFile();
+    const state = openState(file);
+    const trigger = new DatabaseSync(file);
+    trigger.exec(
+      "CREATE TRIGGER fail_delivery BEFORE INSERT ON channel_deliveries BEGIN SELECT RAISE(ABORT, 'enqueue failure'); END;",
+    );
+    trigger.close();
+    expect(() =>
+      state.commitIngestWithPlan(event(), () => [{
+        ruleId: "relay",
+        ruleVersion: 1,
+        target: "mock/b/out",
+        payload: JSON.stringify({ text: "one" }),
+      }])
+    ).toThrow("enqueue failure");
+    expect(state.countEvents()).toBe(0);
+    expect(state.listDeliveries()).toHaveLength(0);
+    state.close();
+  });
+
+  test("a duplicate commit never evaluates the plan against changed config", () => {
+    const state = openState(tempFile());
+    const first = state.commitIngestWithPlan(event(), () => [{
+      ruleId: "relay",
+      ruleVersion: 1,
+      target: "mock/b/out",
+      payload: "one",
+    }]);
+    expect(first.result.duplicate).toBe(false);
+    expect(first.created).toHaveLength(1);
+
+    let planned = 0;
+    const second = state.commitIngestWithPlan(event({ eventId: "evt-2" }), () => {
+      planned += 1;
+      return [{ ruleId: "relay", ruleVersion: 2, target: "mock/b/out", payload: "two" }];
+    });
+    expect(second.result).toEqual({ duplicate: true, existingEventId: "evt-1" });
+    expect(second.created).toHaveLength(0);
+    expect(planned).toBe(0);
+    expect(state.listDeliveries()).toHaveLength(1);
+    expect(state.listDeliveries()[0]?.payload).toBe("one");
+    state.close();
+  });
+
+  test("the plan callback receives the stored event with its ingressSeq", () => {
+    const state = openState(tempFile());
+    let stored: IngestEvent | undefined;
+    const { result } = state.commitIngestWithPlan(event(), (item) => {
+      stored = item;
+      return [];
+    });
+    if (result.duplicate) throw new Error("expected a new event");
+    expect(stored?.eventId).toBe("evt-1");
+    expect(stored?.ingressSeq).toBe(result.ingressSeq);
+    expect(stored?.ingressSeq).toBe(1);
+    state.close();
+  });
+
   test("sharding picks the oldest pending delivery for its own account", async () => {
     const state = openState(tempFile());
     const ruleA = { ...RULE, id: "a" };
@@ -204,6 +263,8 @@ describe("channel state", () => {
     ).toThrow("echo failure");
     expect(state.listReceipts(failing.deliveryId)).toHaveLength(0);
     expect(state.findEcho("mock/b/out", "native-3")).toBeUndefined();
+    // The sent transition rolls back with the failed receipt/echo insert.
+    expect(state.getDelivery(failing.deliveryId)?.state).toBe("pending");
     state.close();
   });
 

@@ -160,10 +160,12 @@ export function initMessagePolling(app: App, isUnreadMessage: (message: Message,
          if (entry && item.createdAt > entry.readTs && isUnreadMessage(item, app) && !entry.unreadIds.has(item.id)) {
            entry.unreadIds.set(item.id, item); unreadChanged = true;
          }
-         // An answer to a question clears that question even before the room is read.
-         if (entry && item.answerToMessageID && entry.unreadIds.get(item.answerToMessageID)?.isQuestion) {
+         // The excerpt is attached only when answered_by points at this message,
+         // so later replies do not clear the question again.
+         if (entry && item.answerQuestionExcerpt && item.answerToMessageID && entry.unreadIds.get(item.answerToMessageID)?.isQuestion) {
            entry.unreadIds.delete(item.answerToMessageID); unreadChanged = true;
          }
+         if (item.answerQuestionExcerpt && item.answerToMessageID) app.settleQuestionAnswer?.(roomId, item.answerToMessageID, item);
        }
       // A changed recall version means rows were hidden since the last look; refetch
       // the newest page and patch the rows already on screen.

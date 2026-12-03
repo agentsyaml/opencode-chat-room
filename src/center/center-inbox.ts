@@ -13,7 +13,7 @@ import { explicitlyAddresses } from "./mentions.ts";
 import { withMessageIds } from "./message-ids.ts";
 import { notificationPrefix } from "./notification-budget.ts";
 import { claimBackgroundAttempt } from "../state/receiver-state.ts";
-import { prepareReceiptCandidate, receiptDestination } from "../agent/agent-receipts.ts";
+import { markReceiptDelivered, prepareReceiptCandidate, receiptDestination } from "../agent/agent-receipts.ts";
 import { serializeSessionPush } from "./session-delivery.ts";
 export { serializeSessionPush } from "./session-delivery.ts";
 import { forgetNotificationWait, markNotificationAttempt, notificationMergeable, notificationPacing, scheduleNotificationRetry } from "./notification-delay.ts";
@@ -32,6 +32,9 @@ const inboxChecks = new Set<string>();
 // A timer that fired during an in-flight check: run once after that check ends.
 const inboxRetries = new Set<string>();
 const restoreScans = new Map<string, { beforeSeq?: number; untilTs?: number }>();
+// Mention gating exists for backlog a restarted process finds unread. A message
+// that arrives while this process runs must reach the session without an @.
+const processStartedAt = Date.now();
 const restoreKey = (sessionID: string, roomID: string) => JSON.stringify([sessionID, roomID]);
 
 function scheduleInboxRetry(opts: CenterOpts, sessionID: string, transport: QueueTransport): void {
@@ -166,12 +169,18 @@ export async function pushItemsToSession(
   }
   let worst: PushResult = "delivered";
   for (const [roomId, batch] of rooms) {
-    const roomMentionOnly = mentionOnly && !qualifiedRooms.has(roomId);
+    let roomMentionOnly = mentionOnly && !qualifiedRooms.has(roomId);
+    // A message that arrived after this process started is not backlog: deliver
+    // it now instead of waiting for an @ that may come minutes later.
+    if (roomMentionOnly && batch.some((item) => item.createdAt >= processStartedAt)) roomMentionOnly = false;
     type Recipient = { name?: string; protocol?: "v1" | "v2"; receiverOwnerID?: string; membershipID?: string; lastReadTs?: number; lastQueuedTs?: number; roomKind?: "group" | "direct"; host?: string; directory?: string };
     let recipient: Recipient | undefined;
     try {
       const registry = await request(opts, `/rooms/${encodeURIComponent(roomId)}/registry`, "GET") as Record<string, Recipient>;
       recipient = registry[sessionID];
+      // A room with one agent is bot-manned: mention-gating it leaves the only
+      // agent asleep until someone @-mentions it.
+      if (roomMentionOnly && Object.values(registry).filter((member) => member.protocol !== undefined).length === 1) roomMentionOnly = false;
     } catch { continue; }
     if (!recipient || (recipient.protocol ?? "v1") !== (transport.protocol ?? "v1")) continue;
     if (transport.protocol === "v2" && transport.receiverOwnerID && recipient.receiverOwnerID !== transport.receiverOwnerID) continue;
@@ -259,11 +268,11 @@ export async function pushItemsToSession(
     }
     const flush = deferred?.flush === true;
     markNotificationAttempt(admission.id);
-    if (transport.protocol === "v2" && current.protocol === "v2") prepareReceiptCandidate({
+    const candidate = transport.protocol === "v2" && current.protocol === "v2" ? prepareReceiptCandidate({
       admissionID: admission.id, sessionID, roomID: roomId, membershipID: current.membershipID,
       receiverOwnerID: current.receiverOwnerID, destination: receiptDestination(opts.center),
       items: admission.items, prompt: admission.prompt, capped: admission.capped,
-    });
+    }) : undefined;
     const result = transport.protocol === "v1"
       ? await sendAsyncNotification(target, sessionID, admission.prompt)
       : await sendQueue(target, sessionID, admission.prompt, admission.id, "steer");
@@ -277,6 +286,7 @@ export async function pushItemsToSession(
       if (result === "rejected" || worst === "delivered") worst = result;
       continue;
     }
+    markReceiptDelivered(candidate);
     markPendingAdmissionAdmitted(sessionID, roomId, admission.id);
     forgetNotificationWait(admission.id);
     void request(opts, "/active", "POST", { sessionID }).catch(() => {});

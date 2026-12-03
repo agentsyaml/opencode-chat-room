@@ -449,6 +449,22 @@ describe.serial("local V2 notification admission", () => {
     expect(sends).toBe(0);
   });
 
+  test("the only agent in a room receives an unmentioned message", async () => {
+    const soloRoom = `room-${crypto.randomUUID()}`;
+    const ownerID = "123e4567-e89b-42d3-a456-426614174002";
+    await setRegistry({ [soloRoom]: { [sessionID]: {
+      serverUrl: "", apiPrefix: "/api", protocol: "v2", receiverOwnerID: ownerID, name: "bob", lastReadTs: 0,
+    } } });
+    let notification = "";
+    const target = notifier({ protocol: "v2", receiverOwnerID: ownerID, mentionOnlySessions: new Set([sessionID]),
+      promptQueue: async (sid, id, text, delivery) => { notification = text; return { id, sessionID: sid, delivery }; },
+    }, async () => true);
+    await target.notifyTarget(sessionID, { roomId: soloRoom, roomName: "dev", messages: [
+      { ...msg, roomId: soloRoom, text: "ordinary note" },
+    ] });
+    expect(notification).toContain("ordinary note");
+  });
+
   test("a restored local mention delivers and acknowledges the complete unread batch", async () => {
     const restoreRoom = `room-${crypto.randomUUID()}`;
     const ownerID = "123e4567-e89b-42d3-a456-426614174000";
@@ -643,6 +659,27 @@ describe.serial("local V2 notification admission", () => {
       expect(postBodies.some((body) => body.ts === 20)).toBe(true);
     } finally { globalThis.fetch = originalFetch; }
   });
+});
+
+test("a matched V2 delivered steer queues exact delivery IDs", async () => {
+  const room = `room-${crypto.randomUUID()}`;
+  const owner = crypto.randomUUID();
+  await setRegistry({ [room]: { [sessionID]: {
+    serverUrl: "", apiPrefix: "/api", protocol: "v2", name: "bob", lastReadTs: 0,
+    membershipID: "membership", receiverOwnerID: owner,
+  } } });
+  const target = notifier({ protocol: "v2", receiverOwnerID: owner, backgroundSession: async () => false,
+    promptQueue: async (sid, id, _text, mode) => ({ id, sessionID: sid, delivery: mode }),
+  }, async () => true);
+  await target.notifyTarget(sessionID, { roomId: room, roomName: "dev", messages: [
+    { ...msg, roomId: room, text: "routine update", createdAt: 101 },
+  ] });
+  const [{ readyReceiptDeliveries }, { receiptDestination }] = await Promise.all([
+    import("../state/receiver-state.ts"), import("../agent/agent-receipts.ts"),
+  ]);
+  const queued = readyReceiptDeliveries(receiptDestination(""), owner, Date.now());
+  expect(queued).toHaveLength(1);
+  expect(queued[0]!.value.messageIDs).toEqual(["message-1"]);
 });
 
 afterAll(() => {

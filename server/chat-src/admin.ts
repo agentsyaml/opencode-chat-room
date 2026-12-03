@@ -33,6 +33,9 @@ export function initAdmin(app: App) {
   const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => app.$<T>(selector) as T;
   const dialog = $<HTMLDialogElement>("#editRoomDialog");
   let agents: AgentEntry[] = [], people: RegistryAgent[] = [], generation = 0, agentsReady = false, rosterReady = false, opener: HTMLElement | null = null;
+  // Only a real input marks the form dirty; the registry fills controls without events,
+  // so a late GET can never make a draft typed during it look untouched.
+  let dirty = false;
   const tabs = [...dialog.querySelectorAll<HTMLElement>('[role="tab"]')];
 
   // One tab stop for the visible tabs; arrow keys move selection like a native tab widget.
@@ -111,6 +114,7 @@ export function initAdmin(app: App) {
 
   function open() {
     const room = app.state.room; if (!room) return;
+    dirty = false;
     $<HTMLInputElement>("#editRoomName").value = room.name;
     $<HTMLInputElement>("#editRoomDescription").value = room.description || "";
     $<HTMLInputElement>("#editRoomJoinPolicy").checked = room.joinPolicy === "approval";
@@ -153,6 +157,14 @@ export function initAdmin(app: App) {
   closeOnBackdrop(ownerDialog, () => ownerDialog.close());
   $("#btnCloseEditRoom").addEventListener("click", () => dialog.close());
   $("#btnCancelEditRoom").addEventListener("click", () => dialog.close());
+  // A backdrop click closes an untouched form; edits and a save in flight hold it.
+  closeOnBackdrop(dialog, () => {
+    if (dirty || $<HTMLButtonElement>("#editRoomForm button[type=submit]").disabled) return;
+    dialog.close();
+  });
+  for (const type of ["input", "change"]) {
+    $("#editRoomForm").addEventListener(type, () => { dirty = true; });
+  }
   dialog.addEventListener("close", () => {
     const target = opener;
     opener = null;

@@ -202,17 +202,18 @@ function emitIngest(state: AdapterState, event: IngestEvent): Promise<boolean> {
     });
   });
 }
-async function handleSyncEvent(state: AdapterState, item: SyncItem): Promise<void> {
+/** Returns true when the event is settled (ignored or committed) and the batch may continue. */
+async function handleSyncEvent(state: AdapterState, item: SyncItem): Promise<boolean> {
   const { roomId, event } = item;
-  if (event.type !== "m.room.message") return;
+  if (event.type !== "m.room.message") return true;
   const content = isRecord(event.content) ? event.content : undefined;
   const sender = typeof event.sender === "string" ? event.sender : undefined;
   const eventId = typeof event.event_id === "string" ? event.event_id : undefined;
   const text = content && typeof content.body === "string" ? content.body : "";
-  if (content?.msgtype !== "m.text" || !sender || !eventId || !text.trim()) return;
-  if (sender === state.userId) return;
+  if (content?.msgtype !== "m.text" || !sender || !eventId || !text.trim()) return true;
+  if (sender === state.userId) return true;
   const source: Endpoint = { platform: "matrix", accountId: state.accountId, roomId };
-  await emitIngest(state, {
+  return emitIngest(state, {
     schemaVersion: EVENT_SCHEMA_VERSION,
     eventId: `matrix-${state.accountId}-${roomId}-${eventId}`,
     kind: "message.created",
@@ -246,12 +247,19 @@ async function pollLoop(config: MatrixConfig, state: AdapterState): Promise<void
       if (outcome.retryAfterMs === undefined) backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
       continue;
     }
-    since = outcome.page.nextBatch;
-    state.nextBatch = since;
-    backoff = 1000;
+    let committed = true;
     for (const item of outcome.page.events) {
       if (state.stopped) return;
-      await handleSyncEvent(state, item);
+      if (!(await handleSyncEvent(state, item))) { committed = false; break; }
+    }
+    if (committed) {
+      since = outcome.page.nextBatch;
+      state.nextBatch = since;
+      backoff = 1000;
+    } else {
+      // Hold next_batch so the page replays; the host dedup absorbs re-sent events.
+      await sleep(backoff);
+      backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
     }
   }
 }

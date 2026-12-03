@@ -29,6 +29,33 @@ export function initJoinRequests(app: App) {
     || app.state.rooms.get(roomId)?.room.name || roomId;
   const approveText = (request: JoinRequest) => app.t("joinRequestApproveLabel", { name: request.name });
   const denyText = (request: JoinRequest) => app.t("joinRequestDenyLabel", { name: request.name });
+  let badgeGeneration = 0, badgeInFlight = false;
+
+  // One batched request drives the rail markers for every room the visitor
+  // manages. Routine ticks coalesce into the request already in flight, while a
+  // decision starts a fresh request that supersedes the stale answer. Only a
+  // successful array for the same browser identity is authoritative.
+  async function refreshPendingBadges(immediate = false) {
+    if (badgeInFlight && !immediate) return;
+    badgeInFlight = true;
+    const generation = ++badgeGeneration;
+    try {
+      const sessionID = LS.sessionID;
+      const data = await app.api(`/rooms/pending-join-requests?sessionID=${encodeURIComponent(sessionID)}`) as { roomIDs?: unknown };
+      if (generation !== badgeGeneration || LS.sessionID !== sessionID) return;
+      if (!Array.isArray(data?.roomIDs)) return;
+      const next = new Set(data.roomIDs.filter((id): id is string => typeof id === "string"));
+      const current = app.state.pendingJoinRequests;
+      if (next.size === current.size && [...next].every((id) => current.has(id))) return;
+      app.state.pendingJoinRequests = next;
+      renderRoomLists();
+    } catch {
+      // Mixed-version servers and offline ticks keep the last authoritative state.
+    } finally {
+      if (generation === badgeGeneration) badgeInFlight = false;
+    }
+  }
+  app.refreshPendingJoinBadges = refreshPendingBadges;
 
   app.showJoinPending = (roomId: string, name: string) => {
     clearTimeout(pending.timer);
@@ -281,6 +308,7 @@ export function initJoinRequests(app: App) {
       renderRequests();
       focusAfterRequest(index);
       if (action === "approve") void app.refreshRoomMeta?.();
+      void refreshPendingBadges(true);
     } catch (error) {
       if (statusOf(error) === 404) {
         requests = requests.filter((entry) => entry.sessionID !== request.sessionID);
@@ -288,12 +316,14 @@ export function initJoinRequests(app: App) {
         app.setText($("#joinRequestsStatus"), "joinRequestAlreadyHandled");
         renderRequests();
         focusAfterRequest(index);
+        void refreshPendingBadges(true);
       } else if (statusOf(error) === 403) {
         deniedRoomId = room.id; requests = []; renderRequests();
+        void refreshPendingBadges(true);
       } else {
         item.removeAttribute("aria-busy"); approve.disabled = false; deny.disabled = false;
         app.setText($("#joinRequestsStatus"), "joinRequestActionFailed", { message: error instanceof Error ? error.message : String(error) });
-        if (statusOf(error) === 409) void refreshRequests();
+        if (statusOf(error) === 409) { void refreshRequests(); void refreshPendingBadges(true); }
       }
     }
   }

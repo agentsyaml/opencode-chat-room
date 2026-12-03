@@ -89,6 +89,22 @@ test.skipIf(!browserModule)("local browser covers room, GFM, and moderation flow
     await alice.locator("#chatView").waitFor({ state: "visible" });
     expect(await alice.title()).toBe("Design room · OC Chat");
     expect(await alice.locator(".rail-brand").textContent()).toContain("OC Chat");
+    // A long snapshot label must not crush the mark, wrap the name, or cross the divider.
+    const brand = await alice.locator("#roomRail .rail-brand").evaluate((node: HTMLElement) => {
+      const tag = node.querySelector<HTMLElement>(".version-tag")!;
+      const label = tag.textContent;
+      tag.textContent = "v0.8.6-snapshot.ea7597d81cc5";
+      const mark = node.querySelector<HTMLElement>(".brand-mark")!.getBoundingClientRect();
+      const name = node.querySelector<HTMLElement>(".brand-name")!.getBoundingClientRect();
+      const rail = node.parentElement!.getBoundingClientRect();
+      const box = tag.getBoundingClientRect();
+      const result = { mark: [mark.width, mark.height], nameHeight: name.height, inside: box.right <= rail.right };
+      tag.textContent = label;
+      return result;
+    });
+    expect(brand.mark).toEqual([34, 34]);
+    expect(brand.nameHeight).toBeLessThan(40);
+    expect(brand.inside).toBe(true);
     expect(unauthorized.length).toBe(1);
     await alice.locator("#btnSettings").click();
     await alice.locator('#chatSettings [data-settings-tab="connection"]').click();

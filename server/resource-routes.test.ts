@@ -49,6 +49,12 @@ test("resource API keeps uploads member-gated and serves safe ranged content", a
     const range = await req("/rooms/"+room.id+"/resources/"+resource.id+"/content","GET",{"Range":"bytes=0-3"});
     if (range.status !== 206 || range.headers.get("Content-Range") !== "bytes 0-3/10" || range.headers.get("X-Content-Type-Options") !== "nosniff") throw new Error("range response was unsafe: "+range.status+" "+range.headers.get("Content-Range")+" "+await range.text());
     if ((await range.arrayBuffer()).byteLength !== 4) throw new Error("range length mismatch");
+    const svgUpload = await req("/rooms/"+room.id+"/resources","POST",{"X-Session-ID":"member","X-File-Name":encodeURIComponent("diagram.svg"),"Content-Type":"application/octet-stream"},'<svg xmlns="http://www.w3.org/2000/svg"><circle cx="4" cy="4" r="4"/></svg>');
+    const svgResource = (await svgUpload.json()).resource;
+    const svgContent = await req("/rooms/"+room.id+"/resources/"+svgResource.id+"/content");
+    const svgType = svgContent.headers.get("Content-Type"), svgDisposition = svgContent.headers.get("Content-Disposition") || "";
+    if (svgUpload.status !== 201 || svgType !== "application/octet-stream" || !svgDisposition.startsWith("attachment")) throw new Error("SVG content was not served as an attachment: "+svgUpload.status+" "+svgType+" "+svgDisposition);
+    if (svgContent.headers.get("X-Content-Type-Options") !== "nosniff") throw new Error("SVG content lost nosniff");
     const hugeRange = await req("/rooms/"+room.id+"/resources/"+resource.id+"/content","GET",{"Range":"bytes=999999999999999999999-"});
     if (hugeRange.status !== 416) throw new Error("invalid range was not rejected");
     const invalidID = await req("/rooms/"+room.id+"/resources/not-a-uuid","GET",{"X-Session-ID":"member"});

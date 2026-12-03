@@ -155,6 +155,11 @@
   .version-tag { font: 600 10px/1 var(--font-mono); color: var(--ink-3); background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 3px 7px; white-space: nowrap; }
   .version-tag:empty { display: none; }
   .rail-brand .version-tag { align-self: center; }
+  /* The rail keeps the mark and the name intact; a long release tag clips itself. */
+  .brand-mark { flex: none; }
+  .rail-brand { min-width: 0; }
+  .rail-brand .brand-name { white-space: nowrap; }
+  .rail-brand .version-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tagline { margin: 8px 0 26px; font-size: 13.5px; color: var(--ink-2); }
 
   .field { display: block; margin-bottom: 14px; }

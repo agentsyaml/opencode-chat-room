@@ -66,7 +66,7 @@
   <section id="joinView" class="view" hidden>
     <div class="join-shell">
       <header class="join-head">
-        <div class="wordmark-row"><span class="brand-mark" aria-hidden="true">OC</span><p class="wordmark" data-i18n="brand">OC Chat</p><span class="version-tag">{{version}}</span></div>
+        <div class="wordmark-row"><span class="brand-mark" aria-hidden="true">OC</span><p class="wordmark" data-i18n="brand">OC Chat</p><span class="version-tag" title="{{version}}">{{versionLabel}}</span></div>
         <button id="btnJoinSettings" class="join-settings" type="button" aria-haspopup="dialog" aria-controls="chatSettings" aria-expanded="false">
           <svg class="fluent-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="/assets/fluent-icons.svg#fluent-options-24"></use></svg>
           <span data-i18n="settings">Settings</span>
@@ -425,7 +425,7 @@
    <!-- Shared room workspace. -->
   <section id="chatView" class="view" hidden>
     <aside id="roomRail" class="room-rail" aria-label="Rooms" data-i18n-aria-label="roomsLabel">
-      <div class="rail-brand"><span class="brand-mark">OC</span><span data-i18n="brand">OC Chat</span><span class="version-tag">{{version}}</span></div>
+      <div class="rail-brand"><span class="brand-mark">OC</span><span class="brand-name" data-i18n="brand">OC Chat</span><span class="version-tag" title="{{version}}">{{versionLabel}}</span></div>
       <div class="rail-label"><span data-i18n="existingRooms">Rooms</span><span class="rail-tools"><button id="btnNewRoom" class="icon-btn" type="button" aria-label="Create a room" data-i18n-aria-label="newRoom" aria-haspopup="dialog" aria-controls="createRoomDialog" aria-expanded="false"><svg class="fluent-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="/assets/fluent-icons.svg#fluent-add-24"></use></svg></button><button id="btnRefreshRooms" class="icon-btn" type="button" aria-label="Refresh rooms" data-i18n-aria-label="refreshRooms"><svg class="fluent-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="/assets/fluent-icons.svg#fluent-arrow_sync-24"></use></svg></button></span></div>
       <ul id="roomListChat" class="rail-rooms"></ul>
       <p id="roomListChatEmpty" class="hint" data-i18n="noRooms" hidden></p>
@@ -781,6 +781,10 @@
         <button type="button" id="btnCloseReaders" class="reader-close" data-i18n-aria-label="close" aria-label="Close"><svg class="fluent-icon close-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="/assets/fluent-icons.svg#fluent-dismiss-24"></use></svg></button>
       </div>
       <ul id="readerList" class="receipt-reader-list" aria-label="Message readers" data-i18n-aria-label="readerPanelTitle"></ul>
+      <section id="deliveredGroup" class="reader-delivered" hidden>
+        <p id="deliveredCount" class="hint"></p>
+        <ul id="deliveredList" class="receipt-reader-list"></ul>
+      </section>
     </aside>
 
     <footer class="composer">

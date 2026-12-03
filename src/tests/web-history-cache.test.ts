@@ -108,6 +108,118 @@ test.skipIf(!browserModule)("windowed history paginates upward, caches locally, 
   } finally { await browser?.close(); server.kill("SIGTERM"); await new Promise((resolve) => server.once("exit", resolve)); await rm(stateDir, { recursive: true, force: true }); }
 }, 90000);
 
+test.skipIf(!browserModule)("the snapshot keeps confirmed rows while optimistic and legacy pending rows stay out", async () => {
+  const { chromium } = await import(pathToFileURL(browserModule!).href);
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-cache-pending-"));
+  const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  let browser: any;
+  try {
+    await waitForServer(origin);
+    browser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_UI_BROWSER_EXECUTABLE });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+    page.setDefaultTimeout(15000);
+    await page.addInitScript((value: string) => localStorage.setItem("chat.token", value), token);
+    await page.goto(`${origin}/chat`);
+    await page.locator("#inName").fill("__Test_PendingOwner");
+    await page.locator("#inRoomName").fill("__Test_PendingCache");
+    await page.locator("#btnCreate").click();
+    await page.locator("#chatView").waitFor({ state: "visible" });
+    await page.locator("#msgInput").fill("__Test_confirmed");
+    await page.locator("#btnSend").click();
+    const confirmed = page.locator('#msgList [data-msg-id]:not([data-msg-id^="pending-"])').filter({ hasText: "__Test_confirmed" }).last();
+    await confirmed.waitFor();
+    const confirmedId = (await confirmed.getAttribute("data-msg-id"))!;
+    const roomId = await page.evaluate(async (url: string) => (await import(url)).app.state.room.id, "/assets/chat/state.js");
+    const written = await page.evaluate(async ({ url, roomId, confirmedId }: { url: string; roomId: string; confirmedId: string }) => {
+      const { app } = await import(url);
+      const room = app.state.room;
+      const optimistic = { id: "pending-live", roomId, text: "__Test_live_pending", senderId: "pending", senderSessionID: app.LS.sessionID, createdAt: Date.now() + 1, pending: true, clientMessageID: "live" };
+      const read = () => new Promise<any>((resolve) => {
+        const request = indexedDB.open("chat-room-history", 1);
+        request.onsuccess = () => {
+          const db = request.result;
+          const get = db.transaction("rooms", "readonly").objectStore("rooms").get(roomId);
+          get.onsuccess = () => { db.close(); resolve(get.result); };
+          get.onerror = () => { db.close(); resolve(null); };
+        };
+        request.onerror = () => resolve(null);
+      });
+      const baseline = Number((await read())?.savedAt || 0);
+      room.messages.push(optimistic);
+      app.cacheRoomSoon(roomId);
+      // A post-injection write must prove the confirmed row is present; a missing
+      // or stale record cannot pass.
+      const deadline = Date.now() + 10000;
+      let record = await read();
+      while (Date.now() < deadline && !((record?.room?.messages || []).some((message: any) => message.id === confirmedId) && Number(record?.savedAt || 0) > baseline)) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        record = await read();
+      }
+      if (!record?.room) return { persisted: false, ids: [], liveInMemory: false, legacyWritten: false };
+      // Write a record an older client could have left behind, then read it back.
+      const legacy = { id: "pending-legacy", roomId, text: "__Test_legacy_pending", senderId: "pending", senderSessionID: app.LS.sessionID, createdAt: Date.now() + 2, pending: true, clientMessageID: "legacy" };
+      await new Promise<void>((resolve) => {
+        const request = indexedDB.open("chat-room-history", 1);
+        request.onsuccess = () => {
+          const db = request.result, tx = db.transaction("rooms", "readwrite");
+          tx.objectStore("rooms").put({ ...record, room: { ...record.room, messages: [...record.room.messages, legacy] } });
+          tx.oncomplete = tx.onerror = () => { db.close(); resolve(); };
+        };
+        request.onerror = () => resolve();
+      });
+      const afterLegacy = await read();
+      return {
+        persisted: true,
+        ids: (record.room.messages || []).map((message: any) => message.id),
+        liveInMemory: room.messages.some((message: any) => message.id === "pending-live"),
+        legacyWritten: (afterLegacy?.room?.messages || []).some((message: any) => message.id === "pending-legacy"),
+      };
+    }, { url: "/assets/chat/state.js", roomId, confirmedId });
+    expect(written.persisted).toBe(true);
+    expect(written.liveInMemory).toBe(true);
+    expect(written.ids).toContain(confirmedId);
+    expect(written.ids).not.toContain("pending-live");
+    expect(written.legacyWritten).toBe(true);
+    await page.route(/\/rooms(?:\?|\/)/, (route: any) => route.abort());
+    await page.route(/\/inbox(?:\?|$)/, (route: any) => route.abort());
+    await page.reload();
+    await page.locator("#chatView").waitFor({ state: "visible" });
+    const restored = await page.evaluate(async (url: string) => {
+      const { app } = await import(url);
+      return { ids: app.state.room.messages.map((message: any) => message.id), text: document.querySelector("#msgList")?.textContent || "" };
+    }, "/assets/chat/state.js");
+    expect(restored.ids).toContain(confirmedId);
+    expect(restored.ids).not.toContain("pending-live");
+    expect(restored.ids).not.toContain("pending-legacy");
+    expect(restored.text).toContain("__Test_confirmed");
+    expect(restored.text).not.toContain("__Test_live_pending");
+    expect(restored.text).not.toContain("__Test_legacy_pending");
+    // A debounced write that loses its room must not recreate the removed cache row.
+    await page.evaluate(async ({ url, cacheUrl, roomId }: { url: string; cacheUrl: string; roomId: string }) => {
+      const { app } = await import(url);
+      app.cacheRoomSoon(roomId);
+      app.state.rooms.delete(roomId);
+      await (await import(cacheUrl)).deleteCachedRoom(roomId);
+    }, { url: "/assets/chat/state.js", cacheUrl: "/assets/chat/message-cache.js", roomId });
+    await page.waitForTimeout(1200); // negative control: let the 800ms debounce fire
+    const resurrected = await page.evaluate(async (roomId: string) => {
+      const record = await new Promise<any>((resolve) => {
+        const request = indexedDB.open("chat-room-history", 1);
+        request.onsuccess = () => {
+          const db = request.result;
+          const get = db.transaction("rooms", "readonly").objectStore("rooms").get(roomId);
+          get.onsuccess = () => { db.close(); resolve(get.result); };
+          get.onerror = () => { db.close(); resolve(null); };
+        };
+        request.onerror = () => resolve(null);
+      });
+      return Boolean(record);
+    }, roomId);
+    expect(resurrected).toBe(false);
+  } finally { await browser?.close(); server.kill("SIGTERM"); await new Promise((resolve) => server.once("exit", resolve)); await rm(stateDir, { recursive: true, force: true }); }
+}, 60000);
+
 async function api(origin: string, route: string, method = "GET", body?: unknown) {
   const response = await fetch(`${origin}${route}`, {
     method,

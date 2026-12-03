@@ -410,12 +410,6 @@ export function initFiles(app: App) {
   $("#btnCloseFiles")?.addEventListener("click", () => close());
   // The file browser is a list, so a backdrop click dismisses it; pane mode has no backdrop.
   closeOnBackdrop(dialog, () => close());
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.altKey || !dialog.open || !dialog.classList.contains("is-pane")) return;
-    if (!dialog.contains(document.activeElement)) return;
-    event.preventDefault();
-    close();
-  });
   app.registerPanelSurface?.("files", { element: dialog, close: (restore = true) => close(restore) });
   app.watchPanel?.("files", syncMode);
   $("#btnRefreshFiles")?.addEventListener("click", () => void load(true));

@@ -5,22 +5,44 @@ const PANEL_DEFAULTS: Record<string, PanelMode> = { announcements: "dialog", fil
 const PANEL_MODES = ["dialog", "pane"];
 const PANE_QUERY = "(min-width: 1100px) and (min-height: 560px)";
 
-// A press and release both on the backdrop closes. The backdrop hit-tests as the
-// dialog itself, so the box check keeps a click on the dialog padding inside, and
-// the press check keeps a drag that started inside from dismissing on release.
+// A primary press and its release must both land on the backdrop; the box check
+// keeps a click on the dialog padding inside, and only a real click closes.
 export function closeOnBackdrop(dialog: HTMLDialogElement, close: () => void) {
+  const SLOP = 8;
   const outside = (event: MouseEvent) => {
     const box = dialog.getBoundingClientRect();
     return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
   };
-  let pressedOutside = false;
+  const near = (point: { x: number; y: number }, event: { clientX: number; clientY: number }) =>
+    Math.abs(point.x - event.clientX) <= SLOP && Math.abs(point.y - event.clientY) <= SLOP;
+  let press: { id: number; x: number; y: number } | null = null;
+  let release: { x: number; y: number } | null = null;
+  const reset = () => { press = null; release = null; };
   dialog.addEventListener("pointerdown", (event) => {
-    pressedOutside = event.target === dialog && outside(event);
+    release = null;
+    press = event.button === 0 && event.isPrimary && event.target === dialog && outside(event)
+      ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
   });
+  // Crossing the padding or moving past tap slop is a drag, not a click.
+  dialog.addEventListener("pointermove", (event) => {
+    if (press && event.pointerId === press.id && (!outside(event) || !near(press, event))) reset();
+  });
+  // Observing the matching release keeps a drag from counting; a cancel clears it.
+  dialog.addEventListener("pointerup", (event) => {
+    if (!press || event.pointerId !== press.id) return;
+    if (!event.isPrimary || event.button !== 0 || event.target !== dialog || !outside(event) || !near(press, event)) {
+      reset();
+      return;
+    }
+    release = { x: event.clientX, y: event.clientY };
+  });
+  dialog.addEventListener("pointercancel", reset);
   dialog.addEventListener("click", (event) => {
-    const dismiss = pressedOutside && event.target === dialog && outside(event);
-    pressedOutside = false;
-    if (dismiss && dialog.open) close();
+    const dismiss = Boolean(press && release && near(press, event) && near(release, event)
+      && event.isTrusted && event.detail > 0 && event.button === 0
+      && event.target === dialog && outside(event) && dialog.matches(":modal"));
+    reset();
+    if (dismiss) close();
   });
 }
 

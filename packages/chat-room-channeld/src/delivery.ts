@@ -67,10 +67,6 @@ export function applyReceipt(
 
   switch (receipt.state) {
     case "sent": {
-      state.markDelivery(row.deliveryId, "sent", {
-        providerMessage: providerMessage ?? null,
-        lastError: null,
-      });
       const event = state.getEvent(row.eventId);
       const echo = receipt.providerMessage?.nativeMessageId && receipt.providerMessage.endpoint
         ? {

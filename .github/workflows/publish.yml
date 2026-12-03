@@ -21,8 +21,12 @@ jobs:
       - uses: oven-sh/setup-bun@v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
+      - name: Fetch PostgreSQL test image
+        run: docker pull postgres:16-alpine
       - name: Run all unit tests
         run: bun run test
+      - name: Run Channel D unit and storage tests
+        run: bun --no-env-file test packages/chat-room-channeld/tests
       - name: Test release helper
         run: node --test scripts/publish-packages.test.ts
 

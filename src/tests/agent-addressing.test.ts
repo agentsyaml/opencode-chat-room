@@ -124,3 +124,64 @@ test("V1 and V2 schemas expose get_message, catch_up and the send parent", async
     expect(schema.safeParse({ action: "send", roomId: "r1", text: "answer", parentMessageId: "m1" }).success).toBe(true);
   }
 });
+
+const target = { platform: "telegram", account: "ops", room: "chat" };
+
+test("centerAction lists exact forward targets and reports queued only", async () => {
+  const calls = stubFetch((call) => call.url.includes("/forward-targets")
+    ? { body: { targets: [target] } }
+    : { status: 202, body: { eventId: "fwd-1" } });
+  expect(JSON.parse(await centerAction(opts, { action: "forward_targets", roomId: "r 1" }, "s 1")))
+    .toEqual({ targets: [target] });
+  expect(JSON.parse(await centerAction(opts, {
+    action: "forward", roomId: "r1", messageId: "m9", target,
+  }, "s1"))).toEqual({ status: "queued", eventId: "fwd-1" });
+
+  const targetsUrl = new URL(calls[0]!.url);
+  expect(targetsUrl.pathname).toBe("/rooms/r%201/forward-targets");
+  expect(targetsUrl.searchParams.get("sessionID")).toBe("s 1");
+  expect(calls[0]!.method).toBe("GET");
+  expect(calls[1]!.url).toBe("https://center.example/rooms/r1/forward");
+  expect(calls[1]!.method).toBe("POST");
+  expect(calls[1]!.body).toEqual({ sessionID: "s1", messageId: "m9", target });
+});
+
+test("forward preserves 404/409 and never upgrades a queue response", async () => {
+  stubFetch(() => ({ status: 404, body: { error: "message not found" } }));
+  const notFound = await centerAction(opts, { action: "forward", roomId: "r1", messageId: "m1", target }, "s1")
+    .then(() => null, (reason) => reason as Error & { status?: number });
+  expect(notFound?.status).toBe(404);
+  expect(notFound?.message).toBe("message not found");
+
+  stubFetch(() => ({ status: 409, body: { error: "forward target is unavailable" } }));
+  const unavailable = await centerAction(opts, { action: "forward", roomId: "r1", messageId: "m1", target }, "s1")
+    .then(() => null, (reason) => reason as Error & { status?: number });
+  expect(unavailable?.status).toBe(409);
+  expect(unavailable?.message).toBe("forward target is unavailable");
+
+  stubFetch(() => ({ status: 202, body: {} }));
+  expect(await centerAction(opts, { action: "forward", roomId: "r1", messageId: "m1", target }, "s1"))
+    .toBe("error: forward request was not queued");
+
+  const calls = stubFetch(() => ({ status: 202, body: { eventId: "fwd-1" } }));
+  expect(await centerAction(opts, {
+    action: "forward", roomId: "r1", messageId: "m1",
+    target: { platform: "telegram", account: "ops" },
+  }, "s1")).toBe("error: target must contain platform, account, and room identifiers");
+  expect(calls).toHaveLength(0);
+});
+
+test("V1 and V2 schemas expose forward_targets and forward", async () => {
+  const { roomArgs } = await import("../../plugin.ts");
+  const { roomSchema } = await import("../runtime/v2-plugin.ts");
+  for (const schema of [roomArgs, roomSchema()]) {
+    expect(schema.safeParse({ action: "forward_targets", roomId: "r1" }).success).toBe(true);
+    expect(schema.safeParse({ action: "forward", roomId: "r1", messageId: "m1", target }).success).toBe(true);
+    expect(schema.safeParse({ action: "forward", roomId: "r1", messageId: "m1" }).success).toBe(false);
+    expect(schema.safeParse({ action: "forward", roomId: "r1", target }).success).toBe(false);
+    expect(schema.safeParse({
+      action: "forward", roomId: "r1", messageId: "m1",
+      target: { platform: "telegram", account: "ops", room: "bad room" },
+    }).success).toBe(false);
+  }
+});

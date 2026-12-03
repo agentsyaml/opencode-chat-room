@@ -55,12 +55,19 @@ export async function inboxRoutes(req: Request, url: URL): Promise<Response | un
     }
     return json(result);
   }
-  if (req.method === "POST" && p === "/queued") {
+  if (req.method === "POST" && (p === "/queued" || p === "/queued/member")) {
     const body = await jsonObject<Record<string, unknown>>(req);
     if (!body) return json({ error: "JSON object body is required" }, 400);
     const ts = Number(body.ts);
     const roomId = String(body.roomId ?? "");
     const sessionID = String(body.sessionID ?? "");
+    const membershipID = p === "/queued/member" ? body.membershipID : undefined;
+    if (p === "/queued/member" && (typeof membershipID !== "string" || !membershipID.trim())) {
+      return json({ error: "membershipID is required" }, 400);
+    }
+    if (p === "/queued/member" && (typeof body.ts !== "number" || !Number.isSafeInteger(ts) || ts < 0)) {
+      return json({ error: "ts must be a non-negative safe integer" }, 400);
+    }
     if (
       body.ts === undefined ||
       body.ts === null ||
@@ -71,12 +78,15 @@ export async function inboxRoutes(req: Request, url: URL): Promise<Response | un
       return json({ error: "roomId/sessionID/finite ts are required" }, 400);
     }
     // Clamp to the room tail so a forged future ts cannot silence delivery.
-    const updated = await acknowledgeQueued(roomId, sessionID, ts);
+    const updated = await acknowledgeQueued(roomId, sessionID, ts, typeof membershipID === "string" ? membershipID : undefined);
     if (updated === null) {
+      if (p === "/queued/member") return json({ error: "membership changed" }, 409);
       return json({ error: "registry entry not found" }, 404);
     }
-    clearPendingAdmission(sessionID, roomId, updated);
-    touchActive(sessionID);
+    if (p === "/queued") {
+      clearPendingAdmission(sessionID, roomId, updated);
+      touchActive(sessionID);
+    }
     return json({ ok: true });
   }
   if (req.method === "POST" && p === "/active") {

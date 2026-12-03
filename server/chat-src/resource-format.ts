@@ -33,7 +33,7 @@ const EXTENSION_LANGUAGES: Record<string, string> = {
   kt: "kotlin", kts: "kotlin", c: "c", h: "c", cpp: "cpp", hpp: "cpp", cc: "cpp",
   cs: "csharp", php: "php", swift: "swift", sql: "sql",
   html: "xml", htm: "xml", css: "css", scss: "scss", less: "less",
-  xml: "xml", svg: "xml", vue: "xml", svelte: "xml",
+  xml: "xml", vue: "xml", svelte: "xml",
   lua: "lua", r: "r", pl: "perl", pm: "perl", dart: "dart",
   gradle: "groovy", dockerfile: "dockerfile", makefile: "makefile", mk: "makefile",
 };
@@ -76,6 +76,8 @@ export function docPreviewFormat(resource: PreviewResource | null | undefined): 
   if (mime === "text/markdown" || mime === "text/x-markdown" || ext === "md" || ext === "markdown") {
     return { kind: "markdown", language: "", label: "" };
   }
+  // SVG stays an inert image in the preview; its bytes are never parsed as markup.
+  if (mime === "image/svg+xml" || ext === "svg") return { kind: "svg", language: "", label: "SVG" };
   // Server sniffing reports Office packages as octet-stream, so the extension counts.
   const office = OFFICE_MIMES[mime] || (OFFICE_KINDS.has(ext) ? ext : "");
   if (office) return { kind: office, language: "", label: office.toUpperCase() };

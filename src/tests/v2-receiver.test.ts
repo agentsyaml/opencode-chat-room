@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { QueueTransport } from "../center/queue-transport.ts";
 import { attachV2Receiver, groupByCenter, pollAttachmentGroup, pollAttachmentsByCenter, pollOwnedSessions, receiverState, type Attachment } from "../runtime/v2-receiver.ts";
+import { closeReceiverState, readyReceiptDeliveries, saveReceiptDelivery } from "../state/receiver-state.ts";
+import { flushReceiptDeliveries, receiptDestination } from "../agent/agent-receipts.ts";
 import type { CenterOpts } from "../center/center-client.ts";
 
 const envKeys = ["CHAT_ROOM_SERVER_URL", "CHAT_ROOM_SERVER_TOKEN", "CHAT_ROOM_WAKE_SERVE_URL", "XDG_STATE_HOME"] as const;
@@ -19,6 +21,25 @@ function attachment(sessions: ReadonlySet<string>, center: CenterOpts, poll: Att
 }
 function attach(sessions: ReadonlySet<string>, center: CenterOpts = { center: "", token: "" }, poll = noop) {
   return attachV2Receiver(attachment(sessions, center, poll));
+}
+async function within<T>(task: Promise<T>, ms = 1000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([task, new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(Error("flush did not settle")), ms);
+    })]);
+  } finally { if (timer) clearTimeout(timer); }
+}
+function blockedFetch(): { fetch: typeof globalThis.fetch; urls: string[]; release: () => void } {
+  const urls: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const fn = (async (url: RequestInfo | URL) => {
+    urls.push(String(url));
+    await gate;
+    return Response.json({ acceptedIDs: ["message-1", "message-2"] });
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch: fn, urls, release };
 }
 
 describe("shared V2 receiver lifecycle", () => {
@@ -145,9 +166,56 @@ describe("shared V2 receiver lifecycle", () => {
       expect(calls).toEqual([["https://one.invalid/a", ["session-a"]], ["https://two.invalid/b", ["session-b"]]]);
     } finally { releaseA(); releaseB(); }
   });
+
+  test("verified-owner sweep starts due delivery while joined sessions still poll", async () => {
+    const center = { center: "https://deliveries.invalid/chat", token: "token" };
+    const destination = receiptDestination(center.center);
+    saveReceiptDelivery("delivery-nonempty", { sessionID: "session-a", roomID: "room-x", destination,
+      receiverOwnerID: "owner", membershipID: "membership", messageIDs: ["message-1"] }, Date.now(), Date.now() + 60_000);
+    const events: string[] = [];
+    const originalFetch = globalThis.fetch;
+    const blocked = blockedFetch();
+    globalThis.fetch = blocked.fetch;
+    const a = attachment(new Set(["session-a"]), center, async () => { events.push("poll"); });
+    const release = attachV2Receiver(a);
+    try {
+      await pollAttachmentsByCenter([a], async () => new Set(["session-a"]),
+        async (owned, _restored, primary) => { events.push("restore"); await primary.poll(owned, primary.transport, primary.center); }, "owner");
+      // The sweep itself must have started the POST before returning; poll must not wait for it.
+      expect(blocked.urls).toEqual(["https://deliveries.invalid/chat/rooms/room-x/deliveries"]);
+      expect(events).toEqual(["restore", "poll"]);
+      blocked.release();
+      await within(flushReceiptDeliveries({ destination, receiverOwnerID: "owner", center: center.center, token: center.token }));
+      expect(readyReceiptDeliveries(destination, "owner", Date.now())).toHaveLength(0);
+    } finally { blocked.release(); release(); globalThis.fetch = originalFetch; }
+  });
+
+  test("empty membership still starts due delivery without changing restore flow", async () => {
+    const center = { center: "https://deliveries-empty.invalid", token: "token" };
+    const destination = receiptDestination(center.center);
+    saveReceiptDelivery("delivery-empty", { sessionID: "session-b", roomID: "room-y", destination,
+      receiverOwnerID: "empty-owner", membershipID: "membership", messageIDs: ["message-2"] }, Date.now(), Date.now() + 60_000);
+    const events: string[] = [];
+    const originalFetch = globalThis.fetch;
+    const blocked = blockedFetch();
+    globalThis.fetch = blocked.fetch;
+    const a = attachment(new Set<string>(), center);
+    const release = attachV2Receiver(a);
+    try {
+      await pollAttachmentsByCenter([a], async () => new Set<string>(),
+        async (owned, _restored) => { events.push(`restore:${owned.size}`); }, "empty-owner");
+      // Empty owned sessions must still start the delivery POST from the sweep itself.
+      expect(blocked.urls).toEqual(["https://deliveries-empty.invalid/rooms/room-y/deliveries"]);
+      expect(events).toEqual(["restore:0"]);
+      blocked.release();
+      await within(flushReceiptDeliveries({ destination, receiverOwnerID: "empty-owner", center: center.center, token: center.token }));
+      expect(readyReceiptDeliveries(destination, "empty-owner", Date.now())).toHaveLength(0);
+    } finally { blocked.release(); release(); globalThis.fetch = originalFetch; }
+  });
 });
 
 afterAll(async () => {
+  closeReceiverState();
   await fs.rm(stateHome, { recursive: true, force: true });
   for (const key of envKeys) {
     const value = originalEnv[key];

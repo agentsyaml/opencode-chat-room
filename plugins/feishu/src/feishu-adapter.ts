@@ -37,6 +37,8 @@ export { deterministicUuid } from "./feishu-send.ts";
 
 const DEFAULT_BASE_URL = "https://open.feishu.cn";
 const DEFAULT_TIMEOUT_MS = 10_000;
+/** One provider id: no whitespace, comma, or wildcard. */
+const PROVIDER_ID = /^[A-Za-z0-9_-]+$/;
 
 interface AdapterState extends TokenState {
   config?: FeishuConfig;
@@ -72,12 +74,28 @@ function configFromEnv(env: NodeJS.ProcessEnv): FeishuConfig | { error: string }
   const inboundChats = new Set(
     (env.FEISHU_INBOUND_CHATS ?? "").split(/[,\s]+/).map((item) => item.trim()).filter(Boolean),
   );
-  if (inbound && inboundChats.size === 0) {
+  const dmChat = (env.FEISHU_INBOUND_DM_CHAT ?? "").trim();
+  const dmOpenId = (env.FEISHU_INBOUND_DM_OPEN_ID ?? "").trim();
+  if (dmChat || dmOpenId) {
+    if (!dmChat || !dmOpenId) {
+      return {
+        error: "FEISHU_INBOUND_DM_CHAT and FEISHU_INBOUND_DM_OPEN_ID must be set together",
+      };
+    }
+    if (!PROVIDER_ID.test(dmChat) || !PROVIDER_ID.test(dmOpenId)) {
+      return {
+        error: "FEISHU_INBOUND_DM_CHAT and FEISHU_INBOUND_DM_OPEN_ID each take one provider id",
+      };
+    }
+    if (!inbound) return { error: "FEISHU_INBOUND_DM_CHAT requires FEISHU_INBOUND=1" };
+  }
+  if (inbound && inboundChats.size === 0 && !dmChat) {
     return {
-      error: "FEISHU_INBOUND=1 requires FEISHU_INBOUND_CHATS (comma-separated group chat ids)",
+      error: "FEISHU_INBOUND=1 requires FEISHU_INBOUND_CHATS (comma-separated group chat ids) or the FEISHU_INBOUND_DM_CHAT/FEISHU_INBOUND_DM_OPEN_ID pair",
     };
   }
-  return { appId, appSecret, baseUrl, timeoutMs, cardVersion, inbound, inboundChats };
+  const inboundDm = dmChat ? { chatId: dmChat, openId: dmOpenId } : undefined;
+  return { appId, appSecret, baseUrl, timeoutMs, cardVersion, inbound, inboundChats, inboundDm };
 }
 
 
@@ -139,6 +157,26 @@ async function downloadAttachments(
   };
 }
 
+/** Identifiers of a dropped inbound event: without them a DM cannot be configured. */
+function inboundIdentity(payload: string): string {
+  let root: unknown;
+  try {
+    root = JSON.parse(payload);
+  } catch {
+    return "";
+  }
+  const event = root && typeof root === "object" ? (root as { event?: unknown }).event : undefined;
+  const message = event && typeof event === "object" ? (event as { message?: unknown }).message : undefined;
+  const sender = event && typeof event === "object" ? (event as { sender?: unknown }).sender : undefined;
+  if (!message || typeof message !== "object") return "";
+  const chatId = (message as { chat_id?: unknown }).chat_id;
+  if (typeof chatId !== "string") return "";
+  const chatType = (message as { chat_type?: unknown }).chat_type;
+  const senderId = sender && typeof sender === "object" ? (sender as { sender_id?: unknown }).sender_id : undefined;
+  const openId = senderId && typeof senderId === "object" ? (senderId as { open_id?: unknown }).open_id : undefined;
+  return ` chat_id=${chatId} chat_type=${typeof chatType === "string" ? chatType : "-"} open_id=${typeof openId === "string" ? openId : "-"}`;
+}
+
 /** Emit one ingest request and wait for the host commit; false means no ack. */
 function emitIngest(state: AdapterState, event: IngestEvent): Promise<boolean> {
   const id = adapterRequestId(++state.sequence);
@@ -175,9 +213,10 @@ async function startInbound(config: FeishuConfig, state: AdapterState): Promise<
         accountId: state.accountId,
         appId: config.appId,
         chats: config.inboundChats,
+        ...(config.inboundDm ? { dm: config.inboundDm } : {}),
       });
       if (!parsed.event) {
-        if (parsed.ignored) logLine(state.accountId, `inbound ignored: ${parsed.ignored}`);
+        if (parsed.ignored) logLine(state.accountId, `inbound ignored: ${parsed.ignored}${inboundIdentity(payload)}`);
         return true;
       }
       const prepared = await downloadAttachments(config, state, parsed.event);
@@ -227,13 +266,25 @@ const ACCOUNT_ENV = [
     label: "Inbound events",
     type: "boolean",
     default: "0",
-    description: "Relay allowlisted group messages into the room.",
+    description: "Relay allowlisted group or configured direct messages into the room.",
   },
   {
     key: "FEISHU_INBOUND_CHATS",
     label: "Inbound chat ids",
     type: "string",
-    description: "Comma-separated group chat ids allowed to relay messages.",
+    description: "Comma-separated group chat ids allowed to relay messages; a direct chat pair may be added alongside them.",
+  },
+  {
+    key: "FEISHU_INBOUND_DM_CHAT",
+    label: "Direct chat id",
+    type: "string",
+    description: "One p2p chat id; set together with the direct sender open id to relay DMs only.",
+  },
+  {
+    key: "FEISHU_INBOUND_DM_OPEN_ID",
+    label: "Direct sender open id",
+    type: "string",
+    description: "The only open_id allowed to relay direct messages.",
   },
   {
     key: "FEISHU_BASE_URL",
@@ -341,7 +392,7 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
         const detail = error instanceof FeishuApiError
           ? startupFailureDetail(error)
           : error instanceof Error ? error.message : String(error);
-        const hint = `${detail} (requires long-connection event subscription for im.message.receive_v1 and the bot in an allowlisted group)`;
+        const hint = `${detail} (requires long-connection event subscription for im.message.receive_v1 and the bot in an allowlisted group or the configured direct chat)`;
         logLine(state.accountId, `inbound disabled; outbound stays active: ${hint}`);
         await notifyInbound(state, "failed", detail);
       }

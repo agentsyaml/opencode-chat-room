@@ -73,7 +73,7 @@ async function deliverWake(
   prunePendingAdmission(sid, roomId, Math.max(current.lastReadTs ?? 0, queued), renderPrompt, (item) => !item.id || !recalledIDs.has(item.id));
   const existing = pendingAdmission(sid, roomId);
   const trigger: InboxItem | undefined = recalledIDs.has(triggering.id) ? undefined : { id: triggering.id, roomId, roomName, roomKind, senderId: triggering.senderId, text: triggering.text, createdAt: triggering.createdAt,
-    ...(triggering.answerToMessageID ? { answerQuestionExcerpt: await readQuestionExcerpt(roomId, triggering.answerToMessageID) } : {}) };
+    ...(triggering.answerToMessageID ? { answerQuestionExcerpt: await readQuestionExcerpt(roomId, triggering.answerToMessageID, triggering.id) } : {}) };
   const items = trigger && !queuedItems.some((item) => item.id === trigger.id)
     ? [...queuedItems, trigger].sort((a, b) => a.createdAt - b.createdAt)
     : trigger ? queuedItems.map((item) => item.id === trigger.id ? { ...trigger, ...item, answerQuestionExcerpt: item.answerQuestionExcerpt ?? trigger.answerQuestionExcerpt } : item) : queuedItems;

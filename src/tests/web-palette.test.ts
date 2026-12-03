@@ -234,6 +234,34 @@ test.skipIf(!browserModule)("Alt+Space palette searches messages, switches scope
     await page.locator("#paletteDialog").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "msgInput");
 
+    // The dialog's own edge is inside: a click there, or a drag from it onto the
+    // backdrop, stays open. Only a press and release on the backdrop dismisses.
+    await page.locator("#msgInput").click();
+    await page.keyboard.press("Alt+Space");
+    await page.locator("#paletteDialog[open]").waitFor();
+    const edge = await page.evaluate(() => {
+      const dialog = document.querySelector<HTMLElement>("#paletteDialog")!;
+      const box = dialog.getBoundingClientRect();
+      for (let y = box.top + 2; y < box.bottom - 2; y += 4) {
+        for (let x = box.left + 2; x < box.right - 2; x += 4) {
+          if (document.elementFromPoint(x, y) === dialog) return { x, y };
+        }
+      }
+      return null;
+    });
+    expect(edge).not.toBeNull();
+    await page.mouse.click(edge!.x, edge!.y);
+    await page.waitForTimeout(100);
+    expect(await page.locator("#paletteDialog").isVisible()).toBe(true);
+    await page.mouse.move(edge!.x, edge!.y);
+    await page.mouse.down();
+    await page.mouse.move(4, 4, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    expect(await page.locator("#paletteDialog").isVisible()).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.locator("#paletteDialog").waitFor({ state: "hidden" });
+
     // A leading slash enters command mode: the rest filters commands,
     // case-insensitively, instead of searching message text.
     await page.locator("#msgInput").click();

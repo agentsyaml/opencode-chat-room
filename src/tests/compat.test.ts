@@ -245,6 +245,25 @@ describe.serial("OpenCode compatibility transports", () => {
     })).toBe("rejected");
     expect(calls.some((url) => url.endsWith("/queued"))).toBe(false);
   });
+  test.serial("a sole-agent room delivers an unmentioned message to a restored session", async () => {
+    const owner = "123e4567-e89b-42d3-a456-426614174000";
+    const roomId = `solo-${crypto.randomUUID()}`;
+    const item = { roomId, roomName: "room", senderId: "system", text: "ordinary note", createdAt: 10 };
+    let prompt = "";
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/registry")) return Response.json({
+        agent: { name: "bob", protocol: "v2", receiverOwnerID: owner, host: "h", directory: "/d", lastReadTs: 0 },
+        human: { name: "alex" },
+      });
+      return Response.json({});
+    }) as unknown as typeof fetch;
+    expect(await pushItemsToSession({ center: "http://center", token: "" }, "agent", [item], {
+      protocol: "v2", receiverOwnerID: owner, mentionOnlySessions: new Set(["agent"]),
+      promptQueue: async (sid, id, text, delivery) => { prompt = text; return { id, sessionID: sid, delivery }; },
+    })).toBe("delivered");
+    expect(prompt).toContain("ordinary note");
+  });
   test.serial("V1 notification logs the root prompt_async endpoint", async () => {
     await setRegistry({ logged: {
       "v1-log-target": { name: "target", serverUrl: "http://v1.example/", apiPrefix: "", protocol: "v1", lastReadTs: 0 },

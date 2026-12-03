@@ -1,4 +1,4 @@
-import type { AccountConfig, ChannelConfig, RuleTarget } from "./config.ts";
+import type { AccountConfig, ChannelConfig } from "./config.ts";
 import { AdapterProcess, type SendReceipt } from "./adapter.ts";
 import { applyReceipt, notifyDeliveryResult, type DeliveryResultHandler } from "./delivery.ts";
 import { parseTarget, startFailureReason, toEndpoint, validateTargets } from "./host-helpers.ts";
@@ -8,7 +8,7 @@ import type { AdapterCapabilities, Endpoint, IngestEvent, MessageRef } from "./p
 import { matchRules, planPayload, sameEndpoint, targetKey } from "./rules.ts";
 import type { ChannelAccountRuntime } from "./stats.ts";
 import { sanitizeAccountError } from "./stats.ts";
-import { openState, type ChannelState, type DeliveryRow } from "./state.ts";
+import { openState, type ChannelState, type DeliveryRow, type PlannedDelivery } from "./state.ts";
 
 export type { IngestResult } from "./ingest-gate.ts";
 
@@ -213,12 +213,9 @@ export class ChannelHost {
       .map((account) => `${account.platform}/${account.id}`);
     const recovered = state.recoverInFlightDeliveries(idempotentKeys);
     if (recovered > 0) {
+      // Every started account already owns one delivery loop, so recovery only
+      // makes rows pending; scheduling again would create a second loop.
       log.warn(`recovered ${recovered} stale in-flight deliveries`);
-      for (const account of this.#config.accounts) {
-        if (!this.#disabled.has(account.id) && idempotentKeys.includes(`${account.platform}/${account.id}`)) {
-          this.#schedule(account.id);
-        }
-      }
     }
 
     const usable = started.filter((accountId) => !this.#disabled.has(accountId));
@@ -264,7 +261,14 @@ export class ChannelHost {
       }
     }
 
-    const result = state.commitIngest(event);
+    // The event and its frozen outbound plan commit together. Classification and
+    // planning run only for a new insert, on the stored event with its ingressSeq;
+    // the frozen decision also governs whether a consumer error rolls the event back.
+    let notificationOnly = false;
+    const { result, created } = state.commitIngestWithPlan(event, (storedEvent) => {
+      notificationOnly = this.#notificationOnly?.(storedEvent) ?? false;
+      return notificationOnly ? [] : this.#planDeliveries(storedEvent);
+    });
     if (result.duplicate) {
       log.info("duplicate ingest skipped", { event: result.existingEventId });
       return { duplicate: true, eventId: result.existingEventId };
@@ -279,7 +283,7 @@ export class ChannelHost {
         const message = error instanceof Error ? error.message : String(error);
         // An inbound notification owns the ACK: roll back and fail the ingest so
         // the provider retries. Other consumer failures stay contained as before.
-        if (this.#notificationOnly?.(stored)) {
+        if (notificationOnly) {
           state.deleteIngestEvent(stored.eventId);
           log.error(`inbound commit rolled back: ${message}`, { event: stored.eventId });
           throw error;
@@ -288,58 +292,64 @@ export class ChannelHost {
       }
     }
 
-    if (this.#notificationOnly?.(stored)) {
+    if (notificationOnly) {
       log.info("inbound notification only; outbound rules skipped", { event: stored.eventId });
       return { duplicate: false, eventId: stored.eventId };
     }
 
-    if (stored.kind === "message.forward_requested") {
-      const selected = stored.selectedMessage;
+    for (const delivery of created) {
+      const endpoint = parseTarget(delivery.target);
+      if (endpoint && this.#disabled.has(endpoint.accountId)) {
+        state.markDelivery(delivery.deliveryId, "paused", {
+          lastError: "account disabled until restart",
+        });
+      }
+      log.info(`delivery enqueued rule=${delivery.ruleId}@${delivery.ruleVersion}`, {
+        delivery: delivery.deliveryId,
+        event: stored.eventId,
+      });
+    }
+    return { duplicate: false, eventId: stored.eventId };
+  }
+
+  /** Freeze matching rules into delivery plans; runs inside the ingest transaction. */
+  #planDeliveries(event: IngestEvent): PlannedDelivery[] {
+    if (event.kind === "message.forward_requested") {
+      const selected = event.selectedMessage;
       const reason = !selected
         ? "selectedMessage is required"
-        : !sameEndpoint(selected.endpoint, stored.source)
+        : !sameEndpoint(selected.endpoint, event.source)
           ? "selectedMessage is outside the source room"
           : undefined;
       if (reason) {
-        log.warn(`forward rejected: ${reason}`, { event: stored.eventId });
-        return { duplicate: false, eventId: stored.eventId };
+        log.warn(`forward rejected: ${reason}`, { event: event.eventId });
+        return [];
       }
     }
 
-    const requestedTarget = stored.kind === "message.forward_requested" ? stored.requestedTarget : undefined;
-    for (const rule of matchRules(this.#config, stored)) {
-      const targets: RuleTarget[] = [];
-      const payloads: string[] = [];
+    const requestedTarget = event.kind === "message.forward_requested" ? event.requestedTarget : undefined;
+    const planned: PlannedDelivery[] = [];
+    for (const rule of matchRules(this.#config, event)) {
       for (const target of rule.to) {
         const endpoint = toEndpoint(this.#config, rule.id, target);
         if (requestedTarget && !sameEndpoint(endpoint, requestedTarget)) continue;
-        const plan = planPayload(rule, stored, endpoint);
+        const plan = planPayload(rule, event, endpoint);
         if ("dropped" in plan) {
           log.warn(
             `rule ${rule.id}@${rule.version} dropped delivery to ${targetKey(endpoint)}: ${plan.dropped}`,
-            { event: stored.eventId },
+            { event: event.eventId },
           );
           continue;
         }
-        targets.push(target);
-        payloads.push(JSON.stringify(plan.payload));
-      }
-      if (targets.length === 0) continue;
-      const created = state.enqueueDeliveries(stored.eventId, rule, targets, payloads);
-      for (const delivery of created) {
-        const endpoint = parseTarget(delivery.target);
-        if (endpoint && this.#disabled.has(endpoint.accountId)) {
-          state.markDelivery(delivery.deliveryId, "paused", {
-            lastError: "account disabled until restart",
-          });
-        }
-        log.info(`delivery enqueued rule=${rule.id}@${rule.version}`, {
-          delivery: delivery.deliveryId,
-          event: stored.eventId,
+        planned.push({
+          ruleId: rule.id,
+          ruleVersion: rule.version,
+          target: targetKey(endpoint),
+          payload: JSON.stringify(plan.payload),
         });
       }
     }
-    return { duplicate: false, eventId: stored.eventId };
+    return planned;
   }
 
   async stop(options: { abortInFlight?: boolean } = {}): Promise<void> {
@@ -375,6 +385,7 @@ export class ChannelHost {
 
   #schedule(accountId: string): void {
     if (!this.#running || this.#disabled.has(accountId)) return;
+    if (this.#timers.has(accountId)) return;
     const timer = setTimeout(() => {
       this.#timers.delete(accountId);
       if (!this.#running) return;

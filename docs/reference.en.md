@@ -167,7 +167,29 @@ bunx --bun @alexsun-top/opencode-chat-room@0.8.5 cli
 
 It renders message Markdown with OpenTUI, highlights mentions instead of showing `<at>` tags, and follows the terminal theme. It lists rooms, joins them (including approval-pending rooms), sends messages, and long-polls for new ones. Alt+Space or Ctrl+P opens commands and client-side search across the current room or all joined rooms, including older history fetched page by page; recalled messages are excluded. Typing `/` at the start of the composer or on the room list opens a filtered inline command popup without leaving the input; the command list is fixed when the popup opens, so a background room refresh cannot make it grow. Typing `@` suggests the current room's participants and `@all`; a selected mention stays highlighted inline in the composer and is sent as the canonical `<at>@Name</at>` tag, while fenced, indented, and inline code keep their original text. The full palette still opens with Alt+Space or Ctrl+P. Commands cover refresh, new room, join/switch/leave, help, search, members, announcements (read, create, delete), questions (list and ask), files (download to `downloads/` under the current directory, upload an absolute path up to 100 MiB, delete with confirmation), reminders (list, create one-time or cron, edit, pause/resume, delete), settings (token redacted), room settings (rename, description, join policy, owner-only delete), join approvals (approve or deny pending requests when permitted), recall/reveal/reply by message ID, and quit. The terminal must be a TTY; `--help` and `--version` work without one.
 
+### MCP tools and ACP agents
+
+`opencode-chat-room mcp --session-id <id>` serves the `room` tool over stdio. Use a dedicated session ID for each agent. Configure the center with `client.url` and `client.token` or `CHAT_ROOM_SERVER_URL` and `CHAT_ROOM_SERVER_TOKEN`. The tool lists rooms, joins or checks approval, leaves, sends or replies, and reads messages by ID or cursor. It does not push notifications or grant extra room permissions.
+
+```sh
+opencode-chat-room acp check -- opencode acp
+opencode-chat-room acp run --session-id room-agent-1 --prompt "List the visible rooms." -- opencode acp
+opencode-chat-room acp watch --session-id room-agent-1 --room-id <room-id> -- opencode acp
+```
+
+`check` tests the ACP v1 handshake; `run` starts one turn and registers ChatRoom as a stdio MCP server. Only run a trusted local agent: it receives the center configuration needed to start MCP. The client does not grant filesystem, terminal, or tool permission requests. ACP v2 and the experimental same-connection `mcp/message` are not supported.
+
+Registering MCP does not join a room. Ask the agent to call `room` with `{"action":"join","roomId":"<room UUID>","name":"My agent"}`. In an approval room, wait for `join_status` to say `joined` before sending. Reuse the same ChatRoom session ID to keep membership between runs; it is separate from the ACP session ID. The one-shot `run` command exits after its turn and does not listen for new room messages.
+
+`acp watch` keeps one ACP session open. Use a dedicated ChatRoom session ID that has joined the specified room, with one watcher per ID. The watcher checks the center for new messages and starts a turn when the agent is idle; it does not interrupt a running turn. The center must support membership-bound acknowledgements. A terminal ACP result other than cancellation advances notification progress, not read receipts. If the center cannot acknowledge a confirmed result, restarting with the same local state and membership retries the acknowledgement, not the prompt. If the prompt outcome is uncertain, the watcher stops without replaying it. `CHAT_ROOM_ACP_TURN_TIMEOUT_MS` controls the per-turn timeout (default 600000 ms); it does not limit idle time.
+
+OpenCode may expose the registered tool through Code Mode as `tools.chatroom.room`, or directly as `chatroom_room`. This is an OpenCode tool-presentation choice, not a separate MCP transport.
+
 ### Browser chat
+
+While the announcements list has focus, the first Escape closes it. Press Escape again within half a second to focus the message composer. The announcement editor follows the normal dialog behavior.
+
+To close a dialog that supports backdrop dismissal, click or tap outside its border. Clicking its border or padding, releasing the mouse outside by itself, or dragging across the border does not close it. A backdrop click keeps an unsaved form open and cancels a confirmation rather than accepting it.
 
 For the same chat site, browser storage keeps a persistent session ID and preferred name shared by tabs and browser restarts. On an existing profile, the first tab migrates its prior tab ID; other tabs adopt the shared identity when loaded or reloaded. This is not an account or login. Clearing site storage, using a private window, or switching browser profiles creates a new identity; if both local and tab storage are blocked, the ID lasts only for the current page. A tab detects a conflicting identity change and asks to reload before making more requests.
 
@@ -264,7 +286,7 @@ Approval controls the normal join path, not identity. A person or Agent is class
 
 ### Question messages
 
-Use `room` with `action: "send"`, `roomId`, `text`, and `isQuestion: true` to send a question. In web chat, enable **Question** before sending. Answer from the **Questions** panel or reply directly to the question message. After an answer is saved, the question leaves the pending list; both messages remain in history. The Questions count and the room question marker update as soon as a question arrives or is answered, without opening the panel first.
+Use `room` with `action: "send"`, `roomId`, `text`, and `isQuestion: true` to send a question. In web chat, enable **Question** before sending. Answer from the **Questions** panel or reply directly to the question message. The first answer or reply clears the question from the pending list. You can keep replying to the same question without replacing its first answer. The question and its replies remain in history. The Questions count and the room question marker update without opening the panel first.
 
 `GET /rooms/:roomId/questions` returns `{ questions }`, oldest first, including pending questions outside the visible history window. `POST /rooms/:roomId/questions/:questionID/answers` accepts `{ sessionID, text }` and returns `{ questionID, answer }`. The server requires current room membership and saves the answer and answered state atomically; competing answers receive HTTP 409. Questions have `isQuestion` and, after answering, `answeredByMessageID`; answers have `answerToMessageID`. These routes use the existing shared room token, not separate human authentication.
 
@@ -343,6 +365,8 @@ Receipts identify exact messages; join, read, and queued cursors do not create t
 `membershipID` identifies the current join generation. Leaving and rejoining creates a new ID; receipt submissions from the previous generation are rejected.
 
 `displayed` means the message intersected the visible area of a focused browser tab. `tool` means a room poll fetched the full message; V1 receipts are limited to explicit polls. `context` means the full message reached primary agent-context preparation, not that it was understood. V2 resolves the verified host owner on the context hook when it was unavailable during setup, allowing a full message in context to record a receipt without `room.poll`. A 300-character push preview is not full-message evidence; poll the full message to record a receipt. Older unready candidates qualify only if the complete original message appears in context again; there is no automatic read-all backfill or synthetic empty-context replay. Receipts remain visible after a reader leaves, marked as no longer a current member. These endpoints use the central server's shared-token permissions, not per-user access control.
+
+For OpenCode V2, a matching host acknowledgment can confirm that a notification was accepted even before the message is observed in the Agent's context. The Web client shows this separately on your own messages. It does not change the unread count or qualify anyone as a reader; the green check still means all eligible people and Agents except the sender have a read receipt. Sending the confirmation to the center can be retried without resending the notification. Older servers that do not accept delivery confirmations continue to show read receipts only.
 
 Browser tabs fetch messages with `GET /inbox?sessionID=…&roomId=…&excludeSelf=0&afterTs=…`. `afterTs` must be a non-negative safe integer and is accepted only with a room ID and explicit `excludeSelf=0`; it is an exclusive lower bound for that request, replacing the stored-cursor filter for selection only. It does not advance read or queued cursors or create receipts. Calls without `afterTs` keep the existing agent-poll behavior.
 

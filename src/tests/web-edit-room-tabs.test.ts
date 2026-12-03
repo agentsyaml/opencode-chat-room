@@ -165,17 +165,51 @@ test.skipIf(!browserModule)("edit room groups fields into tabs without changing 
     await page.locator("#editRoomDialog").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
 
-    // Escape and the close button close and restore focus; a backdrop click keeps it open.
+    // Escape and the close button close and restore focus; so does a click on the
+    // backdrop while the form is untouched, but a dirty draft is held.
     await openDialog();
     await page.keyboard.press("Escape");
     await page.locator("#editRoomDialog").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
     await openDialog();
     await page.mouse.click(6, 6);
+    await page.locator("#editRoomDialog").waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
+    await openDialog();
+    await page.locator("#editRoomName").fill("__Test_BackdropDirty");
+    await page.mouse.click(6, 6);
+    expect(await page.locator("#editRoomDialog").isVisible()).toBe(true);
+    expect(await page.locator("#editRoomName").inputValue()).toBe("__Test_BackdropDirty");
+    // A press inside that ends outside must not dismiss either.
+    const nameBox = await page.locator("#editRoomName").boundingBox();
+    await page.mouse.move(nameBox!.x + 20, nameBox!.y + nameBox!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(6, 6);
+    await page.mouse.up();
     expect(await page.locator("#editRoomDialog").isVisible()).toBe(true);
     await page.keyboard.press("Escape");
     await page.locator("#editRoomDialog").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
+
+    // A draft typed while the registry GET is pending survives its late fill.
+    let releaseRegistry!: () => void;
+    const registryGate = new Promise<void>((resolve) => { releaseRegistry = resolve; });
+    await page.route("**/registry", async (route: any) => { await registryGate; await route.continue(); });
+    await openDialog();
+    await page.locator("#editRoomName").fill("__Test_LateRegistryDraft");
+    await page.mouse.click(6, 6);
+    expect(await page.locator("#editRoomDialog").isVisible()).toBe(true);
+    const registryResponse = page.waitForResponse((response: any) => response.url().includes("/registry"));
+    releaseRegistry();
+    await registryResponse;
+    // Wait for the late fill to actually render, not just for the HTTP response.
+    await page.waitForFunction(() => Boolean(document.querySelector('#editRoomAdminIds input[value="__Test_Admin"]')));
+    await page.mouse.click(6, 6);
+    expect(await page.locator("#editRoomDialog").isVisible()).toBe(true);
+    expect(await page.locator("#editRoomName").inputValue()).toBe("__Test_LateRegistryDraft");
+    await page.keyboard.press("Escape");
+    await page.locator("#editRoomDialog").waitFor({ state: "hidden" });
+    await page.unroute("**/registry");
     await openDialog();
     await closeDialog();
 

@@ -229,8 +229,8 @@ test.skipIf(!browserModule)("markdown resources preview in a right pane and a mo
     expect(download.suggestedFilename()).toBe("REPORT.md");
     expect(await page.locator("#btnDocPreviewDownload").isEnabled()).toBe(true);
 
-    // Esc closes the pane and returns focus to the button that opened it.
-    await page.keyboard.press("Escape");
+    // Alt+Esc closes the docked pane and returns focus to the button that opened it.
+    await page.keyboard.press("Alt+Escape");
     await dialog.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Preview: REPORT.md");
     await page.waitForFunction(() => !document.querySelector("#chatView")!.classList.contains("has-doc"));
@@ -301,6 +301,15 @@ test.skipIf(!browserModule)("markdown resources preview in a right pane and a mo
     expect(narrow.right).toBeLessThanOrEqual(narrow.width);
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(artifacts, "web-doc-preview-narrow-390.png") });
+
+    // Pressing the backdrop and releasing inside is a drag, not a dismiss.
+    const previewBox = await dialog.boundingBox();
+    await page.mouse.move(4, 4);
+    await page.mouse.down();
+    await page.mouse.move(previewBox!.x + previewBox!.width / 2, previewBox!.y + previewBox!.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    expect(await dialog.isVisible()).toBe(true);
 
     // Clicking the backdrop dismisses the overlay.
     await page.mouse.click(4, 4);
@@ -485,7 +494,13 @@ test.skipIf(!browserModule)("markdown resources preview in a right pane and a mo
     expect(clamped.pane).toBeGreaterThanOrEqual(379);
     expect(clamped.pane).toBeLessThanOrEqual(384);
     expect(clamped.chat).toBeGreaterThanOrEqual(419);
+    // The clamped 1100px layout is still a docked pane: plain Escape leaves it
+    // open, while Alt+Esc dismisses the same surface.
     await page.keyboard.press("Escape");
+    await page.waitForTimeout(100);
+    expect(await dialog.isVisible()).toBe(true);
+    expect(await page.evaluate(() => document.querySelector("#docPreview")!.classList.contains("is-pane"))).toBe(true);
+    await page.keyboard.press("Alt+Escape");
     await dialog.waitFor({ state: "hidden" });
 
     // 900x700 is modal: the stored width is ignored and the separator is gone.

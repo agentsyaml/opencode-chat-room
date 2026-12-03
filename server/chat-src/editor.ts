@@ -208,6 +208,8 @@ function editorPoint(editor: HTMLElement, offset: number): Point {
       const index = [...parent.childNodes].indexOf(node);
       if (left <= 1) point = [parent, index + (left ? 1 : 0)]; else left--;
     } else node.childNodes.forEach((child, index, all) => {
+      // An earlier match wins; a later block boundary must not move the caret.
+      if (point) return;
       if (index && (block(child) || block(all[index - 1]))) {
         if (left === 0) { point = [node, index]; return; }
         left--;
@@ -223,8 +225,28 @@ function editorPoint(editor: HTMLElement, offset: number): Point {
 export function replaceEditorRange(editor: HTMLElement, start: number, end: number, value: string, parseMentions = true): void {
   const emptyBefore = !editorText(editor);
   setEditorSelection(editor, start, end);
-  if (!parseMentions && document.execCommand("insertText", false, String(value))) {
-    if (emptyBefore && !String(value).endsWith("\n")) trimTrailingBreak(editor);
+  // Plain text goes in as escaped HTML so newlines stay <br>. Chrome's
+  // insertText emits block DIVs, and a mention inserted at the end of such a
+  // block is lifted outside it, adding a phantom newline that redo repeats.
+  const plain = !parseMentions ? String(value) : null;
+  const trailingNewline = plain !== null && /(\r\n|\r|\n)$/.test(plain);
+  const pasteTail = trailingNewline ? createRandomId() : "";
+  const plainHTML = plain === null ? "" : textHTML(plain) + (pasteTail ? `<br data-chat-tail="true" data-chat-paste="${pasteTail}">` : "");
+  if (plain !== null && (plain
+    ? document.execCommand("insertHTML", false, plainHTML)
+    : document.execCommand("insertText", false, ""))) {
+    if (emptyBefore && !trailingNewline) trimTrailingBreak(editor);
+    // A caret between the pasted newline and its ignored tail BR makes undo
+    // leave the text behind; seat it after the tail instead.
+    const tail = pasteTail ? editor.querySelector<HTMLElement>(`br[data-chat-paste="${pasteTail}"]`) : null;
+    if (tail) {
+      tail.removeAttribute("data-chat-paste");
+      const text = document.createTextNode("");
+      tail.after(text);
+      const range = document.createRange(), selection = getSelection();
+      range.setStart(text, 0); range.collapse(true);
+      selection?.removeAllRanges(); selection?.addRange(range);
+    } else setCaret(editor, start + plain.length);
     editor.dataset.empty = editorText(editor) ? "false" : "true";
     return;
   }
@@ -262,9 +284,17 @@ function trimTrailingBreak(editor: HTMLElement): void {
   if (last?.nodeName === "BR") last.remove();
 }
 
+// Chromium can leave an attribute-free DIV block behind (native paste or
+// insertText). editorText() already models those, and rebuilding the editor
+// here would clear the native undo stack. Every descendant is checked on its
+// own, so a foreign node inside a DIV is still rejected.
+function allowedNode(node: Element): boolean {
+  return node.tagName === "BR" || node.classList.contains("editor-mention")
+    || node.hasAttribute("data-chat-auto-separator") || (node.tagName === "DIV" && node.attributes.length === 0);
+}
 function sanitizeEditor(editor: HTMLElement): void {
   for (const node of editor.querySelectorAll("*")) {
-    if (node.tagName === "BR" || node.classList.contains("editor-mention") || node.hasAttribute("data-chat-auto-separator")) continue;
+    if (allowedNode(node)) continue;
     const selection = getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     const [start, end] = editorSelectionOffsets(editor), text = editorText(editor);
     let atEnd = false;

@@ -138,7 +138,6 @@ export async function roomActionRoutes(req: Request, url: URL, serveWakeUrl: str
         if (result.status === "missing") return json({ error: "room not found" }, 404);
         if (result.status === "target") return json({ error: "reply target not found in room" }, 404);
         if (result.status === "recalled") return json({ error: "reply target was recalled" }, 409);
-        if (result.status === "question") return json({ error: "use the question answers endpoint to reply to a question" }, 409);
         // Reply addressing is member-only and uniformly missing otherwise.
         return json({ error: "not found" }, 404);
       }

@@ -157,6 +157,14 @@ test.skipIf(!browserModule)("diagrams re-theme, open in a zoomable viewer, and c
     await page.waitForFunction(() => document.activeElement?.classList.contains("mermaid-diagram"));
     await page.keyboard.press(" ");
     await viewer.waitFor({ state: "visible" });
+    // Pressing the backdrop and releasing inside is a drag, not a dismiss.
+    const viewerBox = (await viewer.boundingBox())!;
+    await page.mouse.move(4, 4);
+    await page.mouse.down();
+    await page.mouse.move(viewerBox.x + viewerBox.width / 2, viewerBox.y + viewerBox.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    expect(await viewer.isVisible()).toBe(true);
     await page.mouse.click(4, 4);
     await viewer.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.classList.contains("mermaid-diagram"));

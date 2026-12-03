@@ -150,7 +150,8 @@ test.skipIf(!browserModule)("Alt+/ opens the shortcut sheet and no control tags 
       await page.mouse.click(4, 4);
       await page.locator(dialog).waitFor({ state: "hidden" });
     }
-    // The announcement editor is a form: its backdrop click keeps the draft.
+    // The announcement editor closes on a real backdrop click when untouched, and
+    // holds once a draft is typed; Escape still exits and the list closes cleanly.
     for (const [button, dialog] of [["#btnAnnouncements", "#announcementsDialog"]] as const) {
       await page.locator("#btnRoomOptions").click();
       await page.locator(button).click();
@@ -158,7 +159,13 @@ test.skipIf(!browserModule)("Alt+/ opens the shortcut sheet and no control tags 
       await page.locator("#btnNewAnnouncement").click();
       await page.locator("#announcementDialog[open]").waitFor();
       await page.mouse.click(4, 4);
+      await page.locator("#announcementDialog").waitFor({ state: "hidden" });
+      await page.locator("#btnNewAnnouncement").click();
+      await page.locator("#announcementDialog[open]").waitFor();
+      await page.locator("#announcementContent").fill("Background draft");
+      await page.mouse.click(4, 4);
       expect(await page.locator("#announcementDialog").isVisible()).toBe(true);
+      expect(await page.locator("#announcementContent").inputValue()).toBe("Background draft");
       await page.keyboard.press("Escape");
       await page.locator("#announcementDialog").waitFor({ state: "hidden" });
       await page.locator("#btnCloseAnnouncements").click();

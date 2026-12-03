@@ -474,6 +474,8 @@ export function initEvents(app: EventsApp) {
     if (!releasedFromDialog && !(event.target as Element).closest(".anchor, dialog")) app.closePanels();
   });
   let lastEscapeAt = -Infinity;
+  // A panel that closes on Escape can count as the first press; the next one focuses.
+  document.addEventListener("chat-overlay-escaped", () => { lastEscapeAt = performance.now(); });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !event.repeat && !event.defaultPrevented
         && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {

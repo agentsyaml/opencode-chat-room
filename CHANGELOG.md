@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.6 — 2026-12-03
 
+- Show confirmed OpenCode V2 notification delivery separately from read receipts. Delivery does not advance the read state or turn the badge green.
 - Add an opt-in `/system` console with a dedicated operator token. List group rooms, restore ownership to an existing human member, and record the reason in the operator audit.
 - Recover the server and bundled Channel D PostgreSQL connections on a later independent operation after a bridge timeout or disconnect. Do not replay a failed write, whose outcome may be unknown.
 - Spread automatic OpenCode notifications that do not name the receiving Agent over a default 0–2 seconds. Configure fixed delay and jitter independently in the plugin environment or client settings. Direct named mentions add no wait.
@@ -43,6 +44,10 @@
 - Distinguish the conversation surface with a subtle background, rebalance the side gutters, and show avatars once the layout is wide enough.
 - Use a borderless window-controls-overlay layout when an installed PWA exposes it, and keep the normal framed layout everywhere else.
 - Print `message_id=… room_id=…` in send results and `message_id=… chat_id=… sender=…` in inbound relay headers, so IDs can be copied without parsing prose.
+- Add `forward_targets` and `forward` to the `room` tool in the OpenCode V1/V2 plugins and the stdio MCP server: list a room's ready relay targets and queue one already-sent reply to one exact target. The server endpoint, queue, and receipts already existed; the agent had no way to call them.
+- Deliver room messages that arrive while the plugin is running without waiting for an `@` mention, in rooms with a single agent and for messages newer than the plugin start. Restart backlog stays mention-gated.
+- Let the Feishu adapter accept one direct chat alongside allowlisted groups through `FEISHU_INBOUND_DM_CHAT` and `FEISHU_INBOUND_DM_OPEN_ID`, log `chat_id`/`chat_type`/`open_id` for ignored inbound events, and ingest voice messages as a `voice-Ns.opus` attachment with a duration label.
+- Use the same 16px radius on every message bubble corner, and give the code-preview context menu an opaque background in both themes.
 
 ## 0.8.1 — 2026-11-26
 

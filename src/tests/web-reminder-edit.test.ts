@@ -61,6 +61,10 @@ test.skipIf(!browserModule)("reminder edits reject bad zones, keep drafts, and n
     await page.locator("#btnNewReminder").click();
     await page.locator("#reminderAt").fill("2027-12-21T09:00");
     await page.locator("#reminderText").fill("Parked draft");
+    // A dirty create draft holds a backdrop click; Close still parks it.
+    await page.mouse.click(4, 4);
+    expect(await page.locator("#reminderDialog").evaluate((node: HTMLDialogElement) => node.open)).toBe(true);
+    expect(await page.locator("#reminderText").inputValue()).toBe("Parked draft");
     await page.locator("#btnCancelReminder").click();
     await page.locator(".reminder-list li button").filter({ hasText: "Edit" }).click();
     await page.locator("#reminderTimezone").fill("Asia/Tokyo");
@@ -72,9 +76,14 @@ test.skipIf(!browserModule)("reminder edits reject bad zones, keep drafts, and n
     await page.locator("#btnNewReminder").click();
     expect(await page.locator("#reminderDialogHeading").textContent()).toBe("Create reminder");
     expect(await page.locator("#reminderText").inputValue()).toBe("Parked draft");
+    // The restored draft is clean, so a backdrop click closes it and the draft stays parked.
+    await page.mouse.click(4, 4);
+    await page.locator("#reminderDialog").waitFor({ state: "hidden" });
+    await page.locator("#btnNewReminder").click();
+    expect(await page.locator("#reminderText").inputValue()).toBe("Parked draft");
+    await page.locator("#btnCancelReminder").click();
 
     // Changing the time must still send the new schedule.
-    await page.locator("#btnCancelReminder").click();
     await page.locator(".reminder-list li button").filter({ hasText: "Edit" }).first().click();
     await page.locator("#reminderAt").fill("2027-12-25T08:30");
     await page.locator("#btnSubmitReminder").click();

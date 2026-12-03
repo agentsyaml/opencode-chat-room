@@ -9,6 +9,7 @@ const DEFAULT_BASE_URL = "https://api.telegram.org";
 const DEFAULT_TIMEOUT_MS = 10_000, DEFAULT_POLL_TIMEOUT_S = 25;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024, MAX_FILE_BYTES = 50 * 1024 * 1024, CAPTION_LIMIT = 1024;
 const TEXT_ACK_TIMEOUT_MS = 5000, MEDIA_ACK_TIMEOUT_MS = 60_000, SEND_CACHE_LIMIT = 64;
+const MAX_BACKOFF_MS = 30_000;
 const RESOURCE_MARKER = /\s*\[\[resource:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\]\]\s*/gi;
 const UNSUPPORTED_MEDIA = ["animation", "audio", "contact", "dice", "game", "giveaway", "invoice", "location", "paid_media", "passport_data", "poll", "sticker", "story", "successful_payment", "venue", "video", "video_note", "voice"];
 type JsonRpcId = string | number;
@@ -318,20 +319,21 @@ function emitIngest(state: AdapterState, event: IngestEvent): Promise<boolean> {
     });
   });
 }
+/** Returns true when the update is settled (ignored or committed) and the cursor may advance. */
 async function handleUpdate(
   config: TelegramConfig, state: AdapterState, update: Record<string, unknown>,
-): Promise<void> {
+): Promise<boolean> {
   const message = isRecord(update.message) ? update.message : undefined;
-  if (!message) return;
+  if (!message) return true;
   const chat = isRecord(message.chat) ? message.chat : undefined;
   const chatId = chat && (typeof chat.id === "number" || typeof chat.id === "string")
     ? String(chat.id) : undefined;
-  if (!chatId || !config.inboundChats.has(chatId)) return;
+  if (!chatId || !config.inboundChats.has(chatId)) return true;
   const messageId = typeof message.message_id === "number" ? message.message_id : undefined;
   const from = isRecord(message.from) ? message.from : undefined;
-  if (messageId === undefined || !from || from.is_bot === true) return;
+  if (messageId === undefined || !from || from.is_bot === true) return true;
   const userId = typeof from.id === "number" || typeof from.id === "string" ? String(from.id) : undefined;
-  if (!userId) return;
+  if (!userId) return true;
   let text = typeof message.text === "string" && message.text.trim() ? message.text.trim()
     : typeof message.caption === "string" && message.caption.trim() ? message.caption.trim() : undefined;
   const attachments: AttachmentRef[] = [];
@@ -344,9 +346,9 @@ async function handleUpdate(
   } else if (!text && UNSUPPORTED_MEDIA.some((key) => key in message)) {
     text = "[unsupported Telegram attachment]";
   }
-  if (!text && attachments.length === 0) return;
+  if (!text && attachments.length === 0) return true;
   const source: Endpoint = { platform: "telegram", accountId: state.accountId, roomId: chatId };
-  await emitIngest(state, {
+  return emitIngest(state, {
     schemaVersion: EVENT_SCHEMA_VERSION,
     eventId: `telegram-${state.accountId}-${chatId}-${messageId}`,
     kind: "message.created",
@@ -363,6 +365,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 async function pollLoop(config: TelegramConfig, state: AdapterState): Promise<void> {
   const signal = state.abort?.signal;
   let offset: number | undefined;
+  let backoff = 1000;
   while (!state.stopped) {
     try {
       const params: Record<string, unknown> = { timeout: config.pollTimeoutS, allowed_updates: ["message"] };
@@ -380,14 +383,22 @@ async function pollLoop(config: TelegramConfig, state: AdapterState): Promise<vo
       const updates = Array.isArray(body.result) ? body.result : [];
       for (const item of updates) {
         if (!isRecord(item)) continue;
-        if (typeof item.update_id === "number") offset = item.update_id + 1;
         if (state.stopped) return;
-        await handleUpdate(config, state, item);
+        if (await handleUpdate(config, state, item)) {
+          if (typeof item.update_id === "number") offset = item.update_id + 1;
+          backoff = 1000;
+        } else {
+          // Keep the offset before this update so Telegram replays it; host dedup absorbs re-sent peers.
+          await sleep(backoff);
+          backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+          break;
+        }
       }
     } catch (error) {
       if (state.stopped) return;
       logLine(state.accountId, `getUpdates failed: ${error instanceof Error ? error.message : String(error)}`);
-      await sleep(1000);
+      await sleep(backoff);
+      backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
     }
   }
 }

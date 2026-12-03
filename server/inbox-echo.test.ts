@@ -79,3 +79,23 @@ test("only the sender's incremental room poll echoes the retry key", async () =>
   const peer = await (await poll("bob-session", "&excludeSelf=0&afterTs=0")).json() as InboxPayload;
   expect(peer.items.find((item) => item.text === "__Test_hello")?.clientMessageID).toBeUndefined();
 });
+
+test("a room inbox acknowledgement applies only to the observed membership", async () => {
+  expect((await send({ sessionID: "alice-session", text: "__Test_bound_ack" })).status).toBe(201);
+  const before = await (await poll("bob-session", "&excludeSelf=1")).json();
+  const item = before.items.find((entry: { text: string }) => entry.text === "__Test_bound_ack");
+  expect(before.membershipID).toBe("m-bob");
+  expect(item).toBeDefined();
+  await writeState((_service, registry) => {
+    registry[roomID]!["bob-session"]!.membershipID = "m-bob-next";
+  });
+  const ack = { roomId: roomID, sessionID: "bob-session", ts: item.createdAt };
+  expect((await call("POST", "/queued/member", ack)).status).toBe(400);
+  expect((await call("POST", "/queued/member", { ...ack, membershipID: before.membershipID })).status).toBe(409);
+  const current = await (await poll("bob-session", "&excludeSelf=1")).json();
+  expect(current.membershipID).toBe("m-bob-next");
+  expect(current.queuedTs[roomID]).toBe(0);
+  expect((await call("POST", "/queued/member", { ...ack, membershipID: current.membershipID })).status).toBe(200);
+  expect((await (await poll("bob-session", "&excludeSelf=1")).json()).queuedTs[roomID]).toBe(item.createdAt);
+  expect((await (await poll("bob-session", "&excludeSelf=0")).json()).items.some((entry: { id: string }) => entry.id === item.id)).toBe(true);
+});

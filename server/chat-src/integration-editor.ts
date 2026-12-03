@@ -6,7 +6,7 @@ const BUNDLE_URL = "/assets/monaco/integration-rules.js";
 const STYLES_URL = "/assets/monaco/integration-rules.css";
 
 interface RuleIssue { line: number; column?: number; path?: string; message: string }
-interface RuleResult { text: string; errors: RuleIssue[] }
+interface RuleResult { text: string; errors: RuleIssue[]; value?: unknown; valid?: boolean }
 interface RuleEditor {
   validate(): RuleResult;
   setValue(value: unknown): void;
@@ -68,6 +68,25 @@ export function initIntegrationEditor(app: App, options: RuleEditorOptions) {
   const errorList = app.$<HTMLElement>(options.errors);
   const formatGroup = app.$<HTMLElement>(options.formats);
   let controller: RuleEditor | null = null, loading: Promise<void> | null = null, failed = false, editable = true;
+  let baseline: { text: string; json: string; valid: boolean } = { text: textarea?.value || "", json: "", valid: false };
+
+  // Baseline is the authoritative source the last refresh or creation rendered.
+  // Valid values compare semantically, so a view-only format switch is not a
+  // draft; invalid text has no value, so its raw source is the evidence.
+  const capture = () => {
+    if (!controller) {
+      baseline = { text: textarea?.value || "", json: "", valid: false };
+      return;
+    }
+    const now = controller.validate();
+    baseline = { text: now.text, json: now.valid ? JSON.stringify(now.value ?? null) : "", valid: now.valid === true };
+  };
+  const hasChanges = () => {
+    if (!controller) return (textarea?.value || "") !== baseline.text;
+    const now = controller.validate();
+    if (now.valid === true && baseline.valid) return JSON.stringify(now.value ?? null) !== baseline.json;
+    return now.text !== baseline.text;
+  };
 
   if (formatGroup) formatGroup.hidden = true;
 
@@ -141,12 +160,14 @@ export function initIntegrationEditor(app: App, options: RuleEditorOptions) {
       if (formatGroup) formatGroup.hidden = false;
       applyEditable();
       render(controller.validate());
+      capture();
     }).catch(() => {
       failed = true;
       if (fallback) {
         fallback.textContent = app.t("integrationsEditorUnavailable");
         fallback.hidden = false;
       }
+      capture();
     }).finally(() => { loading = null; });
     return loading;
   };
@@ -155,7 +176,8 @@ export function initIntegrationEditor(app: App, options: RuleEditorOptions) {
     const value = options.getValue() ?? [];
     clearErrors();
     if (controller) controller.setValue(value);
-    else if (textarea) textarea.value = JSON.stringify(value, null, 2);
+    if (!controller && textarea) textarea.value = JSON.stringify(value, null, 2);
+    capture();
   };
 
   const current = () => {
@@ -180,6 +202,7 @@ export function initIntegrationEditor(app: App, options: RuleEditorOptions) {
     ensure,
     refresh,
     current,
+    hasChanges,
     showMessage: (message: string) => {
       if (!error) return;
       error.textContent = message;

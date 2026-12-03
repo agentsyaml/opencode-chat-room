@@ -36,13 +36,15 @@ test.skipIf(!browserModule)("announcement refresh keeps geometry and Alt+Arrow r
     await seed(page, roomB, ["B one"]);
     await selectRoom(page, roomA);
 
-    await fastRefresh(page, roomA);
+    await fastRefresh(page);
     await changedRowCountRefresh(page, roomA);
     await slowAndErrorRefresh(page, roomA);
     await altArrowPane(page, roomA, roomB);
     await altArrowModalAndEditor(page, roomA, roomB);
-    if (errors.length) throw new Error(JSON.stringify(errors));
     await page.screenshot({ path: path.join(artifacts, "chat-announcement-refresh.png") });
+    await doubleEscape(page);
+    if (errors.length) throw new Error(JSON.stringify(errors));
+    await virtualFloor(browser, origin, roomA);
     await page.close();
   } finally {
     await browser?.close(); server.kill("SIGTERM");
@@ -51,24 +53,26 @@ test.skipIf(!browserModule)("announcement refresh keeps geometry and Alt+Arrow r
   }
 }, 120000);
 
-async function fastRefresh(page: any, roomId: string) {
+async function fastRefresh(page: any) {
   await openPanel(page);
-  await page.waitForFunction(() => document.querySelectorAll("#announcementList button").length === 3);
+  // Cached rows can be present while opening the panel still refreshes them.
+  await page.waitForFunction(() =>
+    document.querySelectorAll("#announcementList button").length === 3 &&
+    !document.querySelector("#announcementStatus")?.classList.contains("is-loading"));
   const before = await geometry(page);
   await page.locator("#announcementList button").nth(1).click(); await page.locator("#btnCloseAnnouncement").click();
   await sample(page);
   await page.locator("#btnRefreshAnnouncements").click();
-  await page.waitForFunction(() => (window as any).__timing.doneAt > 0);
-  await page.waitForTimeout(250);
-  const { frames, mutations, timing: t } = await collect(page);
+  await page.waitForFunction(() => (window as any).__timing.committedAt > 0);
+  await page.waitForTimeout(100);
+  const { frames, mutations, sawLoading } = await collect(page);
   const same = frames.filter((frame: any) => frame.rows === 3 && !frame.loading);
   // Same content means every pixel of the list stays where it was, loading or not.
   expect(new Set(frames.map((frame: any) => `${frame.top}/${frame.height}`)).size).toBe(1);
   expect(new Set(same.map((frame: any) => frame.headTop)).size).toBe(1);
-  expect(frames.some((frame: any) => frame.loading)).toBe(true);
-  // A cold first poll can sample a few ms late; an unthrottled response is ~10-30ms.
-  expect(t.visible).toBeGreaterThan(130);
-  // One atomic commit replaces the whole list in a single childList record.
+  // The loading class was present right after the button handler ran.
+  expect(sawLoading).toBe(true);
+  // The commit arrives as one observer callback with 3 removals and 3 additions.
   const commits = mutations.filter((mutation: any) => mutation.added > 0 || mutation.removed > 0);
   expect(commits).toHaveLength(1);
   expect(commits[0]).toMatchObject({ added: 3, removed: 3 });
@@ -79,7 +83,7 @@ async function changedRowCountRefresh(page: any, roomId: string) {
   await put(page, roomId, "A four", "four");
   await sample(page);
   await page.locator("#btnRefreshAnnouncements").click();
-  await page.waitForFunction(() => (window as any).__timing.doneAt > 0);
+  await page.waitForFunction(() => (window as any).__timing.committedAt > 0);
   await page.waitForTimeout(250);
   const { frames } = await collect(page);
   const loading = frames.filter((frame: any) => frame.loading);
@@ -110,15 +114,11 @@ async function slowAndErrorRefresh(page: any, roomId: string) {
   });
   await sample(page);
   await page.locator("#btnRefreshAnnouncements").click();
-  await page.waitForFunction(() => (window as any).__timing.doneAt > 0);
-  const slow = await page.evaluate(() => {
-    const timing = (window as any).__timing;
-    for (const timer of (window as any).__timers || []) clearInterval(timer);
-    return timing.doneAt - timing.loadingAt;
-  });
-  // A slow answer commits as soon as it lands; a tacked-on 150ms would exceed the request.
-  expect(slow).toBeGreaterThan(served - 80);
-  expect(slow).toBeLessThan(served + 110);
+  await page.waitForFunction(() => (window as any).__timing.committedAt > 0);
+  const { timing } = await collect(page);
+  // A slow answer commits near the request time; an extra 150ms would exceed the upper bound.
+  expect(timing.elapsed).toBeGreaterThan(served - 80);
+  expect(timing.elapsed).toBeLessThan(served + 110);
   await page.unroute(pattern);
 
   await page.route(pattern, (route: any) => route.request().method() === "GET"
@@ -186,6 +186,93 @@ async function altArrowModalAndEditor(page: any, roomA: string, roomB: string) {
   await page.locator("#announcementDialog").waitFor({ state: "hidden" });
 }
 
+async function doubleEscape(page: any) {
+  // The panel's closing Escape counts as the first press; the next returns focus.
+  await page.locator("#announcementHeading").focus();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(80);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(120);
+  expect(await page.locator("#announcementsDialog").isVisible()).toBe(false);
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe("msgInput");
+
+  await page.evaluate(async (url: string) => (await import(url)).app.setPanelMode("announcements", "pane"), STATE);
+  await openPanel(page);
+  // A docked pane is not a popup: Escape leaves it and its focus alone; Alt+Esc closes it.
+  await page.locator("#announcementHeading").focus();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(120);
+  expect(await page.locator("#announcementsDialog").isVisible()).toBe(true);
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe("announcementHeading");
+  await page.keyboard.press("Alt+Escape");
+  await page.locator("#announcementsDialog").waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
+  await page.evaluate(async (url: string) => (await import(url)).app.setPanelMode("announcements", "dialog"), STATE);
+}
+
+async function virtualFloor(browser: any, origin: string, room: string) {
+  // A dedicated real-app page keeps the paused clock away from the main page's rAF checks.
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  try {
+    await page.addInitScript((value: string) => localStorage.setItem("chat.token", value), token);
+    await page.goto(`${origin}/chat`);
+    await page.evaluate(async ({ url, id, name }: any) => {
+      const { app } = await import(url);
+      await app.joinRoom(id, name);
+    }, { url: STATE, id: room, name: "Virtual floor" });
+    await page.waitForFunction((id: string) => document.querySelector("#btnCopyId")?.getAttribute("title")?.endsWith(id), room);
+    await openPanel(page);
+    await page.waitForFunction(() => {
+      const status = document.querySelector("#announcementStatus");
+      return document.querySelectorAll("#announcementList button").length > 0 && !status?.classList.contains("is-loading");
+    });
+    const path = `/rooms/${encodeURIComponent(room)}/announcements`;
+    const fixture = await page.evaluate(async ({ url, path }: any) => {
+      const { app } = await import(url);
+      return await app.api(path);
+    }, { url: STATE, path });
+    const rows = await page.locator("#announcementList button").count();
+    // Exact-path mock: the fixture settles as a microtask; all other calls keep real HTTP.
+    await page.evaluate(async ({ url, path, fixture }: any) => {
+      const { app } = await import(url);
+      const original = app.api;
+      (window as any).__mockCalls = 0;
+      (window as any).__restoreApi = () => { app.api = original; };
+      app.api = (input: any, init?: any) => {
+        if (String(input) === path) { (window as any).__mockCalls++; return Promise.resolve(fixture); }
+        return original(input, init);
+      };
+    }, { url: STATE, path, fixture });
+    // Pause safely ahead, then install the observation; only the product timer can move the commit.
+    await page.clock.pauseAt(new Date(Date.now() + 5000));
+    await page.evaluate(() => {
+      (window as any).__vc = { callbacks: 0 };
+      const list = document.querySelector("#announcementList")!;
+      list.querySelectorAll("button").forEach((button, index) => button.setAttribute("data-probe", String(index)));
+      new MutationObserver((records) => {
+        if (records.some((record) => record.addedNodes.length || record.removedNodes.length))
+          (window as any).__vc.callbacks++;
+      }).observe(list, { childList: true });
+    });
+    const seen = () => page.evaluate(() => ({
+      probes: document.querySelectorAll("#announcementList button[data-probe]").length,
+      loading: document.querySelector("#announcementStatus")!.classList.contains("is-loading"),
+      callbacks: (window as any).__vc.callbacks,
+      mockCalls: (window as any).__mockCalls,
+    }));
+    // The mock's resolved promise lets the load microtasks settle inside this evaluate.
+    await page.evaluate(() => document.querySelector<HTMLElement>("#btnRefreshAnnouncements")!.click());
+    expect(await seen()).toEqual({ probes: rows, loading: true, callbacks: 0, mockCalls: 1 });
+    await page.clock.fastForward(149);
+    expect(await seen()).toEqual({ probes: rows, loading: true, callbacks: 0, mockCalls: 1 });
+    await page.clock.fastForward(1);
+    expect(await seen()).toEqual({ probes: 0, loading: false, callbacks: 1, mockCalls: 1 });
+  } finally {
+    await page.evaluate(() => (window as any).__restoreApi?.()).catch(() => {});
+    await page.close();
+  }
+}
+
 async function openPanel(page: any) {
   if (await page.locator("#announcementsDialog").isVisible()) return;
   await page.locator("#btnRoomOptions").click();
@@ -211,20 +298,38 @@ async function sample(page: any) {
     const body = document.querySelector(".announcements-body")!;
     // Tear down the previous sample before replacing its references.
     for (const observer of (window as any).__observers || []) observer.disconnect();
-    for (const timer of (window as any).__timers || []) clearInterval(timer);
+    for (const cleanup of (window as any).__cleanups || []) cleanup();
     const gen = ((window as any).__gen || 0) + 1; (window as any).__gen = gen;
     (window as any).__frames = []; (window as any).__mutations = [];
-    (window as any).__timing = { start: performance.now(), loadingAt: 0, doneAt: 0 };
+    (window as any).__timing = { clickedAt: 0, committedAt: 0 };
     const status = document.querySelector("#announcementStatus")!;
-    const child = new MutationObserver((records) => { for (const record of records) (window as any).__mutations.push({ removed: record.removedNodes.length, added: record.addedNodes.length }); });
+    (window as any).__sawLoading = false;
+    // Capture before the button handler; read the class after it, still in the same click dispatch.
+    const onClick = (event: Event) => {
+      const target = event.target as Element | null;
+      if (!(window as any).__timing.clickedAt && target?.closest("#btnRefreshAnnouncements"))
+        (window as any).__timing.clickedAt = performance.now();
+    };
+    const onBubble = (event: Event) => {
+      const target = event.target as Element | null;
+      if (target?.closest("#btnRefreshAnnouncements")) (window as any).__sawLoading = status.classList.contains("is-loading");
+    };
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("click", onBubble);
+    const child = new MutationObserver((records) => {
+      // Aggregate per callback: browsers may split one replacement into several records.
+      let removed = 0, added = 0;
+      for (const record of records) { removed += record.removedNodes.length; added += record.addedNodes.length; }
+      (window as any).__mutations.push({ removed, added });
+      if ((window as any).__timing.clickedAt && !(window as any).__timing.committedAt && added)
+        (window as any).__timing.committedAt = performance.now();
+    });
     child.observe(list, { childList: true });
     (window as any).__observers = [child];
-    const probe = setInterval(() => {
-      const loading = status.classList.contains("is-loading");
-      if (loading && !(window as any).__timing.loadingAt) (window as any).__timing.loadingAt = performance.now();
-      if (!loading && (window as any).__timing.loadingAt && !(window as any).__timing.doneAt) (window as any).__timing.doneAt = performance.now();
-    }, 2);
-    (window as any).__timers = [probe];
+    (window as any).__cleanups = [
+      () => document.removeEventListener("click", onClick, true),
+      () => document.removeEventListener("click", onBubble),
+    ];
     const tick = () => {
       const box = list.getBoundingClientRect(), head = document.querySelector("#announcementsDialog .admin-dialog-head")!.getBoundingClientRect();
       (window as any).__frames.push({ top: Math.round(box.top * 100) / 100, height: Math.round(box.height * 100) / 100, headTop: Math.round(head.top * 100) / 100, rows: list.children.length, loading: status.classList.contains("is-loading"), scroll: body.scrollTop });
@@ -236,10 +341,11 @@ async function sample(page: any) {
 
 async function collect(page: any) {
   return page.evaluate(() => {
-    for (const observer of (window as any).__observers) observer.disconnect();
-    for (const timer of (window as any).__timers || []) clearInterval(timer);
+    (window as any).__gen++; // stop the rAF sampler before the next phase
+    for (const observer of (window as any).__observers || []) observer.disconnect();
+    for (const cleanup of (window as any).__cleanups || []) cleanup();
     const timing = (window as any).__timing;
-    return { frames: (window as any).__frames, mutations: (window as any).__mutations, timing: { visible: timing.doneAt - timing.loadingAt, start: timing.loadingAt - timing.start } };
+    return { frames: (window as any).__frames, mutations: (window as any).__mutations, sawLoading: (window as any).__sawLoading, timing: { ...timing, elapsed: timing.committedAt - timing.clickedAt } };
   });
 }
 

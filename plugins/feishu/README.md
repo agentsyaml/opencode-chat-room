@@ -33,7 +33,10 @@ accounts:
       FEISHU_APP_ID: cli_xxx
       FEISHU_APP_SECRET: xxx
       FEISHU_INBOUND: "1"          # optional
-      FEISHU_INBOUND_CHATS: oc_xxx # required with inbound
+      FEISHU_INBOUND_CHATS: oc_xxx # group allowlist
+      # Direct mode: exactly one p2p chat and its only sender open_id.
+      # FEISHU_INBOUND_DM_CHAT: oc_xxx
+      # FEISHU_INBOUND_DM_OPEN_ID: ou_xxx
 ```
 
 Channeld appends `--experimental-transform-types` and
@@ -45,6 +48,25 @@ Node transform is experimental and bounded; the stable path is compiling the
 adapter to a single `.js` file with a real TypeScript compiler. Adapter stdout
 must stay protocol-only, with warnings and logs on stderr. The server process
 itself stays strip-only.
+
+Inbound routing has two mutually exclusive modes:
+
+- **Group allowlist (default):** `FEISHU_INBOUND_CHATS` lists the group chat ids
+  whose `group`/`topic_group` messages are relayed. `FEISHU_INBOUND=1` requires
+  this list unless direct mode is configured.
+- **Direct mode:** set `FEISHU_INBOUND_DM_CHAT` (one `p2p` chat id) and
+  `FEISHU_INBOUND_DM_OPEN_ID` (the sender's `open_id`) together. Only messages
+  whose `chat_type` is exactly `p2p`, whose `chat_id` equals the configured chat,
+  and whose sender `open_id` equals the configured sender are relayed. The pair
+  is validated atomically at startup, each value must be one non-empty provider
+  id (wildcards and lists are rejected), and a partial pair fails startup.
+
+Direct mode ignores `FEISHU_INBOUND_CHATS` completely: a group is never relayed
+while the pair is configured, even if its id is also allowlisted. Without the
+pair, p2p messages stay ignored as before. Both modes use the same app id check,
+human-sender check (no bot senders), and `im.message.receive_v1` long-connection
+subscription; make sure the app's event permissions in the Feishu console cover
+p2p messages.
 
 Outbound attachments require the app permissions `im:resource:upload` and
 `im:resource`. Inbound image/file messages are downloaded through the message

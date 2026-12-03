@@ -90,7 +90,7 @@ test.skipIf(!browserModule)("the rail opens a centered create-room dialog with a
       return { name: app.state.room.name, policy: app.state.room.joinPolicy };
     }, "/assets/chat/state.js")).toEqual({ name: "__Test_DialogRoom", policy: "approval" });
 
-    // Cancel, Escape, and the close button restore the composer; backdrop clicks keep it open.
+    // Cancel, Escape, the close button, and a clean backdrop click restore the composer.
     await page.locator("#btnNewRoom").click();
     await dialog.waitFor({ state: "visible" });
     await page.locator("#btnCancelCreateRoom").click();
@@ -105,11 +105,63 @@ test.skipIf(!browserModule)("the rail opens a centered create-room dialog with a
 
     await page.locator("#btnNewRoom").click();
     await dialog.waitFor({ state: "visible" });
-    await page.mouse.click(6, 6);
-    await page.waitForTimeout(300);
+    const cleanBox = (await dialog.boundingBox())!;
+    // Inside padding is the dialog, not the backdrop.
+    await page.mouse.click(cleanBox.x + 4, cleanBox.y + 4);
     expect(await dialog.isVisible()).toBe(true);
+    // A release or a synthetic click without the press gesture never closes.
+    await dialog.dispatchEvent("pointerup", { clientX: 6, clientY: 6, button: 0, isPrimary: true, pointerId: 1 });
+    await dialog.dispatchEvent("mouseup", { clientX: 6, clientY: 6, button: 0 });
+    await dialog.dispatchEvent("click", { clientX: 6, clientY: 6, button: 0, detail: 1 });
+    expect(await dialog.isVisible()).toBe(true);
+    // A full synthetic gesture still does not count.
+    await dialog.dispatchEvent("pointerdown", { clientX: 6, clientY: 6, button: 0, isPrimary: true, pointerId: 2 });
+    await dialog.dispatchEvent("pointerup", { clientX: 6, clientY: 6, button: 0, isPrimary: true, pointerId: 2 });
+    await dialog.dispatchEvent("click", { clientX: 6, clientY: 6, button: 0, detail: 1 });
+    expect(await dialog.isVisible()).toBe(true);
+    // A cancelled pointer cannot leave a stale press for the following click.
+    await page.mouse.move(6, 6);
+    await page.mouse.down();
+    await dialog.dispatchEvent("pointercancel", { pointerId: 1, isPrimary: true, button: 0 });
+    await page.mouse.up();
+    expect(await dialog.isVisible()).toBe(true);
+    // A real click on the backdrop closes and returns to the composer.
+    await page.mouse.click(6, 6);
+    await dialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.id === "msgInput");
 
-    await page.locator("#btnCloseCreateRoom").click();
+    // A drag that starts inside and ends outside is not a backdrop click.
+    await page.locator("#btnNewRoom").click();
+    await dialog.waitFor({ state: "visible" });
+    const dragBox = (await dialog.boundingBox())!;
+    await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(6, 6, { steps: 8 });
+    await page.mouse.up();
+    expect(await dialog.isVisible()).toBe(true);
+    // A drag that starts outside and ends inside is not one either.
+    await page.mouse.move(6, 6);
+    await page.mouse.down();
+    await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2, { steps: 8 });
+    await page.mouse.up();
+    expect(await dialog.isVisible()).toBe(true);
+    // A large drag that starts and ends outside is still not a click.
+    await page.mouse.move(6, 6);
+    await page.mouse.down();
+    await page.mouse.move(40, 40, { steps: 8 });
+    await page.mouse.up();
+    expect(await dialog.isVisible()).toBe(true);
+    // Whitespace is typed input too, so the dirty form keeps its draft.
+    await page.locator("#inRoomNameChat").fill("   ");
+    await page.mouse.click(6, 6);
+    expect(await dialog.isVisible()).toBe(true);
+    expect(await page.locator("#inRoomNameChat").inputValue()).toBe("   ");
+    await page.locator("#inRoomNameChat").fill("Draft room");
+    await page.mouse.click(6, 6);
+    expect(await dialog.isVisible()).toBe(true);
+    expect(await page.locator("#inRoomNameChat").inputValue()).toBe("Draft room");
+    await page.locator("#inRoomNameChat").fill("");
+    await page.mouse.click(6, 6);
     await dialog.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "msgInput");
 
@@ -172,6 +224,32 @@ test.skipIf(!browserModule)("the rail opens a centered create-room dialog with a
     await page.waitForFunction(() => document.querySelector("#roomName")?.textContent === "__Test_DialogRace");
     expect(posts).toBe(1);
     await page.unroute("**/rooms");
+
+    // A backdrop click cancels a confirmation without accepting it.
+    const pending = page.evaluate(async (modulePath: string) => {
+      const { app } = await import(modulePath);
+      return app.confirmAction("Backdrop cancel probe");
+    }, "/assets/chat/state.js");
+    await page.locator("#confirmDialog[open]").waitFor();
+    await page.mouse.click(4, 4);
+    expect(await pending).toBe(false);
+    await page.locator("#confirmDialog").waitFor({ state: "hidden" });
+
+    // A real touch tap on the backdrop closes the clean create form.
+    const touchContext = await browser.newContext({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true });
+    const touchPage = await touchContext.newPage();
+    await touchPage.addInitScript((value: string) => localStorage.setItem("chat.token", value), token);
+    await touchPage.goto(`${origin}/chat`);
+    await touchPage.locator("#inName").fill("Touch");
+    await touchPage.locator("#inRoomName").fill("__Test_TouchBackdrop");
+    await touchPage.locator("#btnCreate").click();
+    await touchPage.locator("#chatView").waitFor({ state: "visible" });
+    await touchPage.locator("#btnRoomsDrawer").click();
+    await touchPage.locator("#btnNewRoom").click();
+    await touchPage.locator("#createRoomDialog[open]").waitFor();
+    await touchPage.touchscreen.tap(4, 4);
+    await touchPage.locator("#createRoomDialog").waitFor({ state: "hidden" });
+    await touchContext.close();
 
     await context.close();
   } finally {

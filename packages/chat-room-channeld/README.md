@@ -224,19 +224,24 @@ The child process reads:
 - `FEISHU_HTTP_TIMEOUT_MS` (optional, default `10000`)
 - `FEISHU_CARD_VERSION` (optional, `1.0` default or `2.0`)
 - `FEISHU_INBOUND` (optional, `1` enables the event long connection)
-- `FEISHU_INBOUND_CHATS` (required with `FEISHU_INBOUND=1`; comma-separated
-  group `chat_id` allowlist)
+- `FEISHU_INBOUND_CHATS` (comma-separated group `chat_id` allowlist)
+- `FEISHU_INBOUND_DM_CHAT` and `FEISHU_INBOUND_DM_OPEN_ID` (set both with
+  `FEISHU_INBOUND=1` to receive only one private chat from one app-scoped user;
+  this ignores the group allowlist)
 
 Set these in the host environment; the host passes its environment to adapter
 child processes.
 
 Inbound requires the app to use long-connection event subscription in the Feishu
-developer console and to subscribe `im.message.receive_v1`; the bot must already
-be in each allowlisted group. The adapter obtains the WebSocket URL from
+developer console and to subscribe `im.message.receive_v1`. The bot must be in
+each allowlisted group; private chat requires the app's bot DM read permission
+(`im:message.p2p_msg:readonly` or `im:message.p2p_msg`). Add a server `inbound`
+route for the exact source account and chat to relay it into ChatRoom. The
+adapter obtains the WebSocket URL from
 `POST /callback/ws/endpoint`, pings, reassembles fragmented frames, and
-acknowledges only after the host commits the ingest. Only group `text` and `post`
-messages from human senders in an allowlisted chat are mapped. Bot/self senders,
-other chats, other event types, other apps, and unsupported message types are
+acknowledges only after the host commits the ingest. Supported `text`, `post`,
+`image`, and `file` messages must come from an allowed human sender and chat.
+Bot/self senders, other chats, other event types, other apps, and unsupported message types are
 acknowledged without ingest. A long-connection start failure logs a warning,
 keeps the account started for outbound sends, and reports a sanitized
 `inbound failed: ...` in the account status; outbound forwarding keeps working.

@@ -26,8 +26,9 @@ export async function watchRoom(roomId: string, app: App) {
     const before = new Set(entry.room.messages.map((message) => message.id));
     for (const message of result.items) {
       if (message.createdAt > entry.readTs && isUnreadMessage(message, app, entry.room, entry.name) && !entry.unreadIds.has(message.id)) entry.unreadIds.set(message.id, message);
-      if (message.answerToMessageID && entry.unreadIds.get(message.answerToMessageID)?.isQuestion) entry.unreadIds.delete(message.answerToMessageID);
+      if (message.answerQuestionExcerpt && message.answerToMessageID && entry.unreadIds.get(message.answerToMessageID)?.isQuestion) entry.unreadIds.delete(message.answerToMessageID);
       if (!before.has(message.id)) entry.room.messages.push({ ...message, roomId });
+      if (message.answerQuestionExcerpt && message.answerToMessageID) app.settleQuestionAnswer?.(roomId, message.answerToMessageID, message);
       if (message.createdAt >= entry.previewAt) setRoomPreview(entry, message);
     }
     entry.receivedTs = result.items.reduce((latest, message) => Number.isSafeInteger(message.createdAt) ? Math.max(latest, message.createdAt) : latest, previousReceivedTs);

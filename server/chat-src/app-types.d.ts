@@ -58,6 +58,7 @@ export interface Message {
   isQuestion?: boolean;
   answerToMessageID?: string;
   answeredByMessageID?: string;
+  answerQuestionExcerpt?: string;
   recalledAt?: number;
   recalledBy?: string;
   pending?: boolean;
@@ -147,9 +148,18 @@ export interface ReceiptReader {
   name?: string;
 }
 
+// Delivery confirmation is weaker than a read receipt: it proves the
+// notification reached the session, not that the message was read.
+export interface ReceiptDelivery {
+  sessionID: string;
+  name?: string;
+  deliveredAt?: number;
+}
+
 export interface ReceiptData {
   messageID: string;
   readers: ReceiptReader[];
+  deliveredTo?: ReceiptDelivery[];
 }
 
 export type PendingAction =
@@ -234,7 +244,7 @@ export interface AppState {
   receiptObservation: ReceiptObservation | null;
   memberApiUnavailable: Set<string>;
   receiptApiUnavailable: Set<string>;
-  receipts: Map<string, ReceiptReader[]>;
+  receipts: Map<string, ReceiptData>;
   acknowledgedMessages: Map<string, Set<string>>;
   pendingAcknowledgements: Map<string, Set<string>>;
   pendingAction: PendingAction | null;
@@ -263,6 +273,7 @@ export interface AppState {
   previousRoomId?: string;
   readRequests?: Set<string>;
   pendingJoinIds?: Set<string>;
+  pendingJoinRequests: Set<string>;
   jumpToLoadedTop?: boolean;
   jumpToLoadedTopTimer?: number;
   contentSwitching?: boolean;
@@ -420,11 +431,13 @@ export interface App {
   restoreReadingPosition: () => void;
   loadOlderHistory?: () => Promise<void>;
   loadIntegrations: () => void;
+  hasIntegrationDraft?: () => boolean;
   refreshJoinRequests: () => void;
+  refreshPendingJoinBadges?: (immediate?: boolean) => Promise<void>;
   clearJoinRequests: () => void;
   unansweredQuestionIds: (roomId?: string) => Set<string> | undefined;
   updateQuestionBadge: (count: number) => void;
-  answerQuestionFromReply: (roomId: string, questionId: string, text: string) => Promise<void>;
+  settleQuestionAnswer?: (roomId: string, questionId: string, answer: Message) => void;
   canRecallMessage: (message: Message) => boolean;
   applyRecall: (roomId: string, event: RecallEvent) => boolean;
   syncLoadedHistory: (roomId: string, generation: number) => Promise<boolean>;

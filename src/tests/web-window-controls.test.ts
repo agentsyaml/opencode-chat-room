@@ -36,6 +36,22 @@ test.skipIf(!browserModule)("window controls overlay adds a drag strip only whil
     expect((await layout(tab)).chatWidth).toBeLessThan(viewport.width);
     expect((await layout(tab)).scrollOverflow).toBe(0);
 
+    // An installed PWA starts with the overlay visible: the caption color syncs
+    // before the first theme paint, including the dark system scheme.
+    const installed = await browser.newPage({ viewport, colorScheme: "dark" });
+    installed.setDefaultTimeout(15000);
+    installed.on("pageerror", (error: Error) => pageErrors.push(error.message));
+    await installed.addInitScript(fakeWindowControlsOverlay);
+    await installed.addInitScript(() => window.__wco.set(true, { x: 0, y: 0, width: innerWidth - 138, height: 33 }));
+    await installed.addInitScript((value: string) => localStorage.setItem("chat.token", value), token);
+    await installed.goto(`${origin}/chat`);
+    await installed.waitForFunction(() => document.documentElement.dataset.wco === "true");
+    const startup = await captionState(installed);
+    expect(startup.dark).toBe(true);
+    expect(startup.meta).toBe(startup.strip);
+    expect(startup.meta).not.toBe(startup.bg);
+    await installed.close();
+
     // Fake an installed PWA whose overlay becomes visible and changes geometry.
     const pwa = await browser.newPage({ viewport });
     pwa.setDefaultTimeout(15000);
@@ -53,6 +69,22 @@ test.skipIf(!browserModule)("window controls overlay adds a drag strip only whil
     expect(Math.abs((await layout(pwa)).appHeight - (viewport.height - 33))).toBeLessThanOrEqual(1);
     expect(await dragRect(pwa)).toMatchObject({ x: 0, y: 0, width: viewport.width - 138, height: 33, position: "fixed", appRegion: "drag" });
 
+    // The strip uses the page backdrop, not the room surface, so the window chrome
+    // separates from the header; Windows paints the caption area with the same color.
+    await setTheme(pwa, "light");
+    const light = await chromeColors(pwa);
+    expect(light.meta).toBe(light.stripRgb);
+    expect(light.body).not.toBe(light.bg);
+    expect(light.body).not.toBe(light.surface);
+    expect(light.ratio).toBeGreaterThan(1.08);
+    await setTheme(pwa, "dark");
+    const dark = await chromeColors(pwa);
+    expect(dark.meta).toBe(dark.stripRgb);
+    expect(dark.body).not.toBe(dark.bg);
+    expect(dark.body).not.toBe(dark.surface);
+    expect(dark.ratio).toBeGreaterThan(1.08);
+    await setTheme(pwa, "system");
+
     // The drag strip and the inset both follow titlebar geometry changes.
     await pwa.evaluate(() => window.__wco.set(true, { x: 80, y: 5, width: 600, height: 40 }));
     await pwa.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--wco-left").trim() === "80px");
@@ -68,6 +100,18 @@ test.skipIf(!browserModule)("window controls overlay adds a drag strip only whil
     expect(Math.abs((await layout(pwa)).appHeight - viewport.height)).toBeLessThanOrEqual(1);
     expect(await pwa.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--wco-height"))).toBe("");
     expect((await layout(pwa)).scrollOverflow).toBe(0);
+
+    // Visibility alone moves the native caption color; no theme change is involved.
+    const hidden = await captionState(pwa);
+    expect(hidden.meta).toBe(hidden.bg);
+    await pwa.evaluate(() => window.__wco.set(true, { x: 0, y: 0, width: innerWidth - 138, height: 33 }));
+    await pwa.waitForFunction(() => document.documentElement.dataset.wco === "true");
+    const shown = await captionState(pwa);
+    expect(shown.meta).toBe(shown.strip);
+    expect(shown.meta).not.toBe(hidden.meta);
+    await pwa.evaluate(() => window.__wco.set(false));
+    await pwa.waitForFunction(() => !document.documentElement.dataset.wco);
+    expect((await captionState(pwa)).meta).toBe(hidden.bg);
 
     // The document preview must not put its header under the native title bar.
     await pwa.evaluate(() => window.__wco.set(true, { x: 0, y: 0, width: innerWidth - 138, height: 33 }));
@@ -105,11 +149,14 @@ test.skipIf(!browserModule)("window controls overlay adds a drag strip only whil
     await pwa.waitForFunction(() => !document.documentElement.dataset.wco);
     await pwa.waitForFunction(() => Math.round(document.querySelector("#docPreview")!.getBoundingClientRect().top) === 0);
     expect(await previewLayout(pwa)).toMatchObject({ titlebar: 0, top: 0 });
-    // The first Esc leaves full screen only; the next one closes the preview.
+    // The first Esc leaves full screen only; the docked pane then ignores plain Esc.
     await pwa.keyboard.press("Escape");
     await pwa.waitForFunction(() => !document.querySelector("#docPreview")!.classList.contains("is-fullscreen"));
     expect(await dialog.getAttribute("open")).not.toBeNull();
     await pwa.keyboard.press("Escape");
+    await pwa.waitForTimeout(100);
+    expect(await dialog.isVisible()).toBe(true);
+    await pwa.keyboard.press("Alt+Escape");
     await dialog.waitFor({ state: "hidden" });
 
     expect(pageErrors).toEqual([]);
@@ -193,6 +240,79 @@ async function previewLayout(page: any) {
       top: Math.round(box.top), bottom: Math.round(box.bottom),
       headTop: Math.round(head.top), actionsTop: Math.round(actions.top),
       viewHeight: innerHeight,
+    };
+  });
+}
+
+async function setTheme(page: any, theme: string) {
+  await page.evaluate(async ({ url, value }: { url: string; value: string }) => {
+    const { app } = await import(url);
+    app.setTheme(value);
+  }, { url: "/assets/chat/state.js", value: theme });
+  await page.waitForFunction((value: string) => document.documentElement.dataset.theme === value, theme);
+}
+
+async function chromeColors(page: any) {
+  // The chat view fades in once; sampling mid-fade would read the backdrop instead.
+  await page.evaluate(async () => {
+    await Promise.all(document.querySelector("#chatView")!.getAnimations().map((animation) => animation.finished));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const shot = (await page.screenshot({ scale: "css" })).toString("base64");
+  return page.evaluate(async (data: string) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const pixel = (x: number, y: number) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)] as [number, number, number];
+    const token = (name: string) => {
+      const probe = document.createElement("div");
+      probe.style.color = `var(${name})`;
+      document.body.append(probe);
+      const value = getComputedStyle(probe).color;
+      probe.remove();
+      return value;
+    };
+    const luminance = ([r, g, b]: [number, number, number]) => {
+      const linear = (value: number) => {
+        const channel = value / 255;
+        return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    };
+    const bar = document.querySelector<HTMLElement>(".wco-drag")!.getBoundingClientRect();
+    const chat = document.querySelector<HTMLElement>("#chatView")!.getBoundingClientRect();
+    const x = Math.round(innerWidth / 2);
+    const strip = pixel(x, Math.round(bar.height / 2));
+    const header = pixel(x, Math.round(chat.top + 8));
+    const [stripLight, headerLight] = [luminance(strip), luminance(header)];
+    return {
+      body: getComputedStyle(document.body).backgroundColor,
+      meta: document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content,
+      bg: token("--bg"),
+      surface: token("--surface"),
+      stripRgb: `rgb(${strip.join(", ")})`,
+      ratio: Math.round(((Math.max(stripLight, headerLight) + 0.05) / (Math.min(stripLight, headerLight) + 0.05)) * 1000) / 1000,
+    };
+  }, shot);
+}
+
+async function captionState(page: any) {
+  return page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = getComputedStyle(document.body).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+    return {
+      dark: matchMedia("(prefers-color-scheme: dark)").matches,
+      meta: document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content,
+      strip: `rgb(${r}, ${g}, ${b})`,
+      bg: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
     };
   });
 }

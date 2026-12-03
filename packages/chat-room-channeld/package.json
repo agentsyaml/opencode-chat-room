@@ -18,6 +18,7 @@
   "files": [
     "dist",
     "src",
+    "!src/pg/*.mjs",
     "tests",
     "README.md"
   ],

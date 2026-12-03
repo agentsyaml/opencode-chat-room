@@ -20,6 +20,7 @@ export function initAnnouncements(app: App) {
   const dialog = $<HTMLDialogElement>("#announcementDialog"), heading = $("#announcementDialogHeading");
   const panelHeading = $("#announcementHeading"), chatView = $("#chatView");
   let items: AnnouncementEntry[] = [], selected = "", generation = 0, roomGeneration = 0, editorRevision = 0, saveToken = 0;
+  let editorDirty = false;
   let opener: HTMLElement | null = null, pendingReopen = false, restoreSurfaceFocus = true;
   const key = (id: string, name = selected) => `${id}\0${name ? `item\0${name}` : "new"}`;
   const roomId = () => app.state.room?.id;
@@ -75,6 +76,8 @@ export function initAnnouncements(app: App) {
     restoreSurfaceFocus = focus;
     if (surface.open) surface.close();
   };
+  // This Escape closed the panel, so it can be the first press; defer past the dispatch.
+  const noteEscapeClose = () => queueMicrotask(() => document.dispatchEvent(new CustomEvent("chat-overlay-escaped")));
   function openSurface() {
     const id = roomId();
     if (!id) return;
@@ -125,6 +128,7 @@ export function initAnnouncements(app: App) {
   }
   function openEditor(entry: AnnouncementEntry | null) {
     select(entry);
+    editorDirty = false;
     if (entry) { delete heading.dataset.i18n; heading.textContent = entry.name; }
     else { heading.dataset.i18n = "announcementNew"; heading.textContent = app.t("announcementNew"); }
     formStatus("");
@@ -162,10 +166,10 @@ export function initAnnouncements(app: App) {
     if (items.length) status("");
   }
   $<HTMLTextAreaElement>("#announcementContent").addEventListener("input", () => {
-    editorRevision++; count(); storeDraft();
+    editorDirty = true; editorRevision++; count(); storeDraft();
   });
   $<HTMLInputElement>("#announcementName").addEventListener("input", () => {
-    editorRevision++; storeDraft();
+    editorDirty = true; editorRevision++; storeDraft();
   });
   $("#announcementForm").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -219,6 +223,8 @@ export function initAnnouncements(app: App) {
   $("#btnRefreshAnnouncements").addEventListener("click", () => void load());
   $("#btnCloseAnnouncement").addEventListener("click", () => dialog.close());
   $("#btnCancelAnnouncement").addEventListener("click", () => dialog.close());
+  // A backdrop click closes an untouched editor; a draft or a save in flight holds it.
+  closeOnBackdrop(dialog, () => { if (!editorDirty && !$<HTMLButtonElement>("#btnSaveAnnouncement").disabled) dialog.close(); });
   trigger.addEventListener("click", () => {
     // The entry lives in the Options menu, so choosing it closes that menu first.
     app.closePanels();
@@ -227,7 +233,7 @@ export function initAnnouncements(app: App) {
   $("#btnCloseAnnouncements").addEventListener("click", () => closeSurface());
   // The announcement list is a list, so a backdrop click closes it; the editor stays.
   closeOnBackdrop(surface, () => closeSurface());
-  surface.addEventListener("cancel", (event) => { event.preventDefault(); closeSurface(); });
+  surface.addEventListener("cancel", (event) => { event.preventDefault(); closeSurface(); noteEscapeClose(); });
   surface.addEventListener("close", () => {
     if (pendingReopen) { pendingReopen = false; return; }
     clearPane();
@@ -237,12 +243,8 @@ export function initAnnouncements(app: App) {
     opener = null;
     if (focus && target?.isConnected) target.focus({ preventScroll: true });
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.altKey || !surface.open || !surface.classList.contains("is-pane")) return;
-    if (!surface.contains(document.activeElement)) return;
-    event.preventDefault();
-    closeSurface();
-  });
+  // A docked pane is part of the workspace, not a popup: Escape leaves it and its
+  // focus alone. Only the modal list/editor answer Escape, plus Alt+Esc.
   app.registerPanelSurface?.("announcements", { element: surface, close: (restore = false) => closeSurface(restore) });
   app.watchPanel?.("announcements", syncMode);
   const closePanels = app.closePanels;

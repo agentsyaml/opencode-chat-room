@@ -68,7 +68,9 @@ export class ChatApp {
   declare historyInflight: Set<string>;
   declare listeners: Set<AppListener>;
   declare state: ChatState;
-  declare pendingSend: PendingSend | null;
+  declare drafts: Map<string, string>;
+  declare pendingSends: Map<string, PendingSend>;
+  declare inflightSends: Set<string>;
 
   constructor({ api, sessionID, participant, host = "", autoPoll = true, settings = {}, savePrefs = null, downloadDir = process.cwd(), schedule = (fn, ms) => setTimeout(fn, ms) }: ChatAppOptions) {
     this.api = api;
@@ -98,6 +100,9 @@ export class ChatApp {
     this.historyPages = new Map();
     this.historyInflight = new Set();
     this.listeners = new Set();
+    this.drafts = new Map();
+    this.pendingSends = new Map();
+    this.inflightSends = new Set();
     this.state = {
       host,
       participant,
@@ -188,9 +193,16 @@ export class ChatApp {
     const index = typeof indexOrRoom === "number" ? indexOrRoom : this.state.rooms.indexOf(indexOrRoom);
     const summary = this.state.rooms[index];
     if (!summary) return;
+    const previous = this.state.current;
+    if (previous) this.drafts.set(previous.id, this.state.draft);
     this.state.selected = index;
     this.stopPolling();
     this.state.current = { id: summary.id, name: summary.name, participants: summary.participants };
+    // Restore the destination's draft so unsent text never follows the user.
+    // With no current room, prefer the destination's draft and otherwise keep
+    // text typed from the room list.
+    this.state.draft = this.drafts.get(summary.id)
+      ?? (previous ? "" : String(this.state.draft ?? ""));
     this.state.joined = summary.joined;
     this.state.messages = [];
     this.state.pending = null;
@@ -394,19 +406,33 @@ export class ChatApp {
       this.setStatus(t("status.joinBeforeSend"), "error");
       return;
     }
+    // One unresolved send per room: a second trigger must leave its draft alone.
+    if (this.inflightSends.has(room.id)) return;
     const text = canonicalizeMentions(raw, room.participants);
     // Reuse the attempt's id when the same failed text is sent again, so a lost
-    // response cannot produce two messages.
-    const attempt = this.pendingSend && this.pendingSend.text === raw
-      ? this.pendingSend
+    // response cannot produce two messages. Attempts are keyed by room so a
+    // failure in one room cannot seed an id in another.
+    const attempt = this.pendingSends.get(room.id);
+    const pending = attempt && attempt.text === raw
+      ? attempt
       : { text: raw, clientMessageID: globalThis.crypto.randomUUID() };
-    this.pendingSend = attempt;
+    this.pendingSends.set(room.id, pending);
+    this.inflightSends.add(room.id);
     this.state.draft = "";
+    this.drafts.set(room.id, "");
     this.touch();
     try {
-      const result = await this.api.send(room.id, this.sessionID, text, { clientMessageID: attempt.clientMessageID });
-      if (!this.isCurrent(room.id)) return;
-      this.pendingSend = null;
+      const result = await this.api.send(room.id, this.sessionID, text, { clientMessageID: pending.clientMessageID });
+      // The room may have been deleted while the request was in flight.
+      if (this.pendingSends.get(room.id) !== pending) return;
+      this.pendingSends.delete(room.id);
+      if (!this.isCurrent(room.id)) {
+        // A late success belongs to its room's cache, not the visible room.
+        const cache = this.historyList(room.id);
+        if (Array.isArray(result?.messages)) mergeMessages(cache, result.messages);
+        else if (result?.id) mergeMessages(cache, [result]);
+        return;
+      }
       if (Array.isArray(result?.messages)) this.merge(result.messages);
       else if (result?.id) this.merge([result]);
       this.state.highlight = null;
@@ -414,18 +440,34 @@ export class ChatApp {
       this.setStatus(t("status.sent"), "success");
       this.markRead();
     } catch (error) {
-      // Keep text typed while the request was in flight; dropping it loses work.
-      this.state.draft = this.state.draft ? `${raw}\n${this.state.draft}` : raw;
-      this.setStatus(t("status.sendFailed", { error: errorText(error) }), "error");
+      // The room may have been deleted while the request was in flight.
+      if (this.pendingSends.get(room.id) !== pending) return;
+      // Keep text typed while the request was in flight; it belongs to the
+      // sending room, so a late failure cannot edit another room's draft.
+      const typed = this.drafts.get(room.id) ?? "";
+      const restored = typed ? `${raw}\n${typed}` : raw;
+      this.drafts.set(room.id, restored);
+      if (this.isCurrent(room.id)) {
+        this.state.draft = restored;
+        this.setStatus(t("status.sendFailed", { error: errorText(error) }), "error");
+      }
+    } finally {
+      this.inflightSends.delete(room.id);
     }
+  }
+
+  rememberDraft() {
+    if (this.state.current) this.drafts.set(this.state.current.id, this.state.draft);
   }
 
   setDraft(text: string) {
     this.state.draft = String(text ?? "");
+    this.rememberDraft();
   }
 
   appendDraft(text: string) {
     this.state.draft += String(text ?? "");
+    this.rememberDraft();
     this.state.focus = "composer";
     this.state.help = false;
     this.touch();
@@ -461,6 +503,7 @@ export class ChatApp {
 
   clearOrBlur() {
     this.state.draft = "";
+    this.rememberDraft();
     this.state.focus = "rooms";
     this.state.highlight = null;
     this.touch();

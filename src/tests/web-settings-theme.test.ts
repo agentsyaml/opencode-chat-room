@@ -346,9 +346,13 @@ test.skipIf(!browserModule)("settings uses tabbed categories for language, appea
     expect(await page.locator("#settingsTabGeneral").getAttribute("aria-selected")).toBe("true");
     await page.locator("#settingsTabConnection").click();
     expect(await page.locator("#tokenHint").isVisible()).toBe(false);
+    // A typed token survives a backdrop click; the stored value closes.
+    await page.locator("#inTokenChat").fill("dirty-token");
     await page.mouse.click(6, 6);
     expect(await page.locator("#chatSettings").isVisible()).toBe(true);
-    await page.keyboard.press("Escape");
+    expect(await page.locator("#inTokenChat").inputValue()).toBe("dirty-token");
+    await page.locator("#inTokenChat").fill(token);
+    await page.mouse.click(6, 6);
     await page.locator("#chatSettings").waitFor({ state: "hidden" });
     expect(await page.evaluate(() => document.activeElement?.id)).toBe("btnJoinSettings");
     expect(await page.locator("#btnJoinSettings").getAttribute("aria-expanded")).toBe("false");
@@ -384,9 +388,11 @@ test.skipIf(!browserModule)("settings uses tabbed categories for language, appea
     await page.locator("#settingsHeading").focus();
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(screenshots, "settings-desktop-connection-dark.png") });
+    await page.locator("#inTokenChat").fill("dirty-token");
     await page.mouse.click(6, 6);
     expect(await page.locator("#chatSettings").isVisible()).toBe(true);
-    await page.keyboard.press("Escape");
+    await page.locator("#inTokenChat").fill(token);
+    await page.mouse.click(6, 6);
     await page.locator("#chatSettings").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "msgInput");
     expect(await page.locator("#btnSettings").getAttribute("aria-expanded")).toBe("false");

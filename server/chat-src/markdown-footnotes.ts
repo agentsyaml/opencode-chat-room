@@ -111,14 +111,26 @@ export function appendFootnotes(fragment: DocumentFragment, notes: FootnoteNotes
   section.append(list); fragment.append(section);
 }
 
+// Screen routes a reader can open without the bearer token. API paths stay off
+// this list so a click cannot navigate to a 401 page.
+const screenRoutes = new Set(["/", "/chat", "/system"]);
+
 export function decorateLinks(fragment: DocumentFragment) {
   fragment.querySelectorAll("a").forEach((link) => {
     const href = link.getAttribute("href") || "";
     if (href.startsWith("#")) return;
-    let external = /^(?:mailto|tel):/i.test(href);
-    if (!external && /^(?:https?:)?\/\//i.test(href)) {
-      try { external = new URL(href, location.href).origin !== location.origin; } catch { external = false; }
+    let resolved: URL | undefined;
+    try { resolved = new URL(href, location.href); } catch { resolved = undefined; }
+    const sameOrigin = resolved?.origin === location.origin;
+    if (sameOrigin && screenRoutes.has(resolved!.pathname)) {
+      // These pages need no token but a top-level navigation would leave the PWA;
+      // open them like an external link instead.
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      return;
     }
+    const web = resolved?.protocol === "http:" || resolved?.protocol === "https:";
+    const external = /^(?:mailto|tel):/i.test(href) || (web && !sameOrigin);
     if (external) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";

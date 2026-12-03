@@ -339,7 +339,9 @@ function messageEvent(overrides: {
   eventId?: string;
   messageId?: string;
   chatId?: string;
+  chatType?: string;
   senderType?: string;
+  openId?: string;
   messageType?: string;
   content?: string;
   parentId?: string;
@@ -356,12 +358,12 @@ function messageEvent(overrides: {
     event: {
       sender: {
         sender_type: overrides.senderType ?? "user",
-        sender_id: { open_id: "ou_alice" },
+        sender_id: { open_id: overrides.openId ?? "ou_alice" },
       },
       message: {
         message_id: overrides.messageId ?? "om_1",
         chat_id: overrides.chatId ?? "oc_allowed",
-        chat_type: "group",
+        chat_type: overrides.chatType ?? "group",
         message_type: overrides.messageType ?? "text",
         content: overrides.content ?? JSON.stringify({ text: "hello from feishu" }),
         ...(overrides.parentId ? { parent_id: overrides.parentId } : {}),
@@ -438,10 +440,10 @@ describe("feishu inbound long connection", () => {
     ws.sendEvent(messageEvent({ eventId: "evt-other", messageId: "om_other", chatId: "oc_other" }));
     await waitForAckCount(ws, 2);
     ws.sendEvent(messageEvent({
-      eventId: "evt-audio",
-      messageId: "om_audio",
-      messageType: "audio",
-      content: JSON.stringify({ file_key: "audio_1" }),
+      eventId: "evt-sticker",
+      messageId: "om_sticker",
+      messageType: "sticker",
+      content: JSON.stringify({}),
     }));
     await waitForAckCount(ws, 3);
     ws.sendEvent(messageEvent({ eventId: "evt-appmismatch", messageId: "om_mismatch", appId: "cli_other" }));
@@ -467,6 +469,26 @@ describe("feishu inbound long connection", () => {
     expect(content.attachments).toHaveLength(1);
     expect(content.attachments![0]).toMatchObject({ kind: "image", name: "image.png", sourceId: "img_1" });
     expect(String(content.attachments![0]!.path)).toContain("chat-room-channeld-");
+    expect(content.attachments![0]!.size).toBeGreaterThan(0);
+    await waitForAck(ws, 200);
+  });
+
+  test("audio messages ingest a voice attachment and a duration label", async () => {
+    const { http, ws } = await startFake();
+    const child = await boot(http, INBOUND_ENV);
+
+    ws.sendEvent(messageEvent({
+      eventId: "evt-audio",
+      messageId: "om_audio",
+      messageType: "audio",
+      content: JSON.stringify({ file_key: "audio_1", duration: 2000 }),
+    }));
+
+    const ingest = await child.waitForIngest();
+    const content = ingest.params.content as { text?: string; attachments?: Array<Record<string, unknown>> };
+    expect(content.text).toBe("voice message (2s)");
+    expect(content.attachments).toHaveLength(1);
+    expect(content.attachments![0]).toMatchObject({ kind: "file", name: "voice-2s.opus", sourceId: "audio_1" });
     expect(content.attachments![0]!.size).toBeGreaterThan(0);
     await waitForAck(ws, 200);
   });
@@ -514,6 +536,16 @@ describe("feishu inbound long connection", () => {
     expect(started.error?.message).toContain("FEISHU_INBOUND_CHATS");
   });
 
+  test("without direct config p2p messages stay ignored", async () => {
+    const { http, ws } = await startFake();
+    const child = await boot(http, INBOUND_ENV);
+
+    ws.sendEvent(messageEvent({ chatType: "p2p", chatId: "oc_dm" }));
+    await waitForAck(ws, 200);
+
+    expect(child.requests.filter((frame) => frame.method === "ingest")).toHaveLength(0);
+  });
+
   test("inbound stays off by default and outbound is unchanged", async () => {
     const { http } = await startFake();
     const child = await boot(http);
@@ -521,5 +553,93 @@ describe("feishu inbound long connection", () => {
     expect(initialized.result.accounts.main.ingress).toBeUndefined();
     expect(http.requests.some((request) => request.url.startsWith("/callback/ws/endpoint"))).toBe(false);
     expect(child.requests).toHaveLength(0);
+  });
+});
+
+const DM_ENV = {
+  FEISHU_INBOUND: "1",
+  FEISHU_INBOUND_DM_CHAT: "oc_dm",
+  FEISHU_INBOUND_DM_OPEN_ID: "ou_alice",
+  FEISHU_INBOUND_CHATS: "oc_allowed",
+};
+
+describe("feishu inbound direct mode", () => {
+  test("relays the exact direct chat and sender alongside allowlisted groups", async () => {
+    const { http, ws } = await startFake();
+    const child = await boot(http, DM_ENV);
+
+    ws.sendEvent(messageEvent({ chatType: "p2p", chatId: "oc_dm" }));
+    const ingest = await child.waitForIngest();
+    expect(ingest.params).toMatchObject({
+      kind: "message.created",
+      source: { platform: "feishu", accountId: "main", roomId: "oc_dm" },
+      actor: { platform: "feishu", identityNamespace: "open_id", nativeUserId: "ou_alice" },
+      content: { text: "hello from feishu" },
+    });
+    await waitForAckCount(ws, 1);
+
+    ws.sendEvent(messageEvent({ eventId: "evt-group", messageId: "om_group", chatId: "oc_allowed" }));
+    await waitForAckCount(ws, 2);
+    ws.sendEvent(messageEvent({
+      eventId: "evt-other-chat",
+      messageId: "om_other",
+      chatType: "p2p",
+      chatId: "oc_other",
+    }));
+    await waitForAckCount(ws, 3);
+    ws.sendEvent(messageEvent({
+      eventId: "evt-other-sender",
+      messageId: "om_bob",
+      chatType: "p2p",
+      chatId: "oc_dm",
+      openId: "ou_bob",
+      messageType: "image",
+      content: JSON.stringify({ image_key: "img_bob" }),
+    }));
+    await waitForAckCount(ws, 4);
+    ws.sendEvent(messageEvent({
+      eventId: "evt-bot",
+      messageId: "om_bot",
+      chatType: "p2p",
+      chatId: "oc_dm",
+      senderType: "app",
+    }));
+    await waitForAckCount(ws, 5);
+
+    expect(ws.ackCodes).toEqual([200, 200, 200, 200, 200]);
+    expect(child.requests.filter((frame) => frame.method === "ingest")).toHaveLength(2);
+    // A rejected sender is filtered before any resource download.
+    expect(http.requests.some((request) => request.url.includes("/resources/"))).toBe(false);
+  });
+
+  test("a partial direct chat pair fails startup", async () => {
+    const { http } = await startFake();
+    const child = newChild({
+      FEISHU_APP_ID: "cli_test",
+      FEISHU_APP_SECRET: "secret_test",
+      FEISHU_BASE_URL: http.baseUrl,
+      FEISHU_INBOUND: "1",
+      FEISHU_INBOUND_DM_CHAT: "oc_dm",
+    });
+    const initialized = await child.request("initialize", INIT_PARAMS);
+    expect(initialized.result?.platform).toBe("feishu");
+    const started = await child.request("start", START_PARAMS);
+    expect(started.result).toBeUndefined();
+    expect(started.error?.message).toContain("must be set together");
+  });
+
+  test("direct mode rejects a wildcard open id", async () => {
+    const { http } = await startFake();
+    const child = newChild({
+      FEISHU_APP_ID: "cli_test",
+      FEISHU_APP_SECRET: "secret_test",
+      FEISHU_BASE_URL: http.baseUrl,
+      FEISHU_INBOUND: "1",
+      FEISHU_INBOUND_DM_CHAT: "oc_dm",
+      FEISHU_INBOUND_DM_OPEN_ID: "*",
+    });
+    const started = await child.request("start", START_PARAMS);
+    expect(started.result).toBeUndefined();
+    expect(started.error?.message).toContain("one provider id");
   });
 });

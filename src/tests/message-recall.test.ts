@@ -109,12 +109,22 @@ test("recalled questions leave the open-question surface and reject answers", as
   expect(await store.readQuestions(roomID)).toEqual([]);
   expect(await store.countOpenQuestions(roomID)).toBe(0);
   expect(await store.answerQuestion(roomID, question.id, "session-carol", "no")).toEqual({ status: "question" });
-  expect(await store.readQuestionExcerpt(roomID, question.id)).toBeUndefined();
   const inbox = await store.readInboxMessages("session-carol", roomID, false, 20, 0);
   expect(inbox.items.some((item) => item.id === question.id)).toBe(false);
   const next = await send(roomID, "session-alice", "Still open?", true);
   expect((await store.readQuestions(roomID)).map((item) => item.id)).toEqual([next.id]);
   expect(ok(await store.answerQuestion(roomID, next.id, "session-carol", "yes")).answer.text).toBe("yes");
+
+  // A recalled parent hides the real answer excerpt from both direct reads and inbox.
+  const answered = await send(roomID, "session-bob", "Will this be answered?", true);
+  const answer = ok(await store.answerQuestion(roomID, answered.id, "session-carol", "This is the answer"));
+  expect(await store.readQuestionExcerpt(roomID, answered.id, answer.answer.id)).toBe("Will this be answered?");
+  const beforeRecall = await store.readInboxMessages("session-alice", roomID, false, 50, 0);
+  expect(beforeRecall.items.find((item) => item.id === answer.answer.id)?.answerQuestionExcerpt).toBe("Will this be answered?");
+  ok(await store.recallMessage(roomID, answered.id, "session-bob"));
+  expect(await store.readQuestionExcerpt(roomID, answered.id, answer.answer.id)).toBeUndefined();
+  const afterRecall = await store.readInboxMessages("session-alice", roomID, false, 50, 0);
+  expect(afterRecall.items.find((item) => item.id === answer.answer.id)?.answerQuestionExcerpt).toBeUndefined();
 });
 
 test("system messages cannot be recalled even by a human admin", async () => {

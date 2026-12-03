@@ -58,6 +58,33 @@ describe.serial("resident V2 watcher", () => {
     expect(polls).toBe(1);
   });
 
+  test("schedules due delivery independently while joined sessions poll", async () => {
+    const host = { origin: "http://127.0.0.1:54321", pid: 42, version: "2.0.29" } as never;
+    const events: string[] = [];
+    const deps = {
+      discover: async () => host, owner: async () => "owner",
+      deliver: async (owner: string) => { events.push(`deliver:${owner}`); },
+      memberships: async () => new Set(["joined"]),
+      poll: async () => { events.push("poll"); },
+    };
+    expect(await watcherSweep(deps)).toBe(true);
+    expect(events).toEqual(["deliver:owner", "poll"]);
+  });
+
+  test("schedules due delivery even when memberships are empty", async () => {
+    const host = { origin: "http://127.0.0.1:54321", pid: 42, version: "2.0.29" } as never;
+    const events: string[] = [];
+    const deps = {
+      discover: async () => host, owner: async () => "owner",
+      deliver: async () => { events.push("deliver"); },
+      flush: async () => { events.push("flush"); },
+      memberships: async () => new Set<string>(),
+      poll: async () => { events.push("poll"); },
+    };
+    expect(await watcherSweep(deps)).toBe(true);
+    expect(events).toEqual(["deliver", "flush"]);
+  });
+
   test("starts idempotently, authenticates control, and stops gracefully", async () => {
     expect((await Promise.all([startWatcher(), startWatcher()])).sort()).toEqual(["watcher already running", "watcher started"]);
     expect(await watchStatus()).toBe("running");

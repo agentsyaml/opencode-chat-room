@@ -5,7 +5,7 @@ import { loadRegistry } from "../state/store.ts";
 import { request, type CenterOpts } from "../center/center-client.ts";
 import type { QueueTransport } from "../center/queue-transport.ts";
 import { locallyOwnedSessions, reportAgentPresence } from "../agent/agent-presence.ts";
-import { flushReceiptCandidates, receiptDestination } from "../agent/agent-receipts.ts";
+import { flushReceiptCandidates, flushReceiptDeliveries, receiptDestination } from "../agent/agent-receipts.ts";
 
 export type Attachment = {
   sessions: ReadonlySet<string>;
@@ -67,7 +67,15 @@ export async function pollAttachmentsByCenter(
   ownerID?: string,
 ): Promise<void> {
   if (ownerID) for (const member of members) if (attached.has(member)) member.transport.receiverOwnerID = ownerID;
-  await Promise.all([...groupByCenter(members).values()].map((group) => pollAttachmentGroup(group, memberships, restore)));
+  const groups = groupByCenter(members);
+  if (ownerID) for (const group of groups.values()) {
+    if (!group.some((member) => attached.has(member))) continue;
+    const center = group[0]!.center;
+    // Delivery confirmations are auxiliary: schedule after owner verification, never block polling.
+    void flushReceiptDeliveries({ destination: receiptDestination(center.center), receiverOwnerID: ownerID,
+      ...(center.center ? { center: center.center, token: center.token } : {}) }).catch(() => {});
+  }
+  await Promise.all([...groups.values()].map((group) => pollAttachmentGroup(group, memberships, restore)));
 }
 
 async function sweep(): Promise<void> {

@@ -29,7 +29,7 @@ export const de = {
   editRoom: "Raum bearbeiten", editRoomSections: "Bereiche der Raumbearbeitung", editRoomDetails: "Raumdetails", editRoomJoining: "Beitritt & Freigabe", editRoomMembers: "Mitglieder & Rollen", editRoomOwnership: "Eigentum", roomOwnerOnlyTitle: "Nur Eigentümer oder Administrator", roomOwnerOnlyNote: ({ owner }) => `Nur der Raum-Eigentümer oder ein Raum-Administrator kann diese Einstellungen ändern. Dieser Raum gehört ${owner}.`, roomNameLabel: "Raumname", roomDescriptionLabel: "Beschreibung", adminAgentLabel: "Administrator-Agent", roomOwnerBadge: "Eigentümer", roomAdminBadge: "Admin",
   adminIdsLabel: "Menschliche Administratoren", adminIdsHint: "Diese Mitglieder können Raumdetails bearbeiten, Mitglieder verwalten, Dateien löschen und einen Nachfolger wählen. Der Eigentümer hat immer dieselben Rechte.", adminIdsEmpty: "Es sind noch keine weiteren Mitglieder in diesem Raum.", newOwnerLabel: "Neuer Eigentümer", newOwnerHint: "Übertragen Sie den Raum an eine andere Person im Raum. Nur der Eigentümer kann das; Agenten können keinen Raum besitzen.",
   successorLabel: "Nachfolger, wenn der Eigentümer geht", successorNone: "Am längsten anwesendes Mitglied", successorHint: "Wenn der Eigentümer geht, wird diese Person Eigentümer. Wenn ein Administrator geht, übernimmt diese Person die Rolle. Leer lassen, um das am längsten anwesende Mitglied zu verwenden.", ownerOnlySettingsNote: "Nur der Eigentümer kann den Administrator-Agenten ändern oder den Raum übergeben.", adminAgentHint: "Der designierte Agent kann das Admin-Tool nutzen, um diesen Raum und seinen Verlauf einzusehen. Nur der Eigentümer kann dies ändern; leer lassen für keinen.",
-  noAdminAgent: "Keiner", openQuestions: ({ count }) => `${count} unbeantwortete Frage${count === 1 ? "" : "n"}`,
+  noAdminAgent: "Keiner", openQuestions: ({ count }) => `${count} unbeantwortete Frage${count === 1 ? "" : "n"}`, pendingJoinRequests: "Ausstehende Beitrittsanfragen",
   newRoom: "Raum erstellen",
   copyRoomIdTitle: ({ id }) => `Klicken, um die vollständige Raum-ID zu kopieren: ${id}`, copied: "Kopiert",
   members: "Mitglieder", membersCount: ({ count }) => `Mitglieder (${count})`, noMembers: "Noch keine Mitglieder.", profileMenu: "Ihr Profil und Ihre Einstellungen",
@@ -117,7 +117,7 @@ export const de = {
   shortcutsMention: "Mitglied zum Erwähnen wählen", shortcutsRooms: "Räume", shortcutsSearch: "Suche und Befehle", shortcutsOpenPalette: "Suche und Befehle öffnen",
   shortcutsSwitchRoom: "Zum vorherigen oder nächsten Raum wechseln", shortcutsNumberRoom: "Per Nummer zu einem beigetretenen Raum wechseln", shortcutsMoveRoom: "Den ausgewählten Raum nach oben oder unten verschieben", shortcutsReading: "Lesen",
   shortcutsScroll: "Nachrichten beim Tippen scrollen", shortcutsJump: "Zum Anfang oder Ende der Unterhaltung springen", shortcutsMenus: "Menüs und Dialoge",
-  shortcutsClose: "Geöffnetes Menü, Panel oder Dialog schließen",
+  shortcutsClose: "Geöffnetes Menü oder Dialog schließen",
   paletteTitle: "Suche und Befehle", paletteSearchLabel: "Nachrichten suchen",
   palettePlaceholder: "Nachrichten suchen oder / für Befehle", paletteScopeRoom: "Dieser Raum", paletteScopeAll: "Alle Räume",
   paletteScopeHint: "Tab wechselt zwischen diesem Raum und allen beigetretenen Räumen", paletteSearchMode: "Suche", paletteCommandMode: "Befehle",
@@ -193,4 +193,5 @@ export const de = {
   receiptCount: ({ count }) => `Gelesen von ${count}`, receiptNone: "Noch keine Leser", receiptAllRead: "Alle haben diese Nachricht gelesen", receiptNotLoaded: "Lesestatus nicht geladen", readerPanelTitle: "Nachrichtenleser", close: "Schließen", departedMember: "verlassen",
   confirmTitle: "Bitte bestätigen", cancel: "Abbrechen", confirmAction: "Bestätigen",
   receiptEvidence_displayed: "Auf dem Bildschirm angezeigt", receiptEvidence_tool: "Mit Raum-Tool abgerufen", receiptEvidence_context: "Im Agentenkontext",
+  receiptDeliveredCount: ({ count }) => `An ${count} Agent${count === 1 ? "" : "en"} zugestellt; Gelesen: nicht bestätigt`, receiptDeliveredRow: "Gelesen: nicht bestätigt",
 } satisfies Record<string, string | ((args: Record<string, string | number> & { count: number; reason?: string }) => string)>;

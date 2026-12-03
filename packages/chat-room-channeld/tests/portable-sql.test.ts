@@ -140,7 +140,7 @@ describe("portable state SQL", () => {
     expect(manifest.scripts["build"]).toContain("--ignoreConfig");
     expect(manifest.scripts["build"]).toContain("--outDir dist");
     expect(manifest.scripts["build"]).toContain("src/*/*.mts");
-    expect(manifest.files).toEqual(expect.arrayContaining(["dist", "src"]));
+    expect(manifest.files).toEqual(expect.arrayContaining(["dist", "src", "!src/pg/*.mjs"]));
     expect(manifest.files).not.toContain("tsconfig.build.json");
     for (const name of ["worker", "sql"]) {
       expect(await Bun.file(new URL(`../src/pg/${name}.mts`, import.meta.url)).exists()).toBe(true);

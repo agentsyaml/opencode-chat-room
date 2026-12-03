@@ -209,6 +209,10 @@
   .jump .fluent-icon { width: 18px; height: 18px; }
   .jump:hover { filter: brightness(1.07); }
   .jump:active { transform: translateY(1px); }
+  /* The resize hold already waited out the gesture, so the settle shows without a pop. */
+  .jump.is-settling { animation: jump-fade-in .18s ease-out; }
+  @keyframes jump-fade-in { from { opacity: 0; transform: translateY(4px); } }
+  @media (prefers-reduced-motion: reduce) { .jump.is-settling { animation: none; } }
   .jump .badge {
     position: absolute;
     top: -6px;
@@ -285,14 +289,13 @@
     border-radius: 16px;
     box-shadow: 0 1px 2px rgb(20 40 32 / .035);
     background: var(--surface-2);
-    border-bottom-left-radius: 4px;
     font-size: 16px;
     line-height: 1.6;
     white-space: normal;
     overflow-wrap: anywhere;
   }
   .msg-text::selection, .msg-text *::selection { color: var(--accent-ink); background: var(--accent); }
-  .msg.own .msg-text { background: linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 86%, var(--surface)), var(--accent-soft)); border-color: color-mix(in srgb, var(--accent) 12%, transparent); border-bottom-left-radius: 16px; border-bottom-right-radius: 5px; }
+  .msg.own .msg-text { background: linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 86%, var(--surface)), var(--accent-soft)); border-color: color-mix(in srgb, var(--accent) 12%, transparent); }
   .msg.jump-flash .msg-text { animation: jump-flash .4s ease-in-out 2; }
   @keyframes jump-flash {
     0%, 100% { box-shadow: 0 1px 2px rgb(20 40 32 / .035); }
@@ -345,8 +348,10 @@
      the all-read icon without depending on font metrics. */
   .message-readers { flex: 0 0 24px; align-self: flex-end; display: grid; place-items: center; margin: 0; padding: 0; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; color: var(--ink-3); background: var(--surface); font: inherit; font-size: 10px; line-height: 1; cursor: pointer; box-shadow: 0 1px 3px rgb(20 40 32 / .06); }
   .message-readers[data-reader-state="empty"], .message-readers[data-reader-state="unknown"] { background: var(--surface-2); }
+  .message-readers[data-reader-state="delivered"] { color: var(--ink-2); background: var(--surface-2); }
   .message-readers[data-reader-state="all"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); background: var(--accent-soft); }
-  .message-read-check { display: block; width: 14px; height: 14px; }
+  .message-read-check, .message-delivered-icon { display: block; width: 14px; height: 14px; }
+  .reader-delivered { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
   .message-readers:hover, .message-readers[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
   .message-readers:focus-visible, .reader-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .receipt-reader-list { margin: 0; padding: 0; list-style: none; }

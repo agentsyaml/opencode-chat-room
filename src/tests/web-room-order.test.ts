@@ -119,6 +119,33 @@ test.skipIf(!browserModule)("rooms reorder by drag, keyboard and touch without j
     expect(await page.locator("#btnRefreshRooms").evaluate((node: Element) => node.classList.contains("is-refreshing"))).toBe(true);
     await page.waitForFunction(() => !document.getElementById("btnRefreshRooms")?.classList.contains("is-refreshing"));
 
+    // The scroller ends at the rail divider, so its scrollbar hugs the edge while the
+    // rows keep the rail's 14px inset. Cloned rows force overflow for one layout read.
+    const railGeometry = (target: any) => target.evaluate(() => {
+      const rail = document.querySelector<HTMLElement>("#roomRail")!, list = document.querySelector<HTMLElement>("#roomListChat")!;
+      const originals = [...list.children];
+      for (let index = 0; index < 14; index++) list.append(originals[0]!.cloneNode(true));
+      const railInner = rail.getBoundingClientRect().right - parseFloat(getComputedStyle(rail).borderRightWidth);
+      const listBox = list.getBoundingClientRect();
+      const metrics = {
+        overflow: list.scrollHeight > list.clientHeight,
+        horizontalFit: list.scrollWidth <= list.clientWidth,
+        edgeGap: railInner - listBox.right,
+        rowGap: listBox.right - list.querySelector<HTMLElement>("li")!.getBoundingClientRect().right,
+        scrollbar: list.offsetWidth - list.clientWidth,
+        pageOverflow: document.documentElement.scrollWidth > innerWidth,
+      };
+      for (const node of [...list.children]) if (!originals.includes(node)) node.remove();
+      return metrics;
+    });
+    const desktopRail = await railGeometry(page);
+    expect(desktopRail.overflow).toBe(true);
+    expect(desktopRail.horizontalFit).toBe(true);
+    expect(Math.abs(desktopRail.edgeGap)).toBeLessThanOrEqual(0.5);
+    expect(desktopRail.rowGap).toBeGreaterThanOrEqual(14 - 0.5);
+    expect(desktopRail.rowGap).toBeLessThanOrEqual(14 + desktopRail.scrollbar + 0.5);
+    expect(desktopRail.pageOverflow).toBe(false);
+
     // Touch: visible move buttons reorder without closing the drawer or joining.
     mobileBrowser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_UI_BROWSER_EXECUTABLE });
     const mobile = await mobileBrowser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
@@ -177,6 +204,13 @@ test.skipIf(!browserModule)("rooms reorder by drag, keyboard and touch without j
     expect(await drawer.locator("#roomRail").evaluate((node: Element) => node.classList.contains("drawer-open"))).toBe(true);
     expect(await drawer.evaluate(() => sessionStorage.getItem("chat.roomId"))).toBe(drawerActive);
     expect(await drawer.locator("#roomListChat .room-row").evaluateAll((rows: Element[]) => rows.map((row) => (row as HTMLElement).dataset.roomId))).toEqual(drawerBefore);
+    const drawerRail = await railGeometry(drawer);
+    expect(drawerRail.overflow).toBe(true);
+    expect(drawerRail.horizontalFit).toBe(true);
+    expect(Math.abs(drawerRail.edgeGap)).toBeLessThanOrEqual(0.5);
+    expect(drawerRail.rowGap).toBeGreaterThanOrEqual(14 - 0.5);
+    expect(drawerRail.rowGap).toBeLessThanOrEqual(14 + drawerRail.scrollbar + 0.5);
+    expect(drawerRail.pageOverflow).toBe(false);
     await narrow.close();
 
     expect(pageErrors).toEqual([]);

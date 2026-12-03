@@ -1,5 +1,6 @@
 import { createRandomId } from "./state.js";
 import { iconNode } from "./icons.js";
+import { closeOnBackdrop } from "./panels.js";
 import type { App } from "./app-types.js";
 
 const MIN_SCALE = .5, MAX_SCALE = 4, ZOOM_STEP = 1.25, FIT_PADDING = 24;
@@ -202,13 +203,9 @@ export function initDiagramViewer(app: App) {
     return { width: width > 0 ? width : 640, height: height > 0 ? height : 420 };
   }
   const outside = (target: EventTarget | null) => target instanceof Element && target.closest(".diagram-viewer-toolbar");
-  // Only a press that began on the backdrop closes; a drag out of the canvas does not.
-  let dismissPress = false;
-  dialog.addEventListener("pointerdown", (event) => { dismissPress = event.target === dialog; });
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog && dismissPress) close();
-    dismissPress = false;
-  });
+  // Panning ends on the stage, never on the backdrop, so this only closes when
+  // the press and the release both land outside the dialog box.
+  closeOnBackdrop(dialog, close);
   dialog.addEventListener("wheel", (event) => {
     if (!dialog.open) return;
     event.preventDefault();

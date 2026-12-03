@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { ChatMessage } from "../messages.mjs";
 import type { RoomWire } from "../wire.mjs";
+import type { ChatApp } from "../app.mjs";
+import type { PaletteState } from "../app-types.mjs";
 import {
   apiDouble,
   currentOf,
@@ -60,10 +62,29 @@ function fakeApi(): ApiDouble {
     async markRead(id, sessionID, ts) {
       calls.push(["markRead", id, sessionID, ts]);
     },
+    async deleteRoom(id, sessionID) {
+      calls.push(["deleteRoom", id, sessionID]);
+      return { ok: true };
+    },
   }, calls);
 }
 
 const called = (api: ApiDouble, name: string) => api.calls.filter((call) => call[0] === name);
+async function deleteCurrentRoom(app: ChatApp) {
+  const palette: PaletteState = {
+    mode: "confirm",
+    items: [],
+    selected: 0,
+    error: "",
+    results: [],
+    searching: false,
+    confirm: { action: "room-delete", text: "Delete #general", data: { id: "r1" } },
+    detail: null,
+  };
+  app.state.palette = palette;
+  app.roomSettings = { room: { id: "r1" }, canEdit: true, canDelete: true };
+  await app.runRoomSettingsConfirm(palette.confirm!);
+}
 
 test("open a joined room loads messages and marks the newest read", async () => {
   const api = fakeApi();
@@ -188,6 +209,159 @@ test("a retried send reuses the first attempt's client message id", async () => 
   assert.ok(first.clientMessageID);
   assert.equal(second.clientMessageID, first.clientMessageID);
   assert.equal(app.state.draft, "");
+});
+
+test("rapid send keeps one attempt per room and leaves newly typed text intact", async () => {
+  const api = fakeApi();
+  const { promise, resolve } = Promise.withResolvers<ChatMessage>();
+  const sentTexts: string[] = [];
+  api.send = (id, sessionID, text) => {
+    api.calls.push(["send", id, sessionID, text]);
+    sentTexts.push(text);
+    return promise;
+  };
+  const { app } = makeApp(api);
+  await app.init();
+  await app.openRoom(0);
+  app.setDraft("first");
+  const first = app.send();
+  app.setDraft("second");
+  const second = app.send();
+  assert.equal(sentTexts.length, 1);
+  assert.equal(app.state.draft, "second");
+  resolve(message("m9", "first", 4000, { senderId: "alex" }));
+  await Promise.all([first, second]);
+  assert.equal(app.state.draft, "second");
+  await app.send();
+  assert.deepEqual(sentTexts, ["first", "second"]);
+});
+
+test("a late send failure restores the text to the sending room only", async () => {
+  const api = fakeApi();
+  const { promise, reject } = Promise.withResolvers<ChatMessage>();
+  api.send = (id, sessionID, text) => {
+    api.calls.push(["send", id, sessionID, text]);
+    return promise;
+  };
+  const { app } = makeApp(api);
+  await app.init();
+  await app.openRoom(0);
+  app.setDraft("failed A message");
+  const sending = app.send();
+  await app.openRoom(1);
+  app.setDraft("current B draft");
+  reject(new Error("offline"));
+  await sending;
+  assert.equal(currentOf(app).id, "r2");
+  assert.equal(app.state.draft, "current B draft");
+  await app.openRoom(0);
+  assert.equal(app.state.draft, "failed A message");
+});
+
+test("retry ids are reused per room and not leaked to another room", async () => {
+  const api = fakeApi();
+  const attempts: Array<{ roomID: string; clientMessageID: string | undefined }> = [];
+  api.send = (id, sessionID, text, options) => {
+    api.calls.push(["send", id, sessionID, text]);
+    attempts.push({ roomID: id, clientMessageID: options?.clientMessageID });
+    if (id === "r1") return Promise.reject(new Error("offline"));
+    return Promise.resolve(message("m9", text, 4000, { senderId: "alex" }));
+  };
+  const { app } = makeApp(api);
+  await app.init();
+  await app.openRoom(0);
+  app.setDraft("same text");
+  await app.send();
+  await app.openRoom(1);
+  app.setDraft("same text");
+  await app.send();
+  await app.openRoom(0);
+  await app.send();
+  assert.equal(attempts.length, 3);
+  const [first, second, third] = attempts;
+  assert.ok(first && second && third);
+  assert.notEqual(second.clientMessageID, first.clientMessageID);
+  assert.equal(third.clientMessageID, first.clientMessageID);
+});
+
+test("a late send success updates the sending room without touching the current draft", async () => {
+  const api = fakeApi();
+  const { promise, resolve } = Promise.withResolvers<ChatMessage>();
+  api.send = (id, sessionID, text) => {
+    api.calls.push(["send", id, sessionID, text]);
+    return promise;
+  };
+  const { app } = makeApp(api);
+  await app.init();
+  await app.openRoom(0);
+  app.setDraft("late A message");
+  const sending = app.send();
+  await app.openRoom(1);
+  app.setDraft("current B draft");
+  resolve(message("m9", "late A message", 4000, { senderId: "alex" }));
+  await sending;
+  assert.equal(currentOf(app).id, "r2");
+  assert.equal(app.state.draft, "current B draft");
+  assert.deepEqual(app.state.messages.map((item) => item.id), ["m1"]);
+  await app.openRoom(0);
+  assert.deepEqual(app.state.messages.map((item) => item.id), ["m1", "m9"]);
+});
+
+for (const outcome of ["resolve", "reject"] as const) {
+  test(`a late send ${outcome} after room deletion resurrects no state`, async () => {
+    const api = fakeApi();
+    const { promise, resolve, reject } = Promise.withResolvers<ChatMessage>();
+    api.send = (id, sessionID, text) => {
+      api.calls.push(["send", id, sessionID, text]);
+      return promise;
+    };
+    const { app } = makeApp(api);
+    await app.init();
+    await app.openRoom(0);
+    app.setDraft("late text");
+    const sending = app.send();
+    await deleteCurrentRoom(app);
+    if (outcome === "resolve") resolve(message("m9", "late text", 4000, { senderId: "alex" }));
+    else reject(new Error("offline"));
+    await sending;
+    assert.equal(app.state.current, null);
+    assert.equal(app.state.draft, "");
+    assert.equal(app.state.statusKind, "success");
+    assert.equal(app.drafts.has("r1"), false);
+    assert.equal(app.pendingSends.has("r1"), false);
+    assert.equal(app.cache.has("r1"), false);
+  });
+}
+
+test("unsent drafts stay with their room across switches and escape clears only the current room", async () => {
+  const api = fakeApi();
+  const { app } = makeApp(api);
+  await app.init();
+  await app.openRoom(0);
+  app.setDraft("draft for room A");
+  await app.openRoom(1);
+  assert.equal(app.state.draft, "");
+  await app.send();
+  assert.equal(called(api, "send").length, 0);
+  app.setDraft("draft for room B");
+  app.clearOrBlur();
+  assert.equal(app.state.draft, "");
+  await app.openRoom(0);
+  assert.equal(app.state.draft, "draft for room A");
+});
+
+test("opening with no current room restores its stored draft or keeps loose text", async () => {
+  const api = fakeApi();
+  const { app } = makeApp(api);
+  await app.init();
+  await app.openRoom(0);
+  app.setDraft("stored A");
+  Object.assign(app.state, { current: null, joined: false, draft: "loose" });
+  await app.openRoom(0);
+  assert.equal(app.state.draft, "stored A");
+  Object.assign(app.state, { current: null, joined: false, draft: "loose again" });
+  await app.openRoom(1);
+  assert.equal(app.state.draft, "loose again");
 });
 
 test("room selection, help and escape behave like the key bindings", async () => {

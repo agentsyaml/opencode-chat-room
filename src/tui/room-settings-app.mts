@@ -271,16 +271,33 @@ export function attachRoomSettings(Class: { prototype: ChatApp }) {
         palette.searching = true;
         palette.error = "";
         this.touch();
+        const deletedID = settings.room.id;
         try {
-          await this.api.deleteRoom(settings.room.id, this.sessionID);
-          this.stopPolling();
-          this.state.rooms = this.state.rooms.filter((room) => room.id !== settings.room.id);
-          this.state.current = null;
-          this.state.joined = false;
-          this.state.messages = [];
-          this.state.pending = null;
-          this.state.selected = Math.min(this.state.selected, Math.max(0, this.state.rooms.length - 1));
-          this.closePalette();
+          await this.api.deleteRoom(deletedID, this.sessionID);
+          const showingDeleted = this.state.current?.id === deletedID;
+          const selectedID = this.state.rooms[this.state.selected]?.id;
+          this.state.rooms = this.state.rooms.filter((room) => room.id !== deletedID);
+          const selected = selectedID ? this.state.rooms.findIndex((room) => room.id === selectedID) : -1;
+          this.state.selected = selected >= 0 ? selected : Math.min(this.state.selected, Math.max(0, this.state.rooms.length - 1));
+          this.drafts.delete(deletedID);
+          this.pendingSends.delete(deletedID);
+          this.inflightSends.delete(deletedID);
+          this.cache.delete(deletedID);
+          this.historyCursor.delete(deletedID);
+          this.historyMore.delete(deletedID);
+          this.historyPages.delete(deletedID);
+          this.historyInflight.delete(deletedID);
+          if (showingDeleted) {
+            if (this.state.palette) this.closePalette();
+            this.stopPolling();
+            this.state.current = null;
+            this.state.joined = false;
+            this.state.messages = [];
+            this.state.pending = null;
+            this.state.draft = "";
+            this.state.highlight = null;
+            this.state.focus = "rooms";
+          }
           this.setStatus(t("room.deleted", { name: confirm.data.name }), "success");
         } catch (error) {
           if (this.state.palette === palette) {

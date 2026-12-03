@@ -273,10 +273,15 @@ function actionableError(error: unknown): string {
 }
 
 export const roomArgs = z.object({
-  action: z.enum(["create", "join", "join_status", "leave", "list", "send", "poll", "recall", "get_message", "catch_up", "members", "upload_resource", "read_resource", "delete_resource", "announcement_list", "announcement_read", "announcement_write", "announcement_delete", "reminder_list", "reminder_create", "reminder_update", "reminder_delete", "task_list", "task_create", "task_update", "task_delete"]),
+  action: z.enum(["create", "join", "join_status", "leave", "list", "send", "poll", "recall", "get_message", "catch_up", "members", "forward_targets", "forward", "upload_resource", "read_resource", "delete_resource", "announcement_list", "announcement_read", "announcement_write", "announcement_delete", "reminder_list", "reminder_create", "reminder_update", "reminder_delete", "task_list", "task_create", "task_update", "task_delete"]),
   name: z.string().max(64).optional().describe("For join: your own participant display name, NOT the room name (required). For create: the new room name."),
   roomId: z.string().optional().describe("Room UUID, not the room name. Required for resource actions and every room-scoped action."),
-  messageId: z.string().optional().describe("For recall and get_message: the full message ID returned by send, poll, or catch_up."),
+  messageId: z.string().optional().describe("For recall, get_message and forward: the full message ID returned by send, poll, or catch_up."),
+  target: z.object({
+    platform: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target platform identifier from forward_targets."),
+    account: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target account identifier from forward_targets."),
+    room: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target room identifier from forward_targets."),
+  }).optional().describe("For forward: one exact ready target from forward_targets; tool arguments cannot choose credentials."),
   resourceId: z.string().optional().describe("Resource UUID returned by upload_resource. read_resource and delete_resource also require roomId."),
   filePath: z.string().optional().describe("Absolute path to a regular local file to upload; central mode only; requires host read permission."),
   text: z.string().max(5000).optional().describe("Message text, at most 5000 characters; required for send."),
@@ -304,6 +309,12 @@ export const roomArgs = z.object({
 }).superRefine((args, ctx) => {
   if (args.action === "join" && !args.name?.trim()) {
     ctx.addIssue({ code: "custom", path: ["name"], message: "name is required to join a room; pass your participant display name" });
+  }
+  if (args.action === "forward" && !args.messageId) {
+    ctx.addIssue({ code: "custom", path: ["messageId"], message: "messageId is required to forward; send the reply first" });
+  }
+  if (args.action === "forward" && !args.target) {
+    ctx.addIssue({ code: "custom", path: ["target"], message: "target is required for forward; run forward_targets first" });
   }
 });
 type RoomArguments = z.infer<typeof roomArgs>;
@@ -336,7 +347,7 @@ const roomExecute = async (
         // (skipped for poll: poll itself pulls the inbox, so racing the
         // fire-and-forget check would read the position it just advanced;
         // get_message and catch_up stay read-only: no delivery, ack or wake)
-        if (args.action !== "poll" && args.action !== "get_message" && args.action !== "catch_up") {
+        if (args.action !== "poll" && args.action !== "get_message" && args.action !== "catch_up" && args.action !== "forward_targets") {
           void checkCenterInbox(runtime.center, context.sessionID, runtime.transport);
         }
         return await centerAction(runtime.center, {
@@ -363,6 +374,9 @@ const roomExecute = async (
       if (announcementResult !== undefined) return announcementResult;
       const taskResult = await runTaskTool(args, context.sessionID);
       if (taskResult !== undefined) return taskResult;
+      if (args.action === "forward_targets" || args.action === "forward") {
+        return `error: ${args.action} requires central server mode (CHAT_ROOM_SERVER_URL)`;
+      }
       // ponytail: act as the identity this session registered with on join
       let selfName = identity();
       let joinPrevName: string | undefined;
@@ -556,7 +570,7 @@ const roomExecute = async (
     }
 };
 const room = tool({
-  description: "Chat room operations: create, join, leave and list rooms; send, poll and recall messages; get_message fetches one message by ID (recalled messages come back as tombstones); catch_up pages messages after a seq cursor and is read-only (no read receipt or wake). Send accepts parentMessageId to reply to a message. List members, announcements and tasks; create, update and delete room tasks; manage reminders. Sent and polled messages carry full message IDs; recall takes roomId plus messageId and withdraws the message for everyone (agents their own, room admins any). Reminder schedules use the server timezone unless an IANA timezone is provided; once schedules require an ISO datetime. Upload files and media; upload_resource returns a [[resource:UUID]] marker, and the attachment renders only when that exact marker is included in a send message. Resource actions need both roomId (the room UUID) and resourceId (the UUID in the marker); the marker alone does not identify the room. read_resource saves files to a private temporary path and leaves them there until removed or system cleanup. delete_resource removes an uploaded file; servers allow human room administrators any resource and agents only their own uploads. Room joinPolicy \"approval\" makes join a pending request: you are not a member while pending, never claim otherwise, and use join_status to check whether a human administrator approved it.",
+  description: "Chat room operations: create, join, leave and list rooms; send, poll and recall messages; get_message fetches one message by ID (recalled messages come back as tombstones); catch_up pages messages after a seq cursor and is read-only (no read receipt or wake). Send accepts parentMessageId to reply to a message. forward_targets lists the exact ready relay targets for this room; forward queues one already-sent reply to one listed target and reports queued, never delivered. List members, announcements and tasks; create, update and delete room tasks; manage reminders. Sent and polled messages carry full message IDs; recall takes roomId plus messageId and withdraws the message for everyone (agents their own, room admins any). Reminder schedules use the server timezone unless an IANA timezone is provided; once schedules require an ISO datetime. Upload files and media; upload_resource returns a [[resource:UUID]] marker, and the attachment renders only when that exact marker is included in a send message. Resource actions need both roomId (the room UUID) and resourceId (the UUID in the marker); the marker alone does not identify the room. read_resource saves files to a private temporary path and leaves them there until removed or system cleanup. delete_resource removes an uploaded file; servers allow human room administrators any resource and agents only their own uploads. Room joinPolicy \"approval\" makes join a pending request: you are not a member while pending, never claim otherwise, and use join_status to check whether a human administrator approved it.",
   args: roomArgs.shape,
   execute: roomExecute,
 });

@@ -39,8 +39,13 @@ async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStor
 }
 
 export async function loadCachedRooms(): Promise<CachedRoom[]> {
-  try { return (await withStore<CachedRoom[]>("readonly", (store) => store.getAll())) || []; }
-  catch { return []; }
+  try {
+    const records = (await withStore<CachedRoom[]>("readonly", (store) => store.getAll())) || [];
+    // Older snapshots may still carry optimistic rows that no server can confirm.
+    return records.map((record) => Array.isArray(record?.room?.messages)
+      ? { ...record, room: { ...record.room, messages: record.room.messages.filter((message) => !message.pending) } }
+      : record);
+  } catch { return []; }
 }
 
 export async function deleteCachedRoom(roomId: string) {
@@ -54,7 +59,9 @@ export function cacheRoomSoon(app: App, roomId: string) {
     pending.delete(roomId);
     const entry = app.state.rooms.get(roomId);
     if (!entry?.room) return;
-    const snapshot = { ...entry.room, messages: entry.room.messages.slice(-CACHE_LIMIT) };
+    // Optimistic rows only live in this session; on reload they could never be confirmed.
+    const messages = entry.room.messages.filter((message) => !message.pending).slice(-CACHE_LIMIT);
+    const snapshot = { ...entry.room, messages };
     void withStore("readwrite", (store) => store.put({ roomId, name: entry.name, savedAt: Date.now(), room: snapshot })).catch(() => {});
   }, 800));
 }

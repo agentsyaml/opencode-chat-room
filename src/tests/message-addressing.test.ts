@@ -267,6 +267,59 @@ process.exit(0);`);
       expect((await send(roomID, "alice-session", "late", { replyToMessageID: original.message!.id })).response.status).toBe(409);
     });
 
+    test("the first reply answers a question and only that reply carries the excerpt", async () => {
+      const roomID = await createRoom("inbox-question-excerpt");
+      expect((await join(roomID, "reader-session", "Reader")).status).toBe(201);
+      expect((await join(roomID, "peer-session", "Peer")).status).toBe(201);
+      const question = await send(roomID, "peer-session", "Which way?", { isQuestion: true });
+      const first = await send(roomID, "reader-session", "First reply", { replyToMessageID: question.message!.id });
+      expect(first.response.status).toBe(201);
+      expect(((await (await call(`/rooms/${roomID}/questions`)).json()) as { questions: unknown[] }).questions).toEqual([]);
+      const inbox = () => call(`/inbox?sessionID=reader-session&roomId=${roomID}&excludeSelf=0&timeout=0`)
+        .then((response) => response.json() as Promise<{ items: Array<{ id: string; answerQuestionExcerpt?: string }> }>);
+      expect((await inbox()).items.find((item) => item.id === first.message!.id)?.answerQuestionExcerpt).toBe("Which way?");
+      const later = await send(roomID, "peer-session", "Later quote", { replyToMessageID: question.message!.id });
+      expect(later.response.status).toBe(201);
+      expect((await inbox()).items.find((item) => item.id === later.message!.id)?.answerQuestionExcerpt).toBeUndefined();
+      const room = await (await call(`/rooms/${roomID}`)).json() as { messages: Array<{ id: string; answeredByMessageID?: string }> };
+      expect(room.messages.find((message) => message.id === question.message!.id)?.answeredByMessageID).toBe(first.message!.id);
+      expect((await call(`/rooms/${roomID}/questions/${question.message!.id}/answers`, "POST", { sessionID: "peer-session", text: "Second formal" })).status).toBe(409);
+    });
+
+    test("a panel answer first keeps its pointer through a later reply", async () => {
+      const roomID = await createRoom("panel-first-question");
+      expect((await join(roomID, "reader-session", "Reader")).status).toBe(201);
+      expect((await join(roomID, "peer-session", "Peer")).status).toBe(201);
+      const question = await send(roomID, "peer-session", "Panel first?", { isQuestion: true });
+      const answered = await call(`/rooms/${roomID}/questions/${question.message!.id}/answers`, "POST", { sessionID: "peer-session", text: "Panel answer" });
+      const answerID = (await answered.json() as { answer: { id: string } }).answer.id;
+      const later = await send(roomID, "reader-session", "Later quote", { replyToMessageID: question.message!.id });
+      expect(later.response.status).toBe(201);
+      const room = await (await call(`/rooms/${roomID}`)).json() as { messages: Array<{ id: string; answeredByMessageID?: string }> };
+      expect(room.messages.find((message) => message.id === question.message!.id)?.answeredByMessageID).toBe(answerID);
+      const inbox = await (await call(`/inbox?sessionID=reader-session&roomId=${roomID}&excludeSelf=0&timeout=0`)).json() as { items: Array<{ id: string; answerQuestionExcerpt?: string }> };
+      expect(inbox.items.find((item) => item.id === answerID)?.answerQuestionExcerpt).toBe("Panel first?");
+      expect(inbox.items.find((item) => item.id === later.message!.id)?.answerQuestionExcerpt).toBeUndefined();
+    });
+
+    test("concurrent first replies keep exactly one answer pointer", async () => {
+      const roomID = await createRoom("concurrent-replies");
+      expect((await join(roomID, "reader-session", "Reader")).status).toBe(201);
+      expect((await join(roomID, "peer-session", "Peer")).status).toBe(201);
+      const question = await send(roomID, "peer-session", "Race?", { isQuestion: true });
+      const [left, right] = await Promise.all([
+        send(roomID, "reader-session", "Left answer", { replyToMessageID: question.message!.id }),
+        send(roomID, "peer-session", "Right answer", { replyToMessageID: question.message!.id }),
+      ]);
+      expect([left.response.status, right.response.status]).toEqual([201, 201]);
+      const room = await (await call(`/rooms/${roomID}`)).json() as { messages: Array<{ id: string; answerToMessageID?: string; answeredByMessageID?: string }> };
+      const replies = room.messages.filter((message) => message.answerToMessageID === question.message!.id).map((message) => message.id);
+      const winner = room.messages.find((message) => message.id === question.message!.id)?.answeredByMessageID;
+      expect(replies).toHaveLength(2);
+      expect(winner).toBeDefined();
+      expect(replies).toContain(winner!);
+    });
+
     test("V08 paginates a 100+ backlog without duplicates or loss", async () => {
       const roomID = await createRoom("v08");
       await seed(roomID, 137);

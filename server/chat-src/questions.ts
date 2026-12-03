@@ -246,17 +246,10 @@ export function initQuestions(app: App) {
   function showUnavailable() { status.dataset.error = "true"; app.setText(status, "questionsUnsupported"); status.hidden = false; }
   function showFailed() { status.dataset.error = "true"; app.setText(status, "questionsFailed"); status.hidden = false; }
 
-  app.answerQuestionFromReply = async (roomId, questionId, text): Promise<void> => {
-    if (text.length > 5000) throw Object.assign(new Error(app.t("answerTooLong")), { status: 413 });
-    try {
-      const result = await app.api(`/rooms/${encodeURIComponent(roomId)}/questions/${encodeURIComponent(questionId)}/answers`, {
-        method: "POST", body: JSON.stringify({ sessionID: LS.sessionID, text }),
-      }) as AnswerResult;
-      applyAnswer(roomId, questionId, result);
-    } catch (error) {
-      if (statusOf(error) === 409 || statusOf(error) === 404) await load(roomId);
-      throw error;
-    }
+  // An authoritative first-answer pointer can arrive through the message poll;
+  // reuse the panel's removal state instead of waiting for its 5s refresh.
+  app.settleQuestionAnswer = (roomId, questionId, answer) => {
+    if (pending.has(roomId)) applyAnswer(roomId, questionId, { answer });
   };
 
   async function answer(roomId: string, questionId: string, text: string, button: HTMLButtonElement) {

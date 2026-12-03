@@ -47,12 +47,18 @@ test.skipIf(!browserModule)("reply drafts, mentions, retries, and history quotes
     expect(await page.locator("#replyCancel").getAttribute("aria-label")).toBe("Cancel reply");
     await checkComposerEditor(page);
     let failReply = true, replyPayload: any, retryPayload: any, releaseConcurrentSend = () => {}, signalConcurrentSend = () => {};
+    let failQuestionReply = true, quotedQuestionId = "", questionReplyPayload: Record<string, unknown> | undefined, questionRetryPayload: Record<string, unknown> | undefined;
     const concurrentSendStarted = new Promise<void>((resolve) => { signalConcurrentSend = resolve; });
     await page.route("**/rooms/*/messages", async (route: any) => {
       if (route.request().method() !== "POST") return route.continue();
       const body = route.request().postDataJSON();
       if (body.text === "Concurrent send") { signalConcurrentSend(); await new Promise<void>((resolve) => { releaseConcurrentSend = resolve; }); return route.continue(); }
       if (!body.replyToMessageID) return route.continue();
+      if (body.replyToMessageID === quotedQuestionId) {
+        questionReplyPayload = body;
+        if (failQuestionReply) { failQuestionReply = false; return route.fulfill({ status: 500, json: { error: "temporary" } }); }
+        questionRetryPayload = body; return route.continue();
+      }
       if (failReply) { failReply = false; replyPayload = body; return route.fulfill({ status: 500, json: { error: "temporary" } }); }
       retryPayload = body; return route.continue();
     });
@@ -198,17 +204,19 @@ test.skipIf(!browserModule)("reply drafts, mentions, retries, and history quotes
     expect(await page.evaluate((url: string) => import(url).then(({ app }) => app.state.room.id), "/assets/chat/state.js")).toBe(destination);
     await page.locator(`#roomListChat [data-room-id="${roomId}"]`).click();
     await page.waitForFunction((id: string) => (document.querySelector("#btnCopyId") as HTMLButtonElement | null)?.title.endsWith(id), roomId);
-    let failQuestionAnswer = true, questionAnswerPath = "", questionAnswerBody: any;
+    let questionAnswerRequests = 0;
     await page.route("**/questions/*/answers", async (route: any) => {
-      if (route.request().method() !== "POST") return route.continue();
-      questionAnswerPath = new URL(route.request().url()).pathname;
-      questionAnswerBody = route.request().postDataJSON();
-      if (failQuestionAnswer) { failQuestionAnswer = false; return route.fulfill({ status: 500, json: { error: "temporary" } }); }
+      if (route.request().method() === "POST") questionAnswerRequests++;
       return route.continue();
     });
     const question = await api(origin, `/rooms/${roomId}/messages`, "POST", { sessionID: peerSessionID, text: "Question for composer", isQuestion: true });
     const questionId = question.messages.at(-1).id;
+    quotedQuestionId = questionId;
     await page.waitForFunction(async ({ id, url }: { id: string; url: string }) => (await import(url)).app.state.room.messages.some((item: any) => item.id === id), { id: questionId, url: "/assets/chat/state.js" });
+    await page.locator("#btnQuestions").click();
+    await page.locator(`#questionList [data-question-id="${questionId}"]`).waitFor();
+    await page.locator("#btnQuestions").click();
+    // A composer reply posts through /messages; the first one becomes the answer.
     await page.locator(`#msgList [data-msg-id="${questionId}"] .message-reply`).click();
     expect(await editor.evaluate((node: any) => node.value)).toBe("<at>@Peer</at> ");
     await page.keyboard.press("End"); await page.keyboard.insertText("Yes, I can help."); await page.reload();
@@ -217,28 +225,53 @@ test.skipIf(!browserModule)("reply drafts, mentions, retries, and history quotes
     expect(await editor.evaluate((node: any) => node.value)).toBe("<at>@Peer</at> Yes, I can help.");
     await page.locator("#btnSend").click();
     await page.locator(`.failed-message[data-reply-target-id="${questionId}"]`).waitFor();
+    expect(questionReplyPayload).toMatchObject({ replyToMessageID: questionId, text: "<at>@Peer</at> Yes, I can help." });
     await page.locator(`.failed-message[data-reply-target-id="${questionId}"] [data-failed-action="retry"]`).click();
-    await page.waitForFunction(async ({ id, url }: { id: string; url: string }) => (await import(url)).app.state.room.messages.at(-1)?.answerToMessageID === id, { id: questionId, url: "/assets/chat/state.js" });
-    expect(questionAnswerPath).toBe(`/rooms/${roomId}/questions/${questionId}/answers`);
-    expect(questionAnswerBody).toMatchObject({ text: "<at>@Peer</at> Yes, I can help." });
-    const conflict = await api(origin, `/rooms/${roomId}/messages`, "POST", { sessionID: peerSessionID, text: "Answered elsewhere", isQuestion: true });
-    const conflictId = conflict.messages.at(-1).id;
-    await page.waitForFunction(async ({ id, url }: { id: string; url: string }) => (await import(url)).app.state.room.messages.some((item: any) => item.id === id), { id: conflictId, url: "/assets/chat/state.js" });
-    const conflictSession = "reply-conflict-session";
-    await api(origin, `/rooms/${roomId}/join`, "POST", { sessionID: conflictSession, participantId: "Other", participantName: "Other" });
-    await api(origin, `/rooms/${roomId}/questions/${conflictId}/answers`, "POST", { sessionID: conflictSession, text: "Already handled." });
-    await page.locator(`#msgList [data-msg-id="${conflictId}"] .message-reply`).click();
-    await page.keyboard.press("End"); await page.keyboard.insertText("I was going to answer."); await page.locator("#btnSend").click();
-    // The question was answered first, so the answer can never be retried; the text
-    // returns to the draft and no failed message is queued.
-    await page.locator("#sendError").waitFor({ state: "visible" });
-    expect(await page.evaluate(async (url: string) => (await import(url)).app.state.drafts.get((await import(url)).app.state.room.id) || "", "/assets/chat/state.js")).toContain("I was going to answer.");
-    expect(await editor.evaluate((node: any) => node.value)).toContain("I was going to answer.");
-    expect(await page.locator(`.failed-message[data-reply-target-id="${conflictId}"]`).count()).toBe(0);
+    await page.waitForFunction(async ({ id, url }: { id: string; url: string }) => {
+      const last = (await import(url)).app.state.room.messages.at(-1) as any;
+      return !last?.pending && last?.answerToMessageID === id;
+    }, { id: questionId, url: "/assets/chat/state.js" });
+    expect(questionRetryPayload).toMatchObject({ replyToMessageID: questionId, text: "<at>@Peer</at> Yes, I can help." });
+    expect(questionRetryPayload?.clientMessageID).toBe(questionReplyPayload?.clientMessageID);
+    expect(questionAnswerRequests).toBe(0);
+    // The first reply is the answer: the loaded panel and badge settle with it.
+    await page.waitForFunction(async ({ url, id }: { url: string; id: string }) => {
+      const { app } = await import(url);
+      return app.unansweredQuestionIds()?.has(id) === false
+        && document.querySelector<HTMLElement>("#questionBadge")?.hidden === true;
+    }, { url: "/assets/chat/state.js", id: questionId });
+    expect((await api(origin, `/rooms/${roomId}/questions`)).questions).toEqual([]);
+    const answeredRoom = await api(origin, `/rooms/${roomId}`);
+    const winning = answeredRoom.messages.find((message: any) => message.answerToMessageID === questionId && message.text.includes("Yes, I can help."));
+    expect(answeredRoom.messages.find((message: any) => message.id === questionId).answeredByMessageID).toBe(winning.id);
+    // The endpoint still refuses a second formal answer to the same question.
+    const rejected = await fetch(`${origin}/rooms/${roomId}/questions/${questionId}/answers`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionID: peerSessionID, text: "Official answer" }),
+    });
+    expect(rejected.status).toBe(409);
+    // Answered questions remain quotable, repeatedly, without moving answered_by.
+    for (const text of ["Second quote", "Third quote"]) {
+      await page.locator(`#msgList [data-msg-id="${questionId}"] .message-reply`).waitFor();
+      await page.locator(`#msgList [data-msg-id="${questionId}"] .message-reply`).click();
+      await page.keyboard.press("End"); await page.keyboard.insertText(text); await page.locator("#btnSend").click();
+      await page.waitForFunction(async ({ id, value, url }: { id: string; value: string; url: string }) => {
+        const last = (await import(url)).app.state.room.messages.at(-1) as any;
+        return !last?.pending && last?.text?.includes(value) && last?.answerToMessageID === id;
+      }, { id: questionId, value: text, url: "/assets/chat/state.js" });
+    }
+    expect(questionRetryPayload).toMatchObject({ replyToMessageID: questionId });
+    expect(String(questionRetryPayload?.text)).toContain("Third quote");
+    const savedQuestion = (await api(origin, `/rooms/${roomId}`)).messages.find((message: any) => message.id === questionId);
+    expect(savedQuestion.answeredByMessageID).toBe(winning.id);
     await page.evaluate(async (url: string) => {
       const { app } = await import(url);
       app.clearDraft(app.state.room.id); app.$("#msgInput").draftValue = "";
     }, "/assets/chat/state.js");
+    await page.evaluate(async (url: string) => (await import(url)).app.loadManageableMembers(), "/assets/chat/state.js");
+    await page.waitForFunction(async ({ url, peer }: { url: string; peer: string }) =>
+      (await import(url)).app.state.memberSessions.get((await import(url)).app.state.room.id).some((member: any) => member.sessionID === peer),
+    { url: "/assets/chat/state.js", peer: peerSessionID });
     await page.evaluate(async ({ url, peerSessionID }: { url: string; peerSessionID: string }) => {
       const { app } = await import(url), members = app.state.memberSessions.get(app.state.room.id), peer = members.find((member: any) => member.sessionID === peerSessionID);
       members.push({ ...peer, sessionID: "reply-duplicate-peer" });

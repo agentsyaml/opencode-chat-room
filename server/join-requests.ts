@@ -1,5 +1,6 @@
 import { databasePath, listJoinRequests, readJoinRequest, readState } from "../src/state/store.ts";
 import { findJoinRequest, removeJoinRequest, writeSqliteStateWithDatabase } from "../src/state/sqlite-state.ts";
+import { pendingJoinRequestRoomIDs } from "../src/state/sqlite-members.ts";
 import { binding, tx, validCurrent } from "./admin-state.ts";
 import { hasAdminCapability } from "./admin-auth.ts";
 import { isRoomAdmin } from "./room-owner.ts";
@@ -28,6 +29,12 @@ function bounded(value: unknown): value is string {
 // Approval-protected joins: requests stay in SQLite until a reviewer consumes
 // them; denial removes the row so the requester can try again.
 export async function joinRequestRoutes(req: Request, url: URL): Promise<Response | undefined> {
+  if (url.pathname === "/rooms/pending-join-requests") {
+    if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+    const sessionID = url.searchParams.get("sessionID");
+    if (!bounded(sessionID)) return json({ error: "sessionID is required" }, 400);
+    return json({ roomIDs: await pendingJoinRequestRoomIDs(databasePath(), sessionID) });
+  }
   const status = url.pathname.match(/^\/rooms\/([^/]+)\/join-requests\/status$/);
   const list = url.pathname.match(/^\/rooms\/([^/]+)\/join-requests$/);
   const action = url.pathname.match(/^\/rooms\/([^/]+)\/join-requests\/([^/]+)\/(approve|deny)$/);

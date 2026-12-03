@@ -5,6 +5,7 @@ import { isRoomAdmin } from "./admin-badge.js";
 import { TITLE_MAX, buildTaskForm, createStepsEditor, fillAssignees, fillPeople, readPeople } from "./task-form.js";
 import { buildTaskRow } from "./task-row.js";
 import { waitForRefresh } from "./refresh-timing.js";
+import { closeOnBackdrop } from "./panels.js";
 import type { App, I18nElement } from "./app-types.js";
 
 type TaskStatus = "todo" | "doing" | "done";
@@ -80,6 +81,10 @@ export function initTasks(app: App) {
     || !menuButton || !menu || !clearButton || !createButton || !editHeading || !editBody || !editError || !editErrorText
     || !createStepsHost || !createStepsButton) return;
   const createSteps = createStepsEditor(app, createStepsHost, createStepsButton);
+  // A form signature lets a backdrop click separate an untouched form from a draft.
+  let createBaseline = "", editBaseline = "";
+  const formState = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea"))
+    .map((field) => field instanceof HTMLInputElement && field.type === "checkbox" ? String(field.checked) : field.value).join("\0");
   let items: Task[] = [], loading = false, failed = false, generation = 0, editingId = "";
   let taskLimit: number | null = null;
   let opener: HTMLElement | null = null, restoreFocus = true, pendingReopen = false;
@@ -261,6 +266,7 @@ export function initTasks(app: App) {
     editBody.textContent = "";
     editHeading.textContent = app.t("tasksEditHeading");
     editBody.append(buildTaskForm(view, task));
+    editBaseline = formState(editBody);
     refresh.disabled = true;
     editDialog.showModal();
     editBody.querySelector<HTMLElement>(".task-edit-title")?.focus();
@@ -407,6 +413,7 @@ export function initTasks(app: App) {
     fillAssignees(app, assigneeSelect, "");
     fillPeople(app, createPeople, []);
     createSteps.reset();
+    createBaseline = formState(createForm);
   };
 
   const show = () => {
@@ -600,19 +607,25 @@ export function initTasks(app: App) {
   });
 
   $("#btnCloseTaskEdit")?.addEventListener("click", () => closeEdit(true));
+  // A backdrop click closes only a clean board or editor; a draft waits for the
+  // user's own close control, and a save in flight always holds.
+  closeOnBackdrop(dialog, () => {
+    if (dialog.classList.contains("is-pane") || editDialog.open || formState(createForm) !== createBaseline) return;
+    close();
+  });
+  closeOnBackdrop(editDialog, () => {
+    const save = editBody.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (save?.disabled || formState(editBody) !== editBaseline) return;
+    closeEdit(true);
+  });
   editDialog.addEventListener("cancel", (event) => { event.preventDefault(); closeEdit(true); });
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(); });
+  // The board's menu is a popup, so Escape closes it; the docked board itself stays.
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.altKey) return;
-    if (!menu.hidden) {
-      event.preventDefault();
-      setMenu(false);
-      menuButton.focus();
-      return;
-    }
-    if (!dialog.open || !dialog.classList.contains("is-pane") || !dialog.contains(document.activeElement)) return;
+    if (event.key !== "Escape" || event.altKey || menu.hidden) return;
     event.preventDefault();
-    close();
+    setMenu(false);
+    menuButton.focus();
   });
   document.addEventListener("chat-room-activated", () => {
     closeEdit(false);

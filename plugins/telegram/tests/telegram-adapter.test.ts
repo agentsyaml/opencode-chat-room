@@ -32,6 +32,12 @@ function readBody(request: IncomingMessage): Promise<Buffer> {
     request.on("error", reject);
   });
 }
+function updateOffset(body: string): number | undefined {
+  try {
+    const params = JSON.parse(body) as { offset?: unknown };
+    return typeof params.offset === "number" ? params.offset : undefined;
+  } catch { return undefined; }
+}
 
 class FakeTelegram {
   readonly requests: RecordedRequest[] = [];
@@ -97,8 +103,16 @@ class FakeTelegram {
     if (method === "getMe") {
       spec = this.getMeResponse;
     } else if (method === "getUpdates") {
+      const offset = updateOffset(body);
+      if (offset !== undefined) {
+        while (this.pendingUpdates.length > 0) {
+          const first = this.pendingUpdates[0] as { update_id?: unknown };
+          if (typeof first.update_id === "number" && first.update_id < offset) this.pendingUpdates.shift();
+          else break;
+        }
+      }
       if (this.pendingUpdates.length === 0) await Bun.sleep(100);
-      spec = { body: { ok: true, result: this.pendingUpdates.splice(0) } };
+      spec = { body: { ok: true, result: [...this.pendingUpdates] } };
     } else if (method === "getFile") {
       spec = { body: { ok: true, result: { file_id: "large", file_size: this.fileBytes.length, file_path: "photos/file_1.jpg" } } };
     } else {
@@ -128,6 +142,7 @@ class Child {
   readonly child: ChildProcessWithoutNullStreams;
   readonly requests: AdapterFrame[] = [];
   ingestAcks = 0;
+  readonly rejectIngestKeys = new Set<string>();
   readonly #stderr: string[] = [];
   readonly #responses = new Map<string, AdapterFrame>();
   readonly #waiters = new Map<string, Waiter>();
@@ -181,6 +196,11 @@ class Child {
   }
   #answerRequest(frame: AdapterFrame): void {
     this.requests.push(frame);
+    const dedupKey = frame.method === "ingest" ? frame.params?.sourceDedupKey : undefined;
+    if (typeof dedupKey === "string" && this.rejectIngestKeys.delete(dedupKey)) {
+      this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: frame.id, error: { code: -32603, message: "host commit failed" } })}\n`);
+      return;
+    }
     let result: unknown = {};
     if (frame.method === "ingest") { this.ingestAcks += 1; result = { committed: true }; }
     else if (frame.method === "status") result = { ok: true };
@@ -315,6 +335,38 @@ describe("telegram adapter", () => {
     });
     await waitFor(() => child.ingestAcks === 1);
     expect(child.requests.filter((frame) => frame.method === "ingest")).toHaveLength(1);
+  });
+
+  test("a rejected ingest keeps the update cursor and retries the same identity", async () => {
+    const fake = await startFake();
+    const child = newChild({
+      TELEGRAM_BASE_URL: fake.baseUrl, TELEGRAM_INBOUND: "1",
+      TELEGRAM_INBOUND_CHATS: "-100123", TELEGRAM_POLL_TIMEOUT_S: "1",
+    });
+    child.rejectIngestKeys.add("telegram:-100123:21");
+    fake.pushText("earlier", 20);
+    fake.pushText("first", 21);
+    fake.pushText("second", 22);
+    expect((await child.request("initialize", INIT_PARAMS)).error).toBeUndefined();
+    expect((await child.request("start", START_PARAMS)).result).toEqual({ ready: true });
+
+    const ingests = (): AdapterFrame[] => child.requests.filter((frame) => frame.method === "ingest");
+    const updates = (): RecordedRequest[] => fake.requests.filter((request) => request.url.endsWith("/getUpdates"));
+    await waitFor(() => ingests().length >= 2);
+    await waitFor(() => updates().length >= 2);
+    expect(updateOffset(updates()[0]!.body)).toBeUndefined();
+    expect(updateOffset(updates()[1]!.body)).toBe(21);
+    expect(ingests()[0]!.params.sourceDedupKey).toBe("telegram:-100123:20");
+    expect(ingests()[1]!.params.sourceDedupKey).toBe("telegram:-100123:21");
+
+    await waitFor(() => ingests().length >= 4);
+    expect(ingests()[2]!.params).toMatchObject({
+      eventId: ingests()[1]!.params.eventId,
+      providerEventId: "21",
+      sourceDedupKey: "telegram:-100123:21",
+    });
+    expect(ingests()[3]!.params.sourceDedupKey).toBe("telegram:-100123:22");
+    await waitFor(() => updates().some((request) => updateOffset(request.body) === 23));
   });
 
   test("inbound photo downloads the largest size and ingests an image attachment", async () => {

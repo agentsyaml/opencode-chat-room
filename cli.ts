@@ -17,6 +17,9 @@ Commands:
   migrate [--to-postgres] --yes
                          Copy the SQLite state database to PostgreSQL
   cli [--name <name>]    Open the terminal client
+  mcp --session-id <id>  Serve central room tools over stdio
+  acp check|run|watch [options] -- <agent> [args...]
+                          Connect to a local ACP v1 agent
   watch run|start|status|stop`;
 
 type ValueOption = "host" | "port" | "token";
@@ -44,6 +47,22 @@ function validatePort(value: string): void {
 }
 
 const args = process.argv.slice(2);
+
+if (args[0] === "mcp" || args[0] === "acp") {
+  let status = 0;
+  if (args[0] === "acp") {
+    const { runAcp } = await import("./src/acp/client.ts");
+    status = await runAcp(args.slice(1), fileURLToPath(import.meta.url));
+  } else if (args.length === 2 && (args[1] === "--help" || args[1] === "-h")) {
+    console.log("Usage: opencode-chat-room mcp --session-id <id>");
+  } else {
+    const { runMcp } = await import("./src/mcp/server.ts");
+    status = await runMcp(args.slice(1));
+  }
+  await Promise.all([process.stdout, process.stderr].map((stream) =>
+    new Promise<void>((resolve) => stream.write("", () => resolve()))));
+  process.exit(status);
+}
 
 // `bunx package` runs the bin with Node by default, even when Bun is installed.
 // The terminal client needs Bun here, so hand off to a supported Bun when one is

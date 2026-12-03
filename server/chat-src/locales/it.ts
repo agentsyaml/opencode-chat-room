@@ -29,7 +29,7 @@ export const it = {
   editRoom: "Modifica stanza", editRoomSections: "Sezioni di modifica della stanza", editRoomDetails: "Dettagli della stanza", editRoomJoining: "Accesso e approvazione", editRoomMembers: "Membri e ruoli", editRoomOwnership: "Proprietà", roomOwnerOnlyTitle: "Solo proprietario o amministratore", roomOwnerOnlyNote: ({ owner }) => `Solo il proprietario della stanza o un amministratore possono modificare queste impostazioni. Questa stanza appartiene a ${owner}.`, roomNameLabel: "Nome della stanza", roomDescriptionLabel: "Descrizione", adminAgentLabel: "Agent amministratore", roomOwnerBadge: "Proprietario", roomAdminBadge: "Amministratore",
   adminIdsLabel: "Amministratori umani", adminIdsHint: "Questi membri possono modificare i dettagli della stanza, gestire i membri, eliminare i file e scegliere un successore. Il proprietario ha sempre gli stessi poteri.", adminIdsEmpty: "Non ci sono ancora altri membri in questa stanza.", newOwnerLabel: "Nuovo proprietario", newOwnerHint: "Passa la stanza a un’altra persona presente. Solo il proprietario può farlo; gli Agent non possono possedere una stanza.",
   successorLabel: "Successore se il proprietario lascia", successorNone: "Membro più anziano", successorHint: "Se il proprietario lascia, questa persona diventa proprietario. Se un amministratore lascia, questa persona assume il ruolo. Lascia vuoto per usare il membro più anziano.", ownerOnlySettingsNote: "Solo il proprietario può cambiare l’Agent amministratore o cedere la stanza.", adminAgentHint: "L’Agent designato può usare lo strumento di amministrazione per esaminare questa stanza e la sua cronologia. Solo il proprietario può cambiarlo; lascia vuoto per nessuno.",
-  noAdminAgent: "Nessuno", roomNameRequired: "Inserisci il nome della stanza", openQuestions: ({ count }) => `${count} domanda${count === 1 ? "" : "e"} senza risposta`,
+  noAdminAgent: "Nessuno", roomNameRequired: "Inserisci il nome della stanza", openQuestions: ({ count }) => `${count} domanda${count === 1 ? "" : "e"} senza risposta`, pendingJoinRequests: "Richieste di partecipazione in attesa",
   newRoom: "Crea una stanza",
   copyRoomIdTitle: ({ id }) => `Clicca per copiare l’ID completo della stanza: ${id}`, copied: "Copiato",
   members: "Membri", membersCount: ({ count }) => `Membri (${count})`, noMembers: "Nessun membro.", profileMenu: "Il tuo profilo e le impostazioni",
@@ -117,7 +117,7 @@ export const it = {
   shortcutsMention: "Scegli un membro da menzionare", shortcutsRooms: "Stanze", shortcutsSearch: "Ricerca e comandi", shortcutsOpenPalette: "Apri ricerca e comandi",
   shortcutsSwitchRoom: "Passa alla stanza precedente o successiva", shortcutsNumberRoom: "Passa a una stanza partecipata per numero", shortcutsMoveRoom: "Sposta la stanza selezionata su o giù", shortcutsReading: "Lettura",
   shortcutsScroll: "Scorri i messaggi mentre scrivi", shortcutsJump: "Vai all’inizio o alla fine della conversazione", shortcutsMenus: "Menu e finestre di dialogo",
-  shortcutsClose: "Chiudi il menu, il pannello o la finestra di dialogo aperti",
+  shortcutsClose: "Chiudi il menu o la finestra di dialogo aperta",
   paletteTitle: "Ricerca e comandi", paletteSearchLabel: "Cerca messaggi",
   palettePlaceholder: "Cerca messaggi o digita / per i comandi", paletteScopeRoom: "Questa stanza", paletteScopeAll: "Tutte le stanze",
   paletteScopeHint: "Tab alterna tra questa stanza e tutte le stanze a cui hai aderito", paletteSearchMode: "Ricerca", paletteCommandMode: "Comandi",
@@ -193,4 +193,5 @@ export const it = {
   receiptCount: ({ count }) => `Letto da ${count}`, receiptNone: "Nessun lettore", receiptAllRead: "Tutti hanno letto questo messaggio", receiptNotLoaded: "Stato di lettura non caricato", readerPanelTitle: "Lettori del messaggio", close: "Chiudi", departedMember: "uscito",
   confirmTitle: "Conferma", cancel: "Annulla", confirmAction: "Conferma",
   receiptEvidence_displayed: "Mostrato sullo schermo", receiptEvidence_tool: "Ottenuto con lo strumento stanza", receiptEvidence_context: "Nel contesto dell’Agent",
+  receiptDeliveredCount: ({ count }) => `Consegnato a ${count} ${count === 1 ? "agente" : "agenti"}; lettura non confermata`, receiptDeliveredRow: "Lettura non confermata",
 } satisfies Record<string, string | ((args: Record<string, string | number> & { count: number; reason?: string }) => string)>;

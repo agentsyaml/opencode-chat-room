@@ -67,3 +67,21 @@ test("a repeated client message id on a reply returns the first reply", async ()
   expect(again.duplicate).toBe(true);
   expect(await texts(roomID)).toEqual(["question?", "answer"]);
 });
+
+test("the first reply answers an open question and later replies keep its pointer", async () => {
+  const roomID = await makeRoom();
+  const question = await store.appendRoomMessage(roomID, "alice", "question?", true);
+  if (question.status !== "ok") throw new Error("send failed");
+  const first = await store.sendReply(roomID, question.message.id, "bob", "first answer", "answer-1");
+  const again = await store.sendReply(roomID, question.message.id, "bob", "first answer", "answer-1");
+  if (first.status !== "ok" || again.status !== "ok") throw new Error("reply failed");
+  expect(again.message.id).toBe(first.message.id);
+  expect((await store.readMessage(roomID, question.message.id))?.answeredByMessageID).toBe(first.message.id);
+  expect(await store.readQuestions(roomID)).toEqual([]);
+  // The explicit endpoint still refuses to replace the winning answer.
+  expect(await store.answerQuestion(roomID, question.message.id, "bob", "formal second")).toEqual({ status: "answered" });
+  const later = await store.sendReply(roomID, question.message.id, "bob", "later quote", "answer-2");
+  if (later.status !== "ok") throw new Error("later reply failed");
+  expect((await store.readMessage(roomID, question.message.id))?.answeredByMessageID).toBe(first.message.id);
+  expect(await texts(roomID)).toEqual(["question?", "first answer", "later quote"]);
+});

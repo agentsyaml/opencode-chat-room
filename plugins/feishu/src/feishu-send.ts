@@ -30,6 +30,8 @@ export interface FeishuConfig {
   cardVersion: CardVersion;
   inbound: boolean;
   inboundChats: ReadonlySet<string>;
+  /** Direct-message mode: one exact p2p chat, one exact sender open_id. */
+  inboundDm?: { chatId: string; openId: string };
 }
 
 interface SendTarget {

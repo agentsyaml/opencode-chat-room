@@ -1,10 +1,12 @@
 import type { App, I18nElement } from "./app-types.js";
+import { closeOnBackdrop } from "./panels.js";
 
 // The rail "+" opens a large modal instead of a small popover, so the create
 // form has room for its name, join policy, and inline validation.
 export function initCreateRoomDialog(app: App) {
   const dialog = app.$<HTMLDialogElement>("#createRoomDialog");
   const input = app.$<HTMLInputElement>("#inRoomNameChat");
+  const approval = app.$<HTMLInputElement>("#inApprovalRequiredChat");
   const error = app.$<I18nElement>("#createRoomError");
   const trigger = app.$("#btnNewRoom");
   if (!dialog || !input || !error || !trigger) return;
@@ -48,5 +50,9 @@ export function initCreateRoomDialog(app: App) {
   });
   app.$("#btnCloseCreateRoom")?.addEventListener("click", () => close());
   app.$("#btnCancelCreateRoom")?.addEventListener("click", () => close());
+  // A typed name, a changed policy, or an in-flight create holds the form open.
+  closeOnBackdrop(dialog, () => {
+    if (!input.value && !approval?.checked && !app.state.joinBusy) close();
+  });
   input.addEventListener("input", app.hideCreateRoomError);
 }

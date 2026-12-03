@@ -6,6 +6,23 @@ import { Database, type StateDatabase } from "./pg/sqlite.ts";
 import type { IngestEvent } from "./protocol.ts";
 import { buildPublishedResult, PUBLISHED_RESULT_PREFIX, type PublishedResultEvent } from "./published.ts";
 import { accountKey } from "./stats.ts";
+import {
+  DELIVERY_STATES,
+  TERMINAL_DELIVERY_STATES,
+  isTerminalDeliveryState,
+  toDelivery,
+  toReceipt,
+  type CommitResult,
+  type CreatedDelivery,
+  type DeliveryPatch,
+  type DeliveryRow,
+  type DeliveryState,
+  type PlannedDelivery,
+  type RawRow,
+  type ReceiptInput,
+  type ReceiptRow,
+  type SentRecordInput,
+} from "./state-rows.ts";
 
 export {
   readChannelStats,
@@ -14,92 +31,34 @@ export {
   type ChannelStats,
 } from "./stats.ts";
 export type { PublishedResultEvent } from "./published.ts";
-
-export const DELIVERY_STATES = [
-  "pending",
-  "in_flight",
-  "sent",
-  "retryable",
-  "rate_limited",
-  "permanent",
-  "unsupported",
-  "unknown",
-  "exhausted",
-  "paused",
-] as const;
-
-export type DeliveryState = (typeof DELIVERY_STATES)[number];
-
-export const TERMINAL_DELIVERY_STATES: readonly DeliveryState[] = [
-  "sent",
-  "permanent",
-  "unsupported",
-  "exhausted",
-  "unknown",
-];
-
-export function isTerminalDeliveryState(state: DeliveryState): boolean {
-  return TERMINAL_DELIVERY_STATES.includes(state);
-}
-
-export interface DeliveryPatch {
-  attemptCount?: number;
-  nextAttemptAt?: number | null;
-  lastError?: string | null;
-  providerMessage?: string | null;
-}
-
-export interface DeliveryRow {
-  deliveryId: string;
-  eventId: string;
-  ruleId: string;
-  ruleVersion: number;
-  target: string;
-  idempotencyKey: string;
-  payload: string;
-  state: DeliveryState;
-  attemptCount: number;
-  nextAttemptAt: number | null;
-  lastError: string | null;
-  providerMessage: string | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface ReceiptRow {
-  receiptId: string;
-  deliveryId: string;
-  attemptId: string;
-  state: string;
-  providerMessage: string | null;
-  detail: string | null;
-  observedAt: number;
-}
-
-export interface SentRecordInput {
-  deliveryId: string;
-  attemptId: string;
-  providerMessage: string | null;
-  detail?: string | null;
-  observedAt?: number;
-  echo?: { endpoint: string; nativeMessageId: string; logicalMessageId: string };
-}
-
-export interface ReceiptInput {
-  deliveryId: string;
-  attemptId: string;
-  state: string;
-  providerMessage?: string | null;
-  detail?: string | null;
-  observedAt?: number;
-}
-
-export type CommitResult =
-  | { duplicate: true; existingEventId: string }
-  | { duplicate: false; eventId: string; ingressSeq: number };
+export {
+  DELIVERY_STATES,
+  TERMINAL_DELIVERY_STATES,
+  isTerminalDeliveryState,
+};
+export type {
+  CommitResult,
+  CreatedDelivery,
+  DeliveryPatch,
+  DeliveryRow,
+  DeliveryState,
+  PlannedDelivery,
+  ReceiptInput,
+  ReceiptRow,
+  SentRecordInput,
+};
 
 export interface ChannelState {
   commitIngest(event: IngestEvent): CommitResult;
+  /**
+   * Commit the event and its outbound plan in one transaction. The plan callback
+   * runs only for a new event and receives the stored event with its ingressSeq,
+   * so a duplicate never re-plans against changed config.
+   */
+  commitIngestWithPlan(
+    event: IngestEvent,
+    plan: (stored: IngestEvent) => PlannedDelivery[],
+  ): { result: CommitResult; created: CreatedDelivery[] };
   /** Remove a freshly committed event when a downstream consumer failed. */
   deleteIngestEvent(eventId: string): void;
   enqueueDeliveries(
@@ -107,7 +66,7 @@ export interface ChannelState {
     rule: RuleConfig,
     targets: RuleTarget[],
     payloads: string[],
-  ): { deliveryId: string; target: string }[];
+  ): CreatedDelivery[];
   nextPendingDelivery(accountKey: string, now: number): DeliveryRow | undefined;
   markDelivery(deliveryId: string, state: DeliveryState, patch?: DeliveryPatch): void;
   recordSent(input: SentRecordInput): string;
@@ -130,8 +89,6 @@ export interface ChannelState {
   close(): void;
 }
 
-type RawRow = Record<string, unknown>;
-
 function transaction<T>(db: StateDatabase, fn: () => T): T {
   return db.transaction(fn).immediate();
 }
@@ -139,37 +96,6 @@ function transaction<T>(db: StateDatabase, fn: () => T): T {
 // Escape LIKE wildcards so an account key matches as a literal prefix.
 function likePrefix(value: string): string {
   return `${value.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
-}
-
-function toDelivery(row: RawRow): DeliveryRow {
-  return {
-    deliveryId: String(row.delivery_id),
-    eventId: String(row.event_id),
-    ruleId: String(row.rule_id),
-    ruleVersion: Number(row.rule_version),
-    target: String(row.target),
-    idempotencyKey: String(row.idempotency_key),
-    payload: String(row.payload),
-    state: String(row.state) as DeliveryState,
-    attemptCount: Number(row.attempt_count),
-    nextAttemptAt: row.next_attempt_at === null ? null : Number(row.next_attempt_at),
-    lastError: row.last_error === null ? null : String(row.last_error),
-    providerMessage: row.provider_message === null ? null : String(row.provider_message),
-    createdAt: Number(row.created_at),
-    updatedAt: Number(row.updated_at),
-  };
-}
-
-function toReceipt(row: RawRow): ReceiptRow {
-  return {
-    receiptId: String(row.receipt_id),
-    deliveryId: String(row.delivery_id),
-    attemptId: String(row.attempt_id),
-    state: String(row.state),
-    providerMessage: row.provider_message === null ? null : String(row.provider_message),
-    detail: row.detail === null ? null : String(row.detail),
-    observedAt: Number(row.observed_at),
-  };
 }
 
 export function openState(path: string): ChannelState {
@@ -189,24 +115,78 @@ export function createChannelState(db: StateDatabase): ChannelState {
     return row ? toDelivery(row) : undefined;
   }
 
+  function insertDeliveries(
+    triggerEventId: string,
+    entries: PlannedDelivery[],
+    now: number,
+  ): CreatedDelivery[] {
+    const created: CreatedDelivery[] = [];
+    const insert = db.prepare(
+      `INSERT OR IGNORE INTO channel_deliveries
+        (delivery_id, event_id, rule_id, rule_version, target, idempotency_key, payload, state, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+    );
+    for (const entry of entries) {
+      const idempotencyKey = `${triggerEventId}:${entry.ruleId}:${entry.ruleVersion}:0:${entry.target}`;
+      const deliveryId = `dlv-${randomUUID()}`;
+      const result = insert.run(
+        deliveryId,
+        triggerEventId,
+        entry.ruleId,
+        entry.ruleVersion,
+        entry.target,
+        idempotencyKey,
+        entry.payload,
+        now,
+        now,
+      );
+      if (Number(result.changes) > 0) {
+        created.push({
+          deliveryId,
+          target: entry.target,
+          ruleId: entry.ruleId,
+          ruleVersion: entry.ruleVersion,
+        });
+      }
+    }
+    return created;
+  }
+
+  function commitWithPlan(
+    event: IngestEvent,
+    plan: (stored: IngestEvent) => PlannedDelivery[],
+  ): { result: CommitResult; created: CreatedDelivery[] } {
+    return transaction(db, () => {
+      const existing = db.prepare("SELECT event_id FROM channel_events WHERE dedup_key = ?").get(
+        event.sourceDedupKey,
+      ) as RawRow | undefined;
+      if (existing) {
+        return {
+          result: { duplicate: true, existingEventId: String(existing.event_id) } as CommitResult,
+          created: [] as CreatedDelivery[],
+        };
+      }
+      const max = db.prepare("SELECT COALESCE(MAX(ingress_seq), 0) AS seq FROM channel_events").get() as RawRow;
+      const ingressSeq = event.ingressSeq ?? Number(max.seq) + 1;
+      const stored = { ...event, ingressSeq };
+      db.prepare(
+        `INSERT INTO channel_events (event_id, dedup_key, payload, ingress_seq, committed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(event.eventId, event.sourceDedupKey, JSON.stringify(stored), ingressSeq, Date.now());
+      return {
+        result: { duplicate: false, eventId: event.eventId, ingressSeq } as CommitResult,
+        created: insertDeliveries(event.eventId, plan(stored), Date.now()),
+      };
+    });
+  }
+
   return {
     commitIngest(event: IngestEvent): CommitResult {
-      return transaction(db, () => {
-        const existing = db.prepare("SELECT event_id FROM channel_events WHERE dedup_key = ?").get(
-          event.sourceDedupKey,
-        ) as RawRow | undefined;
-        if (existing) {
-          return { duplicate: true, existingEventId: String(existing.event_id) };
-        }
-        const max = db.prepare("SELECT COALESCE(MAX(ingress_seq), 0) AS seq FROM channel_events").get() as RawRow;
-        const ingressSeq = event.ingressSeq ?? Number(max.seq) + 1;
-        const stored = { ...event, ingressSeq };
-        db.prepare(
-          `INSERT INTO channel_events (event_id, dedup_key, payload, ingress_seq, committed_at)
-           VALUES (?, ?, ?, ?, ?)`,
-        ).run(event.eventId, event.sourceDedupKey, JSON.stringify(stored), ingressSeq, Date.now());
-        return { duplicate: false, eventId: event.eventId, ingressSeq };
-      });
+      return commitWithPlan(event, () => []).result;
+    },
+
+    commitIngestWithPlan(event, plan) {
+      return commitWithPlan(event, plan);
     },
 
     deleteIngestEvent(eventId) {
@@ -217,31 +197,15 @@ export function createChannelState(db: StateDatabase): ChannelState {
       if (targets.length !== payloads.length) {
         throw new Error("enqueueDeliveries: targets and payloads must have the same length");
       }
-      const now = Date.now();
-      const created: { deliveryId: string; target: string }[] = [];
+      const entries: PlannedDelivery[] = targets.map((target, index) => ({
+        ruleId: rule.id,
+        ruleVersion: rule.version,
+        target: `${target.platform}/${target.account}/${target.room}`,
+        payload: payloads[index] ?? "",
+      }));
+      let created: CreatedDelivery[] = [];
       transaction(db, () => {
-        const insert = db.prepare(
-          `INSERT OR IGNORE INTO channel_deliveries
-            (delivery_id, event_id, rule_id, rule_version, target, idempotency_key, payload, state, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-        );
-        targets.forEach((target, index) => {
-          const key = `${target.platform}/${target.account}/${target.room}`;
-          const idempotencyKey = `${triggerEventId}:${rule.id}:${rule.version}:0:${key}`;
-          const deliveryId = `dlv-${randomUUID()}`;
-          const result = insert.run(
-            deliveryId,
-            triggerEventId,
-            rule.id,
-            rule.version,
-            key,
-            idempotencyKey,
-            payloads[index] ?? "",
-            now,
-            now,
-          );
-          if (Number(result.changes) > 0) created.push({ deliveryId, target: key });
-        });
+        created = insertDeliveries(triggerEventId, entries, Date.now());
       });
       return created;
     },
@@ -286,6 +250,14 @@ export function createChannelState(db: StateDatabase): ChannelState {
       const receiptId = `rcp-${randomUUID()}`;
       const observedAt = input.observedAt ?? Date.now();
       transaction(db, () => {
+        // The provider already accepted: mark sent, receipt and echo in one
+        // transaction. A DB failure leaves the row in_flight, never re-sent here.
+        const updated = db.prepare(
+          `UPDATE channel_deliveries
+           SET state = 'sent', next_attempt_at = NULL, last_error = NULL, provider_message = ?, updated_at = ?
+           WHERE delivery_id = ?`,
+        ).run(input.providerMessage, observedAt, input.deliveryId);
+        if (Number(updated.changes) === 0) throw new Error(`delivery not found: ${input.deliveryId}`);
         db.prepare(
           `INSERT INTO channel_receipts
             (receipt_id, delivery_id, attempt_id, state, provider_message, detail, observed_at)

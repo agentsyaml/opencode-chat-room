@@ -56,11 +56,12 @@ describe("SQLite local state", () => {
       return room.id;
     });
     const questionID = (await store.readQuestions(roomID))[0]!.id;
-    await store.answerQuestion(roomID, questionID, "answerer-session", "answered");
+    const answered = await store.answerQuestion(roomID, questionID, "answerer-session", "answered");
+    if (answered.status !== "ok") throw new Error(`answer failed: ${answered.status}`);
     const inbox = await store.readInboxMessages(sessionID, roomID, true, 20, 0);
     const answer = inbox.items.find((item) => item.text === "answered");
     expect(answer?.answerQuestionExcerpt).toBe(`${"😀".repeat(100)}…${"界".repeat(100)}`);
-    expect(await store.readQuestionExcerpt("not-this-room", questionID)).toBeUndefined();
+    expect(await store.readQuestionExcerpt("not-this-room", questionID, answered.answer.id)).toBeUndefined();
     let prompt = "";
     await pollKnownSessions(new Set([sessionID]), {
       protocol: "v2", receiverOwnerID: "answer-owner",

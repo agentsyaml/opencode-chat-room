@@ -16,7 +16,7 @@ process.env.CHAT_ROOM_STATE_DIR = path.join(root, "rooms");
 process.env.CHAT_ROOM_SERVER_HOST = "127.0.0.1";
 process.env.CHAT_ROOM_SERVER_PORT = String(50_000 + Math.floor(Math.random() * 10_000));
 process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
-const { prepareReceiptCandidate, observeReceiptContext: observeScoped, flushReceiptCandidates, receiptDestination } = await import("../agent/agent-receipts.ts");
+const { prepareReceiptCandidate, observeReceiptContext: observeScoped, flushReceiptCandidates, flushReceiptDeliveries, markReceiptDelivered, receiptDestination } = await import("../agent/agent-receipts.ts");
 const state = await import("../state/receiver-state.ts");
 const prompt = "<notification>full private text</notification>";
 const base = (overrides = {}) => ({
@@ -553,4 +553,107 @@ test("owned V2 reads require the owner and current join generation", async () =>
     if (previousToken === undefined) delete process.env.CHAT_ROOM_SERVER_TOKEN;
     else process.env.CHAT_ROOM_SERVER_TOKEN = previousToken;
   }
+});
+
+test("V2 delivery ack queues exact IDs and flushes only to /deliveries", async () => {
+  const destination = "https://delivery.invalid";
+  const candidate = prepareReceiptCandidate(base({ admissionID: "delivery-1", destination }))!;
+  markReceiptDelivered(candidate);
+  const queued = state.readyReceiptDeliveries(destination, "owner", Date.now());
+  expect(queued).toHaveLength(1);
+  expect(queued[0]!.value.messageIDs).toEqual(["message-1"]);
+  const calls: Array<{ url: string; body?: Record<string, unknown> }> = [];
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    return Response.json({ acceptedIDs: ["message-1"] });
+  }) as unknown as typeof fetch;
+  await flushReceiptDeliveries({ destination, receiverOwnerID: "owner", center: destination });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.url).toBe("https://delivery.invalid/rooms/room/deliveries");
+  expect(calls[0]!.body).toEqual({ sessionID: "session", membershipID: "membership", receiverOwnerID: "owner", messageIDs: ["message-1"] });
+  expect(state.readyReceiptDeliveries(destination, "owner", Date.now())).toHaveLength(0);
+});
+
+test("delivery ack leaves the context candidate independently flushable", async () => {
+  const destination = "https://paired.invalid";
+  const candidate = prepareReceiptCandidate(base({ admissionID: "paired", destination }))!;
+  markReceiptDelivered(candidate);
+  expect(observeReceiptContext("session", [user("paired")], destination)).toBe(1);
+  expect(state.readyReceiptCandidates(destination, "owner", Date.now())).toHaveLength(1);
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    urls.push(String(url));
+    return Response.json({ acceptedIDs: ["message-1"] });
+  }) as unknown as typeof fetch;
+  await flushReceiptCandidates({ destination, receiverOwnerID: "owner", center: destination });
+  await flushReceiptDeliveries({ destination, receiverOwnerID: "owner", center: destination });
+  expect(urls).toContain("https://paired.invalid/rooms/room/receipts");
+  expect(urls).toContain("https://paired.invalid/rooms/room/deliveries");
+  expect(urls.every((url) => url.endsWith("/receipts") || url.endsWith("/deliveries"))).toBe(true);
+});
+
+test("delivery flush drops an unsupported old center without posting reads", async () => {
+  const destination = "https://old.invalid";
+  const candidate = prepareReceiptCandidate(base({ admissionID: "old-center", destination }))!;
+  markReceiptDelivered(candidate);
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    urls.push(String(url));
+    return new Response("not found", { status: 404 });
+  }) as unknown as typeof fetch;
+  await flushReceiptDeliveries({ destination, receiverOwnerID: "owner", center: destination });
+  expect(urls).toEqual(["https://old.invalid/rooms/room/deliveries"]);
+  expect(state.readyReceiptDeliveries(destination, "owner", Date.now())).toHaveLength(0);
+});
+
+test("delivery flush bounds transient retries and never resends to the host", async () => {
+  const destination = "https://retry.invalid";
+  const candidate = prepareReceiptCandidate(base({ admissionID: "retry", destination }))!;
+  markReceiptDelivered(candidate);
+  const id = state.readyReceiptDeliveries(destination, "owner", Date.now())[0]!.id;
+  let calls = 0, url = "";
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    calls++; url = String(input);
+    return new Response("temporary", { status: 503 });
+  }) as unknown as typeof fetch;
+  await flushReceiptDeliveries({ destination, receiverOwnerID: "owner", center: destination });
+  expect(calls).toBe(1);
+  expect(url.endsWith("/rooms/room/deliveries")).toBe(true);
+  expect(state.readyReceiptDeliveries(destination, "owner", Date.now())).toHaveLength(0);
+  expect(state.readyReceiptDeliveries(destination, "owner", Date.now() + 3_600_000)).toHaveLength(1);
+  state.rescheduleReceiptDelivery(id, 7, Date.now());
+  await flushReceiptDeliveries({ destination, receiverOwnerID: "owner", center: destination });
+  expect(state.readyReceiptDeliveries(destination, "owner", Date.now() + 3_600_000)).toHaveLength(0);
+});
+
+test("delivery flush leaves the row untouched when its lease expires during the ack", async () => {
+  const destination = "https://expired-lease.invalid";
+  const candidate = prepareReceiptCandidate(base({ admissionID: "expired-lease", destination }))!;
+  markReceiptDelivered(candidate);
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    globalThis.fetch = (async () => {
+      clock += 31_000;
+      return Response.json({ acceptedIDs: ["message-1"] });
+    }) as unknown as typeof fetch;
+    await flushReceiptDeliveries({ destination, receiverOwnerID: "owner", center: destination });
+  } finally { Date.now = realNow; }
+  expect(state.readyReceiptDeliveries(destination, "owner", realNow())).toHaveLength(1);
+});
+
+test("delivery ack retains capped exact-ID filtering", async () => {
+  const destination = "https://capped-delivery.invalid";
+  const items = [
+    { id: "short", senderId: "alice", createdAt: 10, text: "short message" },
+    { id: "long", senderId: "bob", createdAt: 11, text: "x".repeat(301) },
+  ];
+  const { formatNotificationLines } = await import("../state/store.ts");
+  const { lines, capped } = formatNotificationLines(items);
+  const prompt = `<notification>\nNew messages:\n${lines.join("\n")}\n</notification>`;
+  const candidate = prepareReceiptCandidate(base({ admissionID: "capped-delivery", destination, items, prompt, capped }))!;
+  expect(candidate.messageIDs).toEqual(["short"]);
+  markReceiptDelivered(candidate);
+  expect(state.readyReceiptDeliveries(destination, "owner", Date.now())[0]!.value.messageIDs).toEqual(["short"]);
 });

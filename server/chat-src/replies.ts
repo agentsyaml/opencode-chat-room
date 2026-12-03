@@ -26,8 +26,10 @@ export function initReplies(app: App) {
     const roomId = app.state.room?.id, target = roomId && targets.get(roomId), box = $("#replyPreview");
     box.hidden = !target;
     if (!target) return;
+    // A saved draft can outlive the message; never re-display recalled text.
+    const original = app.state.room?.messages.find((message) => message.id === target.id);
     $("#replyPreviewName").textContent = senderName(target, app);
-    $("#replyPreviewText").textContent = excerpt(target.text);
+    $("#replyPreviewText").textContent = original?.recalledAt ? app.t("replyOriginalRecalled") : excerpt(target.text);
   };
   $("#replyCancel").addEventListener("click", () => cancelReply(app));
   bindMessageActions(app);

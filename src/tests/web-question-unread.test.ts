@@ -152,7 +152,6 @@ test.skipIf(!browserModule)("an answered question leaves the unread set while an
 
     const sent = await api(origin, `/rooms/${roomA.id}/messages`, "POST", { sessionID: peer, text: "__Test_away_question", isQuestion: true });
     const question = sent.messages.at(-1);
-    await page.locator("#msgList").getByText("__Test_away_question").waitFor();
     await page.waitForFunction(async ({ url, id, qid }: any) => {
       const { app } = await import(url);
       return app.state.rooms.get(id)!.unreadIds.has(qid);
@@ -197,8 +196,14 @@ test.skipIf(!browserModule)("a room with an unanswered question shows a question
     const sent = await api(origin, `/rooms/${roomA.id}/messages`, "POST", { sessionID: "__Test_BadgePeer", text: "__Test_badge_question", isQuestion: true });
     const questionId = sent.messages.at(-1).id;
     await page.waitForFunction((id: string) => document.querySelector(`#roomListChat [data-room-id="${id}"] .r-badge-question`)?.textContent === "?", roomA.id, { timeout: 20000 });
-    // Answering clears the question-mark badge.
-    await api(origin, `/rooms/${roomA.id}/questions/${questionId}/answers`, "POST", { sessionID: "__Test_BadgePeer", text: "__Test_badge_answer" });
+    // The first reply is the answer, so it clears the question-mark badge.
+    await api(origin, `/rooms/${roomA.id}/messages`, "POST", { sessionID: "__Test_BadgePeer", text: "__Test_badge_reply", replyToMessageID: questionId });
+    await page.waitForFunction((id: string) => !document.querySelector(`#roomListChat [data-room-id="${id}"] .r-badge-question`), roomA.id, { timeout: 20000 });
+    // A second open question is still counted after that reply.
+    const second = await api(origin, `/rooms/${roomA.id}/messages`, "POST", { sessionID: "__Test_BadgePeer", text: "__Test_badge_second", isQuestion: true });
+    const secondId = second.messages.at(-1).id;
+    await page.waitForFunction((id: string) => document.querySelector(`#roomListChat [data-room-id="${id}"] .r-badge-question`)?.textContent === "?", roomA.id, { timeout: 20000 });
+    await api(origin, `/rooms/${roomA.id}/questions/${secondId}/answers`, "POST", { sessionID: "__Test_BadgePeer", text: "__Test_badge_answer" });
     await page.waitForFunction((id: string) => !document.querySelector(`#roomListChat [data-room-id="${id}"] .r-badge-question`), roomA.id, { timeout: 20000 });
   } finally { await browser?.close(); server.kill("SIGTERM"); await new Promise((resolve) => server.once("exit", resolve)); await rm(stateDir, { recursive: true, force: true }); }
 }, 90000);

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import { databasePath, formatNotificationLines, notificationMessageLine, recordMessageReceipts } from "../state/store.ts";
-import { acquireDeliveryLease, deleteReceiptCandidate, markReceiptCandidateReady, ownsDeliveryLease, receiptCandidates, readyReceiptCandidates, releaseDeliveryLease, saveReceiptCandidate } from "../state/receiver-state.ts";
+import { databasePath, formatNotificationLines, notificationMessageLine, recordMessageDeliveries, recordMessageReceipts } from "../state/store.ts";
+import { acquireDeliveryLease, deleteReceiptCandidate, deleteReceiptDelivery, markReceiptCandidateReady, ownsDeliveryLease, receiptCandidates, readyReceiptCandidates, readyReceiptDeliveries, releaseDeliveryLease, rescheduleReceiptDelivery, saveReceiptCandidate, saveReceiptDelivery, type ReceiptDelivery } from "../state/receiver-state.ts";
 
 // shortcut: expire unobserved proofs after seven days; increase if hosts may stay disconnected longer.
 const UNOBSERVED_TTL = 7 * 24 * 60 * 60_000;
@@ -12,6 +12,9 @@ export type ReceiptCandidate = {
   receiverOwnerID: string; destination: string; messageIDs: string[]; textHash: string; createdAt: number;
 };
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+function receiptCandidateKey(candidate: ReceiptCandidate): string {
+  return hash(JSON.stringify([candidate.sessionID, candidate.admissionID, candidate.roomID, candidate.destination, candidate.receiverOwnerID, candidate.membershipID]));
+}
 function hasCappedMetadata(item: Item): item is CappedItem {
   return typeof item.senderId === "string" && typeof item.createdAt === "number" && Number.isSafeInteger(item.createdAt) &&
     !/[\r\n]/.test(item.senderId) && !/[\r\n]/.test(item.text);
@@ -60,7 +63,7 @@ export function prepareReceiptCandidate(input: {
     destination: input.destination, messageIDs: evidenceItems.map((item) => item.id!),
     textHash: hash(input.prompt), createdAt: Date.now(),
   };
-  const key = hash(JSON.stringify([candidate.sessionID, candidate.admissionID, candidate.roomID, candidate.destination, candidate.receiverOwnerID, candidate.membershipID]));
+  const key = receiptCandidateKey(candidate);
   try { saveReceiptCandidate(key, candidate, candidate.createdAt + UNOBSERVED_TTL); }
   catch { return undefined; }
   return candidate;
@@ -89,11 +92,88 @@ export function observeReceiptContext(sessionID: string, messages: readonly unkn
     if (!context) continue;
     for (const candidate of receiptCandidates<ReceiptCandidate>(sessionID, context.id, destination, ownerID, Date.now())) {
       if (!matchesReceiptText(context.text, candidate.textHash)) continue;
-      const key = hash(JSON.stringify([candidate.sessionID, candidate.admissionID, candidate.roomID, candidate.destination, candidate.receiverOwnerID, candidate.membershipID]));
+      const key = receiptCandidateKey(candidate);
       if (markReceiptCandidateReady(key)) observed++;
     }
   }
   return observed;
+}
+
+export function markReceiptDelivered(candidate: ReceiptCandidate | undefined): void {
+  if (!candidate) return;
+  const now = Date.now();
+  try {
+    saveReceiptDelivery(receiptCandidateKey(candidate), {
+      sessionID: candidate.sessionID, roomID: candidate.roomID, destination: candidate.destination,
+      receiverOwnerID: candidate.receiverOwnerID, membershipID: candidate.membershipID,
+      messageIDs: candidate.messageIDs,
+    }, now, now + UNOBSERVED_TTL);
+  } catch { /* Best effort: the host ack is already spent and never replayed, so a store failure loses this confirmation. */ }
+}
+
+const DELIVERY_FLUSH_LIMIT = 8;
+const DELIVERY_FLUSH_LEASE_MS = 30_000;
+const DELIVERY_MAX_ATTEMPTS = 8;
+const deliveryFlushes = new Map<string, Promise<void>>();
+
+export function flushReceiptDeliveries(input: {
+  destination: string; receiverOwnerID?: string; center?: string; token?: string;
+}): Promise<void> {
+  const key = JSON.stringify([input.destination, input.receiverOwnerID ?? ""]);
+  const running = deliveryFlushes.get(key);
+  if (running) return running;
+  const task = flushOneReceiptDelivery(input, key).finally(() => deliveryFlushes.delete(key));
+  deliveryFlushes.set(key, task);
+  return task;
+}
+
+async function flushOneReceiptDelivery(input: { destination: string; receiverOwnerID?: string; center?: string; token?: string }, cursorKey: string): Promise<void> {
+  const leaseKey = `delivery-flush:${hash(cursorKey)}`;
+  const holder = randomUUID(), now = Date.now();
+  if (!acquireDeliveryLease(leaseKey, holder, now, now + DELIVERY_FLUSH_LEASE_MS)) return;
+  const owned = () => ownsDeliveryLease(leaseKey, holder, Date.now());
+  try {
+    let deliveries: Array<{ id: string; value: ReceiptDelivery; attempts: number }>;
+    try { deliveries = readyReceiptDeliveries(input.destination, input.receiverOwnerID, Date.now(), DELIVERY_FLUSH_LIMIT); }
+    catch { return; }
+    const retry = (id: string, attempts: number) => {
+      if (!owned()) return;
+      const next = attempts + 1;
+      if (next >= DELIVERY_MAX_ATTEMPTS) { deleteReceiptDelivery(id); return; }
+      rescheduleReceiptDelivery(id, next, Date.now() + Math.min(60_000 * 2 ** next, 3_600_000));
+    };
+    for (const { id, value, attempts } of deliveries) {
+      if (!owned()) break;
+      try {
+        if (input.center) {
+          const headers: Record<string, string> = { "Content-Type": "application/json" };
+          if (input.token) headers.Authorization = `Bearer ${input.token}`;
+          const response = await fetch(`${input.center.replace(/\/+$/, "")}/rooms/${encodeURIComponent(value.roomID)}/deliveries`, {
+            method: "POST", headers, body: JSON.stringify({ sessionID: value.sessionID, membershipID: value.membershipID,
+              receiverOwnerID: value.receiverOwnerID, messageIDs: value.messageIDs }),
+            signal: AbortSignal.timeout(3000),
+          });
+          if (!owned()) break;
+          if (response.ok) {
+            const body = await response.json() as { acceptedIDs?: unknown };
+            const accepted = new Set(Array.isArray(body.acceptedIDs) ? body.acceptedIDs.filter((item): item is string => typeof item === "string") : []);
+            if (!owned()) break;
+            if (value.messageIDs.every((messageID) => accepted.has(messageID))) deleteReceiptDelivery(id);
+            else retry(id, attempts);
+          } else if (response.status === 400 || response.status === 404 || response.status === 409) deleteReceiptDelivery(id);
+          else retry(id, attempts);
+        } else {
+          const result = await recordMessageDeliveries(value.roomID, value.sessionID, value.messageIDs, {
+            membershipID: value.membershipID, receiverOwnerID: value.receiverOwnerID,
+          });
+          if (!owned()) break;
+          if (result.status === "ok" && value.messageIDs.every((messageID) => result.acceptedIDs.includes(messageID))) deleteReceiptDelivery(id);
+          else if (result.status === "membership" || result.status === "messageIDs") deleteReceiptDelivery(id);
+          else retry(id, attempts);
+        }
+      } catch { retry(id, attempts); }
+    }
+  } finally { releaseDeliveryLease(leaseKey, holder); }
 }
 
 const receiptFlushes = new Map<string, Promise<void>>();
@@ -107,7 +187,9 @@ export function flushReceiptCandidates(input: {
   const key = JSON.stringify([input.destination, input.receiverOwnerID ?? ""]);
   const running = receiptFlushes.get(key);
   if (running) return running;
-  const task = flushOneReceiptCandidate(input, key).finally(() => receiptFlushes.delete(key));
+  const task = flushOneReceiptCandidate(input, key)
+    .catch(() => {})
+    .finally(() => receiptFlushes.delete(key));
   receiptFlushes.set(key, task);
   return task;
 }

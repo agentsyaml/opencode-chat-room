@@ -22,6 +22,9 @@ test("office formats classify by MIME type and extension", async () => {
   expect(docPreviewFormat({ name: "upload", mimeType: docxMime })?.kind).toBe("docx");
   expect(docPreviewFormat({ name: "upload", mimeType: pptxMime })?.kind).toBe("pptx");
   expect(docPreviewFormat({ name: "notes.txt", mimeType: "text/plain" })?.kind).toBe("text");
+  expect(docPreviewFormat({ name: "diagram.svg", mimeType: "application/octet-stream" })?.kind).toBe("svg");
+  expect(docPreviewFormat({ name: "upload", mimeType: "image/svg+xml" })?.kind).toBe("svg");
+  expect(isDocPreviewResource({ name: "diagram.svg", mimeType: "application/octet-stream" })).toBe(true);
   expect(isDocPreviewResource({ name: "report.docx", mimeType: "application/octet-stream" })).toBe(true);
   expect(isDocPreviewResource({ name: "archive.bin", mimeType: "application/octet-stream" })).toBe(false);
   expect(OFFICE_PREVIEW_LIMIT).toBe(20 * 1024 * 1024);
@@ -60,11 +63,12 @@ test.skipIf(!browserModule)("plain text, code, and PDF resources preview in the 
 
     const longLine = `long ${"segment ".repeat(120)}line`;
     const text = `Plain <b>text</b> & symbols\n${longLine}\n`;
-    const typescript = "const answer: number = 42;\nexport default answer;\n";
+    const typescript = `const answer: number = 42;\nconst payload = "${"segment ".repeat(90)}";\nexport default answer;\n`;
     const json = '{"answer": 42, "items": ["a", "b"]}';
     const html = "<script>window.__docXss = 1</script>\n<p>hello</p>";
     const markdown = "# Raw title\n\n- **bold** item\n\n`inline`\n";
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="#4c8"/><circle cx="60" cy="40" r="20" fill="#fff"/></svg>';
     const pdf = pdfBytes();
     const binary = Buffer.from([0, 1, 2, 3, 255, 254, 0, 7]);
     const files: Array<[string, Buffer | string]> = [
@@ -75,6 +79,7 @@ test.skipIf(!browserModule)("plain text, code, and PDF resources preview in the 
       ["notes.md", markdown],
       ["pixel.png", png],
       ["sample.pdf", pdf],
+      ["sample.svg", svg],
       ["too-big.txt", Buffer.from("x".repeat(2 * 1024 * 1024 + 1))],
       ["empty.txt", Buffer.from("")],
       ["sample.bin", binary],
@@ -91,7 +96,7 @@ test.skipIf(!browserModule)("plain text, code, and PDF resources preview in the 
       await app.api(`/rooms/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ sessionID, text: markers }) });
     }, { url: "/assets/chat/state.js", id: roomID, sessionID, markers });
     const cardFor = (name: string) => page.locator("#msgList .chat-resource").filter({ hasText: name });
-    for (const name of ["sample.txt", "sample.ts", "sample.json", "sample.html", "sample.pdf", "too-big.txt", "empty.txt", "notes.md", "broken.log"]) {
+    for (const name of ["sample.txt", "sample.ts", "sample.json", "sample.html", "sample.pdf", "sample.svg", "too-big.txt", "empty.txt", "notes.md", "broken.log"]) {
       await cardFor(name).getByRole("button", { name: `Preview: ${name}` }).waitFor();
     }
     for (const name of ["pixel.png", "sample.bin"]) await cardFor(name).locator(".resource-name").waitFor();
@@ -117,7 +122,9 @@ test.skipIf(!browserModule)("plain text, code, and PDF resources preview in the 
       await dialog.waitFor({ state: "visible" });
     };
     const closePreview = async () => {
-      await page.keyboard.press("Escape");
+      // Plain Escape only closes the modal overlay; docked panes use Alt+Esc.
+      const docked = await page.evaluate(() => document.querySelector("#docPreview")!.classList.contains("is-pane"));
+      await page.keyboard.press(docked ? "Alt+Escape" : "Escape");
       await dialog.waitFor({ state: "hidden" });
     };
 
@@ -146,6 +153,31 @@ test.skipIf(!browserModule)("plain text, code, and PDF resources preview in the 
     expect(await page.locator("#docPreviewLanguage").textContent()).toBe("TypeScript");
     const tsLine = await tsEditor.locator(".view-line").first().textContent();
     expect(tsLine?.replace(/\u00a0/g, " ")).toContain("answer");
+    // Option/Alt+Z toggles soft wrap on the active read-only code preview. The
+    // physical KeyZ keeps the shortcut working on non-US Mac keyboard layouts.
+    await tsEditor.locator(".view-lines").click();
+    const tsLines = tsEditor.locator(".view-lines .view-line");
+    const unwrappedLines = await tsLines.count();
+    const pressAltZ = async () => {
+      await page.keyboard.down("Alt");
+      await page.keyboard.press("KeyZ");
+      await page.keyboard.up("Alt");
+    };
+    await pressAltZ();
+    await page.waitForFunction((expected: number) => document.querySelectorAll("#docPreviewBody .view-lines .view-line").length > expected, unwrappedLines);
+    expect(await tsLines.count()).toBeGreaterThan(unwrappedLines);
+    // Holding the key auto-repeats; repeats are consumed without flipping wrap back off.
+    const repeatPrevented = await page.evaluate(() => {
+      const target = document.querySelector("#docPreviewBody .monaco-editor .view-lines")!;
+      const event = new KeyboardEvent("keydown", { key: "z", code: "KeyZ", altKey: true, repeat: true, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(repeatPrevented).toBe(true);
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(await tsLines.count()).toBeGreaterThan(unwrappedLines);
+    await pressAltZ();
+    await page.waitForFunction((expected: number) => document.querySelectorAll("#docPreviewBody .view-lines .view-line").length === expected, unwrappedLines);
     const beforeTsCopy = await copiedLength();
     await page.locator("#btnDocPreviewCopy").click();
     await page.waitForFunction((count: number) => (window as any).__copied.length === count + 1, beforeTsCopy);
@@ -252,18 +284,53 @@ test.skipIf(!browserModule)("plain text, code, and PDF resources preview in the 
     expect(modalHeight).toBeGreaterThan(200);
     await closePreview();
 
+    // SVG previews as an inert <img> object URL, never as a document or inline markup.
+    const urlBeforeSvg = page.url();
+    await openPreview("sample.svg");
+    const svgImage = page.locator("#docPreviewBody img.doc-svg-image");
+    await svgImage.waitFor();
+    await page.waitForFunction(() => {
+      const image = document.querySelector<HTMLImageElement>("#docPreviewBody img.doc-svg-image");
+      return Boolean(image?.complete && image.naturalWidth > 0);
+    });
+    const svgSrc = (await svgImage.getAttribute("src")) || "";
+    const svgRender = await page.evaluate(() => {
+      const body = document.querySelector("#docPreviewBody")!;
+      const image = body.querySelector<HTMLImageElement>("img.doc-svg-image");
+      return {
+        tag: image?.tagName,
+        naturalWidth: image?.naturalWidth,
+        iframes: body.querySelectorAll("iframe").length,
+        svgNodes: body.querySelectorAll("svg").length,
+        scripts: body.querySelectorAll("script").length,
+      };
+    });
+    expect(svgRender.tag).toBe("IMG");
+    expect(svgSrc).toMatch(/^blob:/);
+    expect(svgRender.naturalWidth).toBeGreaterThan(0);
+    expect(svgRender.iframes).toBe(0);
+    expect(svgRender.svgNodes).toBe(0);
+    expect(svgRender.scripts).toBe(0);
+    expect(page.url()).toBe(urlBeforeSvg);
+    expect(await page.locator("#docPreviewLanguage").textContent()).toBe("SVG");
+    expect(await page.locator("#btnDocPreviewCopy").isVisible()).toBe(false);
+    expect(await page.locator("#btnDocPreviewDownload").isEnabled()).toBe(true);
+    expect(contentCount("sample.svg")).toBe(1);
+    await closePreview();
+    await page.waitForFunction((url: string) => (window as any).__revoked.includes(url), svgSrc);
+
     // The Files dialog routes text rows to the reading pane as well.
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator("#btnRoomOptions").click();
     await page.locator("#btnFiles").click();
     await page.locator("#filesDialog[open]").waitFor();
-    await page.waitForFunction(() => document.querySelectorAll("#fileList .file-row").length >= 11);
-    for (const name of ["sample.txt", "sample.ts", "sample.json", "sample.html", "sample.pdf"]) {
+    await page.waitForFunction(() => document.querySelectorAll("#fileList .file-row").length >= 12);
+    for (const name of ["sample.txt", "sample.ts", "sample.json", "sample.html", "sample.pdf", "sample.svg"]) {
       const row = page.locator("#fileList .file-row").filter({ hasText: name });
       expect(await row.locator('[data-file-action="preview"]').count()).toBe(1);
     }
     expect(await page.locator("#fileList .file-row").filter({ hasText: "sample.bin" }).locator('[data-file-action="preview"]').count()).toBe(0);
-    for (const name of ["sample.txt", "sample.ts", "sample.json", "sample.html", "notes.md", "empty.txt", "too-big.txt", "broken.log"]) {
+    for (const name of ["sample.txt", "sample.ts", "sample.json", "sample.html", "notes.md", "empty.txt", "too-big.txt", "broken.log", "sample.svg"]) {
       expect(await page.locator("#fileList .file-row").filter({ hasText: name }).locator('[data-file-action="copy"]').count()).toBe(1);
     }
     for (const name of ["sample.pdf", "pixel.png", "sample.bin"]) {

@@ -258,7 +258,9 @@
 .integration-rule-error:hover { text-decoration: underline; }
 .integration-rule-error:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .integration-field-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
-.integration-actions { position: sticky; bottom: 0; z-index: 1; display: flex; justify-content: flex-end; padding: 10px 0 4px; border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent); background: var(--surface); }
+/* No trailing panel padding: it would un-stick the save row for its last pixels of scroll. */
+.settings-panel.integration-panel { padding-bottom: 0; }
+.integration-actions { position: sticky; bottom: 0; z-index: 1; display: flex; justify-content: flex-end; padding: 10px 0 14px; border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent); background: var(--surface); }
 .integration-dialog { width: min(620px, calc(100vw - 24px)); max-height: min(820px, 90dvh); }
 .integration-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
 .integration-form { display: grid; gap: 10px; min-height: 0; padding: 0 20px 20px; overflow-y: auto; }

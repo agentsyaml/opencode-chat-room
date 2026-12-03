@@ -506,4 +506,68 @@ setInterval(() => {}, 1000);
       await host.stop();
     }
   });
+
+  test("classifies once on the stored event and keeps a planned event on consumer errors", async () => {
+    const root = tempDir();
+    const config = parseConfig({
+      stateFile: path.join(root, "state.sqlite"),
+      accounts: [
+        { id: "a", platform: "mock", adapter: { command: ["unused"] } },
+        { id: "b", platform: "mock", adapter: { command: ["unused"] } },
+      ],
+      rules: [{
+        id: "relay",
+        version: 1,
+        from: { platform: "mock", account: "a", room: "in" },
+        transforms: [],
+        to: [{ platform: "mock", account: "b", room: "out" }],
+      }],
+    });
+    let state: ChannelState | undefined;
+    const classifiedAt: (number | undefined)[] = [];
+    const host = new ChannelHost(config, {
+      stateFactory: (file) => {
+        state = openState(file);
+        return state;
+      },
+      deliveryIntervalMs: 10,
+      notificationOnly: (event) => {
+        classifiedAt.push(event.ingressSeq);
+        return false;
+      },
+      onIngestCommitted: () => {
+        throw new Error("consumer failed");
+      },
+      spawnAdapter: () => ({
+        start: async () => {},
+        send: async () => ({ state: "sent" }),
+        stop: async () => {},
+      }),
+    });
+    const event = {
+      schemaVersion: 1,
+      eventId: "classify-once",
+      kind: "message.created",
+      source: { platform: "mock", accountId: "a", roomId: "in" },
+      actor: { platform: "mock", identityNamespace: "mock", nativeUserId: "u1" },
+      sourceDedupKey: "classify-once",
+      receivedAt: new Date().toISOString(),
+      content: { text: "hello" },
+    };
+    try {
+      await host.start();
+      await host.ingest(event);
+      // The consumer error is contained, and the committed outbound plan survives.
+      expect(classifiedAt).toEqual([1]);
+      expect(state!.countEvents()).toBe(1);
+      expect(state!.listDeliveries()).toHaveLength(1);
+
+      const duplicate = await host.ingest(event);
+      expect(duplicate.duplicate).toBe(true);
+      expect(classifiedAt).toEqual([1]);
+      expect(state!.listDeliveries()).toHaveLength(1);
+    } finally {
+      await host.stop();
+    }
+  });
 });

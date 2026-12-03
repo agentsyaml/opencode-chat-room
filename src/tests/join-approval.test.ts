@@ -10,7 +10,7 @@ if (process.env.CHAT_ROOM_JOIN_APPROVAL_CHILD !== "1") {
     const dir = mkdtempSync(path.join(os.tmpdir(), "chat-room-test-env-join-"));
     for (const name of ["home", "config", "state", "rooms"]) mkdirSync(path.join(dir, name), { recursive: true });
     writeFileSync(path.join(dir, ".sandbox"), "1");
-    const child = Bun.spawn([process.execPath, "test", import.meta.path], {
+    const child = Bun.spawn([process.execPath, "--no-env-file", "test", import.meta.path], {
       cwd: path.resolve(import.meta.dir, "../.."),
       env: {
         PATH: process.env.PATH ?? "",
@@ -76,6 +76,43 @@ if (process.env.CHAT_ROOM_JOIN_APPROVAL_CHILD !== "1") {
   };
 
   describe.serial("join approval", () => {
+    test("lists only rooms with pending requests the current human can review", async () => {
+      const badgeOwner = "badge-owner";
+      const room = await createRoom("__Test_badge", "approval", badgeOwner);
+      const other = await createRoom("__Test_badge_other", "approval", "badge-other-owner");
+      const base = "/rooms/pending-join-requests";
+      const pendingRooms = async (sessionID: string) => {
+        const res = await call(`${base}?sessionID=${sessionID}`);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("Cache-Control")).toBe("no-store");
+        return res.json();
+      };
+      const decide = (id: string, decision: "approve" | "deny") =>
+        call(`/rooms/${room.id}/join-requests/${id}/${decision}`, "POST", { sessionID: badgeOwner });
+      expect((await call(base)).status).toBe(400);
+      expect((await call(`${base}?sessionID=${badgeOwner}`, "GET", undefined, { Authorization: "" })).status).toBe(401);
+      expect((await join(room.id, "badge-admin", "reviewer")).status).toBe(202);
+      expect((await decide("badge-admin", "approve")).status).toBe(200);
+      expect((await call(`/rooms/${room.id}`, "PATCH", { sessionID: badgeOwner, adminIds: ["reviewer"] })).status).toBe(200);
+      expect((await join(room.id, "badge-member", "member")).status).toBe(202);
+      expect((await decide("badge-member", "approve")).status).toBe(200);
+      expect(await pendingRooms(badgeOwner)).toEqual({ roomIDs: [] });
+      expect((await join(room.id, "badge-pending", "applicant")).status).toBe(202);
+      expect((await join(other.id, "badge-pending", "applicant")).status).toBe(202);
+      for (const reviewer of [badgeOwner, "badge-admin"]) {
+        expect(await pendingRooms(reviewer)).toEqual({ roomIDs: [room.id] });
+      }
+      for (const nonReviewer of ["badge-member", "badge-pending"]) {
+        expect(await pendingRooms(nonReviewer)).toEqual({ roomIDs: [] });
+      }
+      expect((await call(`/rooms/${room.id}`, "PATCH", { sessionID: badgeOwner, adminIds: [] })).status).toBe(200);
+      expect(await pendingRooms("badge-admin")).toEqual({ roomIDs: [] });
+      expect(await pendingRooms(badgeOwner)).toEqual({ roomIDs: [room.id] });
+      expect((await decide("badge-pending", "deny")).status).toBe(200);
+      expect(await pendingRooms(badgeOwner)).toEqual({ roomIDs: [] });
+      expect(await pendingRooms("badge-other-owner")).toEqual({ roomIDs: [other.id] });
+    });
+
     test("exposes join_status on both OpenCode room schemas", async () => {
       const { roomArgs } = await import("../../plugin");
       const { roomSchema } = await import("../runtime/v2-plugin.ts");

@@ -156,7 +156,6 @@ describe.serial("shared-token room management", () => {
     await call(`/rooms/${id}/join`, "POST", { sessionID: "human", participantId: "human", participantName: "human" });
     const sent = await call(`/rooms/${id}/messages`, "POST", { sessionID: "owner", text: "choose one", isQuestion: true });
     const questionID = (await sent.json() as { messages: Array<{ id: string }> }).messages.at(-1)!.id;
-    expect((await call(`/rooms/${id}/messages`, "POST", { sessionID: "human", text: "not atomic", replyToMessageID: questionID })).status).toBe(409);
     expect((await call(`/rooms/${id}/questions/${questionID}/answers`, "POST", null)).status).toBe(400);
     expect((await (await call(`/rooms/${id}/questions`)).json() as { questions: unknown[] }).questions).toHaveLength(1);
     const replies = await Promise.all(["first", "second"].map((text) => call(`/rooms/${id}/questions/${questionID}/answers`, "POST", { sessionID: "human", text })));

@@ -339,6 +339,8 @@ export function initRooms(app: App) {
       if (app.state.restorePending?.size || app.state.restoreRetry) void app.refreshRoomList(true);
       app.renderRoomOptions($("#roomList"), app.state.availableRooms || []);
       app.renderRoomOptions($("#roomListChat"), app.state.availableRooms || []);
+      // The marker request must never hold up the ordinary room render.
+      void app.refreshPendingJoinBadges?.();
       app.startRoomWatcher();
     }, 5000);
   };
@@ -374,6 +376,8 @@ export function initRooms(app: App) {
       app.renderRoomOptions($("#roomListChat"), rooms);
       empty.hidden = rooms.length > 0;
       chatEmpty.hidden = rooms.length > 0;
+      // Fire after the catalog is on screen; the answer re-renders only on change.
+      void app.refreshPendingJoinBadges?.();
     } catch (error) {
       if (generation !== roomListGeneration) return;
       if (statusOf(error) === 401) {

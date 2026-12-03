@@ -5,6 +5,7 @@ import { iconNode } from "./icons.js";
 import { readAccountSchema, renderAccountSchema } from "./integration-account-schema.js";
 import { checkInbound, checkRules, knownPlugins, normalizeAccount, parseInbound, parseRules } from "./integration-values.js";
 import { accountBody, cleanError, stateLabel } from "./integration-values.js";
+import { closeOnBackdrop } from "./panels.js";
 import { waitForRefresh } from "./refresh-timing.js";
 
 const MAX_SOURCE = 256 * 1024;
@@ -128,6 +129,8 @@ export function initIntegrations(app: App) {
   let loaded = false, saving = false, clearEnv = false;
   let editEpoch = 0, saveEpoch = 0;
   let accountDraft: IntegrationAccount | null = null;
+  let accountDirty = false, pluginUploading = false;
+  let savedAccounts: IntegrationAccount[] = data.accounts;
   let pluginUploadSource = "", pluginUploadName = "";
 
   const text = (key: string, values?: Record<string, string | number>) => app.t(key, values);
@@ -211,6 +214,9 @@ export function initIntegrations(app: App) {
         : data.plugins,
     };
     initialInbound = JSON.stringify(data.inbound);
+    // Account rows are replaced, never mutated in place, so the reference itself
+    // is the saved/staged evidence without copying secret env values.
+    savedAccounts = data.accounts;
     loaded = true;
   }
 
@@ -368,6 +374,11 @@ export function initIntegrations(app: App) {
     }
   }
   app.loadIntegrations = () => { void load(true, true); };
+  // A staged draft keeps the outer Settings backdrop from closing: reopening the
+  // Integrations tab force-refreshes and would discard it.
+  app.hasIntegrationDraft = () =>
+    saving || writeInFlight || enabledInput.checked !== data.enabled ||
+    data.accounts !== savedAccounts || rulesSection.hasChanges() || inboundSection.hasChanges();
   // A form change during a load makes that snapshot stale.
   panel.addEventListener("input", () => { editEpoch++; });
   panel.addEventListener("change", () => { editEpoch++; });
@@ -429,6 +440,7 @@ export function initIntegrations(app: App) {
       };
       const choose = (option: HTMLButtonElement) => {
         key.value = option.dataset.key ?? "";
+        accountDirty = true;
         hide();
         value.focus();
       };
@@ -513,6 +525,7 @@ export function initIntegrations(app: App) {
     remove.addEventListener("click", () => {
       const currentKey = key.value.trim();
       row.remove();
+      accountDirty = true;
       onRemove?.(currentKey, existing);
     });
     row.append(keyControl, value, remove);
@@ -607,6 +620,7 @@ export function initIntegrations(app: App) {
     for (const key of keys) addEnvRow(accountEnv, { key }, true, removeStoredKey);
     if (!keys.length) addEnvRow(accountEnv);
     setClearEnv(Boolean(account?.envClear));
+    accountDirty = false;
     accountDialog.showModal();
     accountPlugin.focus();
   }
@@ -762,6 +776,7 @@ export function initIntegrations(app: App) {
     const submit = $<HTMLButtonElement>("#btnSaveIntegrationPlugin");
     if (!submit) return;
     submit.disabled = true;
+    pluginUploading = true;
     try {
       const result = await api("/channeld/plugins", {
         method: "POST",
@@ -780,7 +795,7 @@ export function initIntegrations(app: App) {
       showStatus(text("integrationsUploaded"));
       openAccount(null, plugin.pluginId);
     } catch (error) { showPluginError(error); }
-    finally { submit.disabled = false; }
+    finally { pluginUploading = false; submit.disabled = false; }
   });
 
   accountAddEnv.addEventListener("click", () => addEnvRow(accountEnv).querySelector<HTMLInputElement>(".integration-env-key")?.focus());
@@ -797,4 +812,16 @@ export function initIntegrations(app: App) {
   $("#btnCloseIntegrationPlugin")?.addEventListener("click", () => pluginDialog.close());
   $("#btnCancelIntegrationPlugin")?.addEventListener("click", () => pluginDialog.close());
   pluginDialog.addEventListener("cancel", (event) => { event.preventDefault(); pluginDialog.close(); });
+  // A backdrop click closes an untouched form; typed secrets, env rows and a
+  // chosen file stay until the user cancels or finishes. Add, remove and clear
+  // are marked where they mutate the draft; harmless buttons are not.
+  const markAccountDirty = () => { accountDirty = true; };
+  accountForm.addEventListener("input", markAccountDirty);
+  accountForm.addEventListener("change", markAccountDirty);
+  accountAddEnv.addEventListener("click", markAccountDirty);
+  accountClear.addEventListener("click", markAccountDirty);
+  closeOnBackdrop(accountDialog, () => { if (!accountDirty) closeAccount(); });
+  closeOnBackdrop(pluginDialog, () => {
+    if (!pluginUploading && !pluginFile.files?.length) pluginDialog.close();
+  });
 }

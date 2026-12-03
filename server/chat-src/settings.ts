@@ -1,5 +1,7 @@
 // Browser settings shared by the join page and the chat: language, theme, window frame, and the optional token.
 import type { App } from "./app-types.js";
+import { closeOnBackdrop } from "./panels.js";
+import { WCO_VISIBILITY_CHANGE } from "./window-controls.js";
 
 export const THEMES = ["system", "light", "dark", "forest", "sand", "custom"];
 const DEFAULT_CUSTOM_THEME = "#22695c";
@@ -12,6 +14,18 @@ const isDarkColor = (color: string): boolean => {
   });
   const [r = 0, g = 0, b = 0] = channels;
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.4;
+};
+
+// Use plain RGB for the native caption, even when CSS uses color-mix().
+const toSRGB = (color: string): string => {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d");
+  if (!context) return color;
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+  return `rgb(${r}, ${g}, ${b})`;
 };
 
 export function initSettings(app: App) {
@@ -75,10 +89,20 @@ export function initSettings(app: App) {
 
   const syncThemeColor = () => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    const token = document.documentElement.dataset.windowFrame === "borderless" ? "--surface" : "--bg";
-    const background = document.documentElement.dataset.theme === "custom" ? customColor() : getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-    if (meta && background) meta.content = background;
+    const root = document.documentElement;
+    if (!meta) return;
+    if (root.dataset.wco === "true") {
+      // Keep the OS-painted caption area on the exact strip color.
+      const strip = getComputedStyle(document.body).backgroundColor;
+      if (strip) meta.content = toSRGB(strip);
+      return;
+    }
+    const token = root.dataset.windowFrame === "borderless" ? "--surface" : "--bg";
+    const background = root.dataset.theme === "custom" ? customColor() : getComputedStyle(root).getPropertyValue(token).trim();
+    if (background) meta.content = background;
   };
+  // Initial paint syncs through applyTheme below; runtime overlay toggles arrive here.
+  document.documentElement.addEventListener(WCO_VISIBILITY_CHANGE, syncThemeColor);
   const syncThemeInputs = () => {
     const stored = THEMES.includes(app.LS.theme) ? app.LS.theme : "system";
     for (const input of dialog.querySelectorAll<HTMLInputElement>('input[name="theme"]')) input.checked = input.value === stored;
@@ -168,6 +192,9 @@ export function initSettings(app: App) {
     dialog.close();
   };
   $("#btnCloseSettings")?.addEventListener("click", close);
+  closeOnBackdrop(dialog, () => {
+    if (tokenInput.value === app.LS.token && !app.hasIntegrationDraft?.()) close();
+  });
   dialog.addEventListener("cancel", () => opener?.setAttribute("aria-expanded", "false"));
   pageInput?.addEventListener("input", () => {
     app.LS.pageStep = Number(pageInput.value);

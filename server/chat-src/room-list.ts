@@ -150,6 +150,20 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
       button.append(name, kind, meta, preview, status);
       const unread = entry && app.state.room?.id !== room.id ? (entry.unreadOverflow ? 100 : entry.unreadIds.size) : 0;
       const openQuestions = Number(shownRoom.openQuestions) || 0;
+      // Joined rooms an admin owns may hold requests; the marker shares the badge
+      // corner with question and unread badges instead of replacing them.
+      const requests = joined && app.state.pendingJoinRequests.has(room.id);
+      const badges = document.createElement("span");
+      badges.className = "r-badges";
+      if (requests) {
+        const attention = document.createElement("span");
+        attention.className = "r-badge r-badge-requests";
+        attention.textContent = "!";
+        const label = app.t("pendingJoinRequests");
+        attention.title = label;
+        attention.setAttribute("aria-label", label);
+        badges.append(attention);
+      }
       // Same badge slot as unread: a pending question shows "?" instead of a count.
       if (unread || openQuestions) {
         const badge = document.createElement("span");
@@ -158,8 +172,9 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
         const label = openQuestions ? app.t("openQuestions", { count: openQuestions }) : app.t("unreadMessages", { count: unread });
         badge.title = label;
         badge.setAttribute("aria-label", label);
-        button.append(badge);
+        badges.append(badge);
       }
+      if (badges.childElementCount) button.append(badges);
       button.addEventListener("click", () => {
         if (Date.now() < suppressClickUntil) return;
         const name = app.state.myName || app.$<HTMLInputElement>("#inName")?.value.trim() || app.t("guest");

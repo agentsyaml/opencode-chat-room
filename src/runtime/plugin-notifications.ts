@@ -17,7 +17,7 @@ import { notificationPrefix } from "../center/notification-budget.ts";
 import { claimBackgroundAttempt } from "../state/receiver-state.ts";
 import { serializeSessionPush } from "../center/center-inbox.ts";
 import { forgetNotificationWait, markNotificationAttempt, notificationMergeable, notificationPacing, scheduleNotificationRetry } from "../center/notification-delay.ts";
-import { prepareReceiptCandidate, receiptDestination } from "../agent/agent-receipts.ts";
+import { markReceiptDelivered, prepareReceiptCandidate, receiptDestination } from "../agent/agent-receipts.ts";
 import {
   getOrCreatePendingAdmission,
   clearPendingAdmission,
@@ -89,14 +89,18 @@ export function createNotifier(deps: {
     // notifier batch was captured but before this delivery attempt.
     const fresh = new Map((rooms.find((room) => room.id === batch.roomId)?.messages ?? []).map((message) => [message.id, message]));
     batch = { ...batch, messages: (await Promise.all(batch.messages.map(async (message) => message.answerToMessageID
-      ? { ...message, answerQuestionExcerpt: await readQuestionExcerpt(batch.roomId, message.answerToMessageID) }
+      ? { ...message, answerQuestionExcerpt: await readQuestionExcerpt(batch.roomId, message.answerToMessageID, message.id) }
       : message))).filter((message) => !message.recalledAt && !fresh.get(message.id)?.recalledAt) };
     const entry = registry[batch.roomId]?.[sessionID];
     const roomKind = batch.roomKind ?? rooms.find((room) => room.id === batch.roomId)?.kind ?? "group";
     if (!entry || (entry.protocol !== "v2" && !entry.serverUrl)) return undefined;
     const protocol = entry.protocol ?? "v1";
     if (protocol !== (transport.protocol ?? "v1") && !(transport.protocol === "v2" && protocol === "v1")) return undefined;
-    const mentionOnly = transport.mentionOnlySessions?.has(sessionID) ?? false;
+    // A room with one agent is bot-manned: every message is for it. Mention-gating
+    // it leaves the only agent asleep until someone @-mentions it.
+    const soloAgentRoom = Object.values(registry[batch.roomId] ?? {})
+      .filter((member) => member.protocol !== undefined).length === 1;
+    const mentionOnly = !soloAgentRoom && (transport.mentionOnlySessions?.has(sessionID) ?? false);
     if (protocol === "v2" && (transport.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) return undefined;
     if (mentionOnly && (entry.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) return undefined;
     const targetTransport = {
@@ -193,11 +197,11 @@ export function createNotifier(deps: {
     }
     const flush = deferred?.flush === true;
     markNotificationAttempt(admission.id);
-    if (protocol === "v2") prepareReceiptCandidate({
+    const candidate = protocol === "v2" ? prepareReceiptCandidate({
       admissionID: admission.id, sessionID, roomID: batch.roomId, membershipID: currentEntry.membershipID,
       receiverOwnerID: currentEntry.receiverOwnerID, destination: receiptDestination(""),
       items: admission.items, prompt: admission.prompt, capped: admission.capped,
-    });
+    }) : undefined;
     const result = entry.protocol === "v2"
       ? await sendQueue(targetTransport, sessionID, admission.prompt, admission.id, "steer")
       : await sendAsyncNotification(targetTransport, sessionID, admission.prompt);
@@ -210,6 +214,7 @@ export function createNotifier(deps: {
       }
       return { url, status: result === "unreachable" ? 0 : 400 };
     }
+    markReceiptDelivered(candidate);
     markPendingAdmissionAdmitted(sessionID, batch.roomId, admission.id);
     forgetNotificationWait(admission.id);
     if (admission.maxTs > 0) await deps.bumpQueued(batch.roomId, sessionID, admission.maxTs);

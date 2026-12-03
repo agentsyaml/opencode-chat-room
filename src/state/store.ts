@@ -5,7 +5,7 @@ import { Buffer } from "node:buffer";
 import path from "node:path";
 import os from "node:os";
 import RoomService, { type Message, type Room } from "../rooms/room-service.ts";
-import { acknowledgeQueued as sqliteAcknowledgeQueued, acknowledgeRead as sqliteAcknowledgeRead, answerQuestion as sqliteAnswerQuestion, appendRoomMessage as sqliteAppendRoomMessage, sendReply as sqliteSendReply, readHistoryPage, readMessage as sqliteReadMessage, readOpenQuestionRefs as sqliteReadOpenQuestionRefs, MAX_OPEN_QUESTION_REFS, readInboxPage as sqliteInboxPage, readMessageReceipts, readQuestionExcerpt as sqliteQuestionExcerpt, readQuestions as sqliteReadQuestions, countOpenQuestions as sqliteCountOpenQuestions, readSqliteRoomSummaries, readSqliteState, readUnreadPage, recallMessage as sqliteRecallMessage, revealMessageContent as sqliteRevealMessageContent, isMessageRecalled, recalledMessageIDs as sqliteRecalledMessageIDs, writeMessageReceipts, writePresenceState, writeSqliteState, type HistoryMessage, type JoinRequest, listJoinRequests as sqliteListJoinRequests, readJoinRequest as sqliteReadJoinRequest, type RecallMessageResult, type RevealMessageResult, type RoomSummary } from "./sqlite-state.ts";
+import { acknowledgeQueued as sqliteAcknowledgeQueued, acknowledgeRead as sqliteAcknowledgeRead, answerQuestion as sqliteAnswerQuestion, appendRoomMessage as sqliteAppendRoomMessage, sendReply as sqliteSendReply, readHistoryPage, readMessage as sqliteReadMessage, readOpenQuestionRefs as sqliteReadOpenQuestionRefs, MAX_OPEN_QUESTION_REFS, readInboxPage as sqliteInboxPage, readMessageReceipts, readQuestionExcerpt as sqliteQuestionExcerpt, readQuestions as sqliteReadQuestions, countOpenQuestions as sqliteCountOpenQuestions, readSqliteRoomSummaries, readSqliteState, readUnreadPage, recallMessage as sqliteRecallMessage, revealMessageContent as sqliteRevealMessageContent, isMessageRecalled, recalledMessageIDs as sqliteRecalledMessageIDs, writeMessageDeliveries, writeMessageReceipts, writePresenceState, writeSqliteState, type HistoryMessage, type JoinRequest, listJoinRequests as sqliteListJoinRequests, readJoinRequest as sqliteReadJoinRequest, type RecallMessageResult, type RevealMessageResult, type RoomSummary } from "./sqlite-state.ts";
 export type { JoinRequest, RecallMessageResult, RevealMessageResult } from "./sqlite-state.ts";
 
 export function statePath(): string {
@@ -45,11 +45,11 @@ export async function readOpenQuestionRefs(roomID: string, limit = MAX_OPEN_QUES
 export async function readQuestions(roomID: string): Promise<Message[]> { return sqliteReadQuestions(databasePath(), roomID); }
 export async function countOpenQuestions(roomID: string): Promise<number> { return sqliteCountOpenQuestions(databasePath(), roomID); }
 export function acknowledgeRead(roomID: string, sessionID: string, ts: number) { return sqliteAcknowledgeRead(databasePath(), roomID, sessionID, ts); }
-export function acknowledgeQueued(roomID: string, sessionID: string, ts: number) { return sqliteAcknowledgeQueued(databasePath(), roomID, sessionID, ts); }
+export function acknowledgeQueued(roomID: string, sessionID: string, ts: number, membershipID?: string) { return sqliteAcknowledgeQueued(databasePath(), roomID, sessionID, ts, membershipID); }
 export async function answerQuestion(roomID: string, questionID: string, sessionID: string, text: string) { return sqliteAnswerQuestion(databasePath(), roomID, questionID, sessionID, text); }
 export async function sendReply(roomID: string, targetID: string, sessionID: string, text: string, clientMessageID?: string) { return sqliteSendReply(databasePath(), roomID, targetID, sessionID, text, clientMessageID); }
 export function appendRoomMessage(roomID: string, sessionID: string, text: string, isQuestion: boolean, clientMessageID?: string) { return sqliteAppendRoomMessage(databasePath(), roomID, sessionID, text, isQuestion, clientMessageID); }
-export async function readQuestionExcerpt(roomID: string, questionID: string) { return sqliteQuestionExcerpt(databasePath(), roomID, questionID); }
+export async function readQuestionExcerpt(roomID: string, questionID: string, answerID: string) { return sqliteQuestionExcerpt(databasePath(), roomID, questionID, answerID); }
 export function readJoinRequest(roomID: string, sessionID: string): Promise<JoinRequest | undefined> { return sqliteReadJoinRequest(databasePath(), roomID, sessionID); }
 export function listJoinRequests(roomID: string, agentOnly = false): Promise<JoinRequest[]> { return sqliteListJoinRequests(databasePath(), roomID, agentOnly); }
 
@@ -84,13 +84,19 @@ export async function readReceipts(roomID: string, messageIDs?: string[]): Promi
 export type WorkState = "working" | "idle" | "waiting" | "unknown";
 export type ReceiptEvidence = "displayed" | "tool" | "context";
 export type MessageReceiptReader = { sessionID: string; name: string; readAt: number; evidence: ReceiptEvidence };
-export type MessageReceipt = { messageID: string; readers: MessageReceiptReader[] };
+export type MessageDelivery = { sessionID: string; name: string; deliveredAt: number };
+export type MessageReceipt = { messageID: string; readers: MessageReceiptReader[]; deliveredTo?: MessageDelivery[] };
 export type PresenceReport = { sessionID: string; state: WorkState };
 export type ReceiptIdentity = { membershipID: string; receiverOwnerID?: string };
+export type DeliveryIdentity = { membershipID: string; receiverOwnerID: string };
 export type ReceiptWriteResult = { status: "ok"; acceptedIDs: string[]; readThroughTs?: number } | { status: "membership" | "messageIDs"; acceptedIDs: [] };
 
 export function recordMessageReceipts(roomID: string, sessionID: string, messageIDs: string[], evidence: ReceiptEvidence, identity: ReceiptIdentity): Promise<ReceiptWriteResult> {
   return writeMessageReceipts(databasePath(), roomID, sessionID, messageIDs, evidence, identity, Date.now());
+}
+
+export function recordMessageDeliveries(roomID: string, sessionID: string, messageIDs: string[], identity: DeliveryIdentity): Promise<ReceiptWriteResult> {
+  return writeMessageDeliveries(databasePath(), roomID, sessionID, messageIDs, identity, Date.now());
 }
 
 export function acknowledgeReadWithReceipts(roomID: string, sessionID: string, readThroughTs: number, messageIDs: string[], evidence: ReceiptEvidence, identity: ReceiptIdentity): Promise<ReceiptWriteResult> {

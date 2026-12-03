@@ -522,7 +522,8 @@ export async function channelRoutes(
 
     const message = await readForwardableMessage(roomId, messageId, sessionID);
     if (!message) return json({ error: "message not found" }, 404);
-    if (runtime.host.targetStatus(target.platform, target.account) !== "ready") {
+    if (!forwardTargets(runtime, roomId).some((candidate) =>
+      candidate.platform === target.platform && candidate.account === target.account && candidate.room === target.room)) {
       return json({ error: "forward target is unavailable" }, 409);
     }
 

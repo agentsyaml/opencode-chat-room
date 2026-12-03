@@ -42,11 +42,14 @@ export async function answerQuestion(file: string, roomID: string, questionID: s
     const tail = db.query("SELECT created_at FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 1").get(roomID) as { created_at: number } | null;
     const answer: Message = { id: randomUUID(), roomId: roomID, senderId: member.kind === "direct" ? sessionID : member.name, senderSessionID: sessionID, text, createdAt: Math.max(Date.now(), (tail?.created_at ?? 0) + 1), answerToMessageID: questionID };
     db.query("INSERT INTO messages(id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to) VALUES(?,?,?,?,?,?,0,?)").run(answer.id, roomID, answer.senderId, sessionID, text, answer.createdAt, questionID);
-    const update = db.query("UPDATE messages SET answered_by=? WHERE room_id=? AND id=? AND is_question=1 AND answered_by IS NULL").run(answer.id, roomID, questionID);
-    if (update.changes !== 1) throw new Error("question answer race");
+    if (markQuestionAnswered(db, roomID, questionID, answer.id) !== 1) throw new Error("question answer race");
     noteMessageInsert(db, roomID);
     return { status: "ok", answer };
   });
+}
+
+function markQuestionAnswered(db: StateDatabase, roomID: string, questionID: string, answerID: string): number {
+  return db.query("UPDATE messages SET answered_by=? WHERE room_id=? AND id=? AND is_question=1 AND answered_by IS NULL").run(answerID, roomID, questionID).changes;
 }
 
 export async function appendRoomMessage(file: string, roomID: string, sessionID: string, text: string, isQuestion: boolean, clientMessageID?: string): Promise<{ status: "ok"; message: Message; duplicate?: true } | { status: "missing" | "member" }> {
@@ -72,7 +75,9 @@ export async function appendRoomMessage(file: string, roomID: string, sessionID:
   });
 }
 
-export async function sendReply(file: string, roomID: string, targetID: string, sessionID: string, text: string, clientMessageID?: string): Promise<{ status: "ok"; message: Message; duplicate?: true } | { status: "missing" | "member" | "target" | "recalled" | "question" }> {
+// The first reply to an open question becomes its answer, exactly like the
+// explicit endpoint; later replies only quote and keep that first pointer.
+export async function sendReply(file: string, roomID: string, targetID: string, sessionID: string, text: string, clientMessageID?: string): Promise<{ status: "ok"; message: Message; duplicate?: true } | { status: "missing" | "member" | "target" | "recalled" }> {
   const db = await openStateDatabase(file);
   return immediate(db, () => {
     if (!db.query("SELECT 1 FROM rooms WHERE id=?").get(roomID)) return { status: "missing" };
@@ -82,13 +87,13 @@ export async function sendReply(file: string, roomID: string, targetID: string, 
       const existing = db.query("SELECT id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,answered_by FROM messages WHERE room_id=? AND client_msg_id=? AND sender_session_id=?").get(roomID, clientMessageID, sessionID);
       if (existing) return { status: "ok", message: rowMessage(existing as Record<string, string | number | null>), duplicate: true };
     }
-    const target = db.query("SELECT is_question,recalled_at FROM messages WHERE room_id=? AND id=?").get(roomID, targetID) as { is_question: number; recalled_at: number | null } | null;
+    const target = db.query("SELECT is_question,answered_by,recalled_at FROM messages WHERE room_id=? AND id=?").get(roomID, targetID) as { is_question: number; answered_by: string | null; recalled_at: number | null } | null;
     if (!target) return { status: "target" };
     if (target.recalled_at !== null) return { status: "recalled" };
-    if (target.is_question) return { status: "question" };
     const tail = db.query("SELECT created_at FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 1").get(roomID) as { created_at: number } | null;
     const message: Message = { id: randomUUID(), roomId: roomID, senderId: member.kind === "direct" ? sessionID : member.name, senderSessionID: sessionID, text, createdAt: Math.max(Date.now(), (tail?.created_at ?? 0) + 1), answerToMessageID: targetID };
     db.query("INSERT INTO messages(id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,client_msg_id) VALUES(?,?,?,?,?,?,0,?,?)").run(message.id, roomID, message.senderId, sessionID, text, message.createdAt, targetID, clientMessageID ?? null);
+    if (target.is_question && target.answered_by === null) markQuestionAnswered(db, roomID, targetID, message.id);
     noteMessageInsert(db, roomID);
     return { status: "ok", message };
   });
@@ -201,9 +206,11 @@ function questionExcerpt(text: string): string {
   return chars.length <= 200 ? text : `${chars.slice(0, 100).join("")}…${chars.slice(-100).join("")}`;
 }
 
-export async function readQuestionExcerpt(file: string, roomID: string, questionID: string): Promise<string | undefined> {
+// Only the winning answer (panel or first reply) carries the excerpt; later
+// quotes keep answer_to but leave answered_by on that first answer.
+export async function readQuestionExcerpt(file: string, roomID: string, questionID: string, answerID: string): Promise<string | undefined> {
   const db = await openStateDatabase(file);
-  const row = db.query("SELECT text FROM messages WHERE room_id=? AND id=? AND is_question=1 AND recalled_at IS NULL").get(roomID, questionID) as { text: string } | null;
+  const row = db.query("SELECT text FROM messages WHERE room_id=? AND id=? AND is_question=1 AND answered_by=? AND recalled_at IS NULL").get(roomID, questionID, answerID) as { text: string } | null;
   return row ? questionExcerpt(row.text) : undefined;
 }
 
@@ -223,9 +230,9 @@ export async function readInboxPage(file: string, sessionID: string, roomFilter:
   const db = await openStateDatabase(file);
   return db.transaction(() => {
   const take = Math.min(200, Math.max(1, limit));
-  const members = db.query("SELECT room_id,last_queued_ts FROM registry WHERE session_id=? AND (? IS NULL OR room_id=?)").all(sessionID, roomFilter, roomFilter) as Array<{ room_id: string; last_queued_ts: number | null }>;
+  const members = db.query("SELECT room_id,last_queued_ts,membership_id FROM registry WHERE session_id=? AND (? IS NULL OR room_id=?)").all(sessionID, roomFilter, roomFilter) as Array<{ room_id: string; last_queued_ts: number | null; membership_id: string | null }>;
   const rows = db.query(`SELECT m.id,m.room_id,m.sender_id,m.sender_session_id,m.text,m.created_at,m.is_question,m.answer_to,m.answered_by,m.client_msg_id,r.name AS room_name,r.kind AS room_kind,q.text AS answer_question_text
-    FROM messages m JOIN registry g ON g.room_id=m.room_id JOIN rooms r ON r.id=m.room_id LEFT JOIN messages q ON q.room_id=m.room_id AND q.id=m.answer_to AND q.is_question=1 AND q.recalled_at IS NULL
+    FROM messages m JOIN registry g ON g.room_id=m.room_id JOIN rooms r ON r.id=m.room_id LEFT JOIN messages q ON q.room_id=m.room_id AND q.id=m.answer_to AND q.is_question=1 AND q.answered_by=m.id AND q.recalled_at IS NULL
     WHERE g.session_id=? AND (? IS NULL OR m.room_id=?) AND m.recalled_at IS NULL AND
     m.created_at > coalesce(?,CASE WHEN ? THEN max(coalesce(g.last_read_ts,0),coalesce(g.last_queued_ts,0)) ELSE coalesce(g.last_read_ts,0) END) AND
     (?=0 OR (m.sender_session_id IS NOT NULL AND m.sender_session_id!=?) OR (m.sender_session_id IS NULL AND m.sender_id!=g.name))
@@ -245,7 +252,8 @@ export async function readInboxPage(file: string, sessionID: string, roomFilter:
     const versionRows = db.query("SELECT coalesce(v.version,0) AS version FROM registry g LEFT JOIN room_recall_versions v ON v.room_id=g.room_id WHERE g.session_id=? AND (? IS NULL OR g.room_id=?)")
       .all(sessionID, roomFilter, roomFilter) as Array<{ version: number }>;
     const version = roomFilter ? Number(versionRows[0]?.version ?? 0) : versionRows.reduce((max, row) => Math.max(max, Number(row.version)), 0);
-    return { member: members.length > 0, items, queuedTs, hasMore, recallVersion: version };
+    const membershipID = roomFilter ? members[0]?.membership_id : undefined;
+    return { member: members.length > 0, items, queuedTs, hasMore, recallVersion: version, ...(membershipID ? { membershipID } : {}) };
   }).deferred();
 }
 

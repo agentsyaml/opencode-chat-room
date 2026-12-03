@@ -20,6 +20,13 @@ function chatVersionTag(here: string): Promise<string> {
     .catch(() => ""));
 }
 
+// A snapshot build appends `-snapshot` plus a commit hash. The badge shows
+// `v0.8.6-snap`; asset URLs, the worker cache, and the badge tooltip keep the
+// full identifier.
+export function chatVersionLabel(version: string): string {
+  return version.replace(/-snapshot(?:\.[^-]+)?$/i, "-snap");
+}
+
 export async function pageRoutes(
   req: Request,
   url: URL,
@@ -40,7 +47,8 @@ export async function pageRoutes(
       return json({ error: "chat page not found" }, 404);
     }
     const version = await chatVersionTag(here);
-    return new Response(html.replaceAll("{{version}}", version)
+    return new Response(html.replaceAll("{{versionLabel}}", chatVersionLabel(version))
+        .replaceAll("{{version}}", version)
         .replaceAll("{{channeld}}", channeld ? "on" : "off")
         .replaceAll("{{integrationsAdmin}}", process.env.CHATROOM_ALLOW_ADMIN === "true" ? "true" : "false"), {
       headers: {

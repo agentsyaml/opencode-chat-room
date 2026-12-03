@@ -17,7 +17,7 @@ import type { QueueTransport } from "../center/queue-transport.ts";
 import { pollOwnedSessions } from "./v2-receiver.ts";
 import { pollKnownSessions } from "../../plugin.ts";
 import { locallyOwnedSessions, reportAgentPresence } from "../agent/agent-presence.ts";
-import { flushReceiptCandidates, receiptDestination } from "../agent/agent-receipts.ts";
+import { flushReceiptCandidates, flushReceiptDeliveries, receiptDestination } from "../agent/agent-receipts.ts";
 import { startServer } from "../platform/http-server.ts";
 
 type WatchRecord = { phase: "starting" | "running"; token: string; nonce: string; instanceID: string; pid: number; port?: number; createdAt?: number };
@@ -122,6 +122,7 @@ export type WatchSweepDeps = {
   discover(): Promise<Host | undefined>;
   owner(host: Host): Promise<string | undefined>;
   flush?(ownerID: string): Promise<void>;
+  deliver?(ownerID: string): Promise<void>;
   memberships(ownerID: string): Promise<Set<string>>;
   presence?(ids: ReadonlySet<string>, host: Host, ownerID: string): Promise<void>;
   poll(ids: ReadonlySet<string>, host: Host, ownerID: string): Promise<void>;
@@ -131,6 +132,7 @@ export async function watcherSweep(deps: WatchSweepDeps = defaultSweepDeps()): P
   if (!host) return false;
   const ownerID = await deps.owner(host).catch(() => undefined);
   if (!ownerID) return false;
+  void deps.deliver?.(ownerID).catch(() => {});
   const ids = await deps.memberships(ownerID).catch(() => undefined);
   if (!ids) return true;
   await deps.presence?.(ids, host, ownerID).catch(() => {});
@@ -149,6 +151,8 @@ function defaultSweepDeps(): WatchSweepDeps {
     discover: discoverCompatibleRegisteredHost,
     owner: (host) => receiverOwnerID(host.origin),
     flush: (ownerID) => flushReceiptCandidates({ destination: receiptDestination(center.center), receiverOwnerID: ownerID,
+      ...(center.center ? { center: center.center, token: center.token } : {}) }),
+    deliver: (ownerID) => flushReceiptDeliveries({ destination: receiptDestination(center.center), receiverOwnerID: ownerID,
       ...(center.center ? { center: center.center, token: center.token } : {}) }),
     memberships: async (ownerID) => {
       if (center.center) {

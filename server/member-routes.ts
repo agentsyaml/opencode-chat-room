@@ -1,5 +1,5 @@
 import { memberActivity, type WorkState } from "../src/state/member-state.ts";
-import { acknowledgeRead, acknowledgeReadWithReceipts, readReceipts, readState, recordMessageReceipts, reportPresence, type ReceiptEvidence, type ReceiptIdentity } from "../src/state/store.ts";
+import { acknowledgeRead, acknowledgeReadWithReceipts, readReceipts, readState, recordMessageDeliveries, recordMessageReceipts, reportPresence, type ReceiptEvidence, type ReceiptIdentity } from "../src/state/store.ts";
 import { isReceiverOwnerID } from "../src/state/receiver-owner.ts";
 import { clearPendingAdmission } from "../src/center/queue.ts";
 import { touchActive } from "./wake.ts";
@@ -79,6 +79,20 @@ export async function memberRoutes(req: Request, url: URL): Promise<Response | u
     if (result.status === "messageIDs") return json({ error: "message IDs do not belong to this room" }, 400);
     return json({ acceptedIDs: result.acceptedIDs });
   }
+  const deliveryRoute = url.pathname.match(/^\/rooms\/([^/]+)\/deliveries$/);
+  if (req.method === "POST" && deliveryRoute) {
+    const body: unknown = await req.json();
+    if (!object(body)) return json({ error: "JSON object body is required" }, 400);
+    const sessionID = body.sessionID, membershipID = body.membershipID, ownerID = body.receiverOwnerID, ids = body.messageIDs;
+    if (typeof sessionID !== "string" || !sessionID || sessionID.length > 128 ||
+      typeof membershipID !== "string" || !membershipID || membershipID.length > 128 ||
+      !Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some((id) => typeof id !== "string" || !id || id.length > 128) ||
+      !isReceiverOwnerID(ownerID)) return json({ error: "invalid message delivery" }, 400);
+    const result = await recordMessageDeliveries(decodeURIComponent(deliveryRoute[1]!), sessionID, ids as string[], { membershipID, receiverOwnerID: ownerID });
+    if (result.status === "membership") return json({ error: "membership generation mismatch" }, 409);
+    if (result.status === "messageIDs") return json({ error: "message IDs do not belong to this room" }, 400);
+    return json({ acceptedIDs: result.acceptedIDs });
+  }
   const match = url.pathname.match(/^\/rooms\/([^/]+)\/(members|receipts)$/);
   if (req.method === "GET" && match) {
     const roomID = decodeURIComponent(match[1]!);
@@ -97,7 +111,7 @@ export async function memberRoutes(req: Request, url: URL): Promise<Response | u
     if (ids && (!ids.length || ids.length > 500 || ids.some((id) => !id || id.length > 128))) return json({ error: "invalid message IDs" }, 400);
     const receipts = await readReceipts(roomID, ids);
     if (!receipts) return json({ error: "message IDs do not belong to this room" }, 400);
-    return json({ receipts: receipts.map((item) => ({ messageID: item.messageID, readers: item.readers.map((reader) => ({ ...reader, currentMember: Boolean(registry[reader.sessionID]) })) })), semantics: "per-message" });
+    return json({ receipts: receipts.map((item) => ({ messageID: item.messageID, readers: item.readers.map((reader) => ({ ...reader, currentMember: Boolean(registry[reader.sessionID]) })), ...(item.deliveredTo?.length ? { deliveredTo: item.deliveredTo } : {}) })), semantics: "per-message" });
   }
   if (req.method !== "POST" || url.pathname !== "/presence") return undefined;
   const body: unknown = await req.json();

@@ -342,6 +342,7 @@ test("room owner can delete the room after a destructive confirmation", async ()
   try {
     await openCommand(context, "delete-room");
     await settle(context, "cannot be undone");
+    context.app.setDraft("unsent before delete");
     assert.equal(context.app.state.palette?.mode, "confirm");
     assert.match(context.captureCharFrame(), /Delete #general/);
     context.mockInput.pressEnter();
@@ -349,6 +350,8 @@ test("room owner can delete the room after a destructive confirmation", async ()
     assert.deepEqual(firstCall(context.api.calls, "deleteRoom").slice(1), ["r1", "s1"]);
     assert.equal(context.api.state.deleted, true);
     assert.equal(context.app.state.current, null);
+    assert.equal(context.app.state.draft, "");
+    assert.equal(context.app.state.focus, "rooms");
   } finally {
     await teardown(context);
   }

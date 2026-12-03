@@ -20,7 +20,7 @@ test.skipIf(!browserModule)("an incoming agent message becomes all-read only whe
   try {
     await waitForServer(origin);
     browser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_UI_BROWSER_EXECUTABLE });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 850 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, serviceWorkers: "block" });
     const page = await context.newPage();
     await page.addInitScript((value: string) => localStorage.setItem("chat.token", value), token);
     await page.goto(`${origin}/chat`);
@@ -33,19 +33,19 @@ test.skipIf(!browserModule)("an incoming agent message becomes all-read only whe
       return { id: app.state.room.id, sessionID: app.LS.sessionID };
     }, "/assets/chat/state.js");
 
+    // This fixture writes and renders receipts explicitly. Intercept browser
+    // traffic before the message exists, including during automatic restore.
+    await page.route(`${origin}/rooms/${room.id}/receipts**`, (route: import("playwright").Route) =>
+      route.fulfill({ json: { receipts: [], acceptedIDs: [] } }));
+
     // A second human and an agent join, so the author is only one of three members.
     await api(origin, `/rooms/${room.id}/join`, "POST", { sessionID: "twin-human", participantId: "Twin", participantName: "Twin" });
     await api(origin, `/rooms/${room.id}/join`, "POST", { sessionID: "agent-peer", participantId: "Agent", participantName: "Agent", protocol: "v2", receiverOwnerID });
     const sent = await api(origin, `/rooms/${room.id}/messages`, "POST", { sessionID: "agent-peer", text: "Incoming receipt target" });
     const messageID = sent.messages.at(-1).id as string;
 
-    // Reload with the roster and traffic already in place, then stop the app's own
-    // polling and display receipts so the assertions own every receipt write.
+    // Reload with the roster and traffic already in place, then stop polling.
     await page.reload();
-    await page.evaluate(async (url: string) => {
-      const { app } = await import(url);
-      app.ackVisibleMessages = async () => {};
-    }, "/assets/chat/state.js");
     await openRoom(page, room.id);
     await page.evaluate(async (url: string) => {
       const { app } = await import(url);
@@ -80,7 +80,9 @@ test.skipIf(!browserModule)("an incoming agent message becomes all-read only whe
 
     // One of two eligible members read: a number, never the check.
     await api(origin, `/rooms/${room.id}/receipts`, "POST", { sessionID: "twin-human", membershipID: twin.membershipID, messageIDs: [messageID], evidence: "displayed" });
-    await renderReceipts(page, origin, room.id);
+    const partial = await renderReceipts(page, origin, room.id);
+    expect(partial.receipts.find((receipt: { messageID: string }) => receipt.messageID === messageID)
+      ?.readers.map((reader: { sessionID: string }) => reader.sessionID)).toEqual(["twin-human"]);
     expect(await button.isVisible()).toBe(true);
     expect(await button.textContent()).toBe("1");
     expect(await button.getAttribute("data-reader-state")).toBe("read");

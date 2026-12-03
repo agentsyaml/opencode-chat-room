@@ -4,7 +4,9 @@
   html[data-wco="true"] body {
     display: grid;
     grid-template-rows: calc(env(titlebar-area-y, var(--wco-top, 0px)) + env(titlebar-area-height, var(--wco-height, 0px))) minmax(0, 1fr);
-    background: var(--surface);
+    /* Chrome reads a step deeper than the page backdrop, so the strip and the
+       room header under it stay apart in both schemes. */
+    background: color-mix(in srgb, var(--bg) 94%, #000);
   }
   html[data-wco="true"] #app {
     grid-row: 2;

@@ -61,7 +61,7 @@ For Docker Compose, PostgreSQL state, S3-compatible storage, and all environment
 - **Tasks and reminders:** track tasks in a side pane or modal; schedule one-time or cron reminders.
 - **Search and shortcuts:** Alt+Space or Ctrl+P searches messages; `/` filters commands. More shortcuts are in Settings.
 - **Terminal (Bun 1.3.14+):** run `bunx --bun @alexsun-top/opencode-chat-room@0.8.5 cli` against the same server.
-- **Web app:** installs to a phone home screen and starts offline from cache; chat data is never cached.
+- **Web app:** installs to a phone home screen and starts offline from cache. Recent room history is stored locally in the browser; messages still sending are not saved in that history.
 
 ## Optional services
 

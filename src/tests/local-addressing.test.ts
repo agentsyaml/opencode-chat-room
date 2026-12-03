@@ -57,6 +57,12 @@ test("local mode rejects replies, dedupe ids and addressing reads", async () => 
       .toBe("error: get_message requires central server mode (CHAT_ROOM_SERVER_URL)");
     expect(String(await room.execute({ action: "catch_up", roomId }, context)))
       .toBe("error: catch_up requires central server mode (CHAT_ROOM_SERVER_URL)");
+    expect(String(await room.execute({ action: "forward_targets", roomId }, context)))
+      .toBe("error: forward_targets requires central server mode (CHAT_ROOM_SERVER_URL)");
+    expect(String(await room.execute({
+      action: "forward", roomId, messageId: "m1",
+      target: { platform: "telegram", account: "ops", room: "chat" },
+    }, context))).toBe("error: forward requires central server mode (CHAT_ROOM_SERVER_URL)");
   } finally {
     await hooks.dispose?.();
   }

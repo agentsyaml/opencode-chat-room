@@ -19,7 +19,7 @@ export function initReminders(app: App) {
   const heading = $("#reminderDialogHeading"), panelHeading = $("#reminderHeading"), submit = $<HTMLButtonElement>("#btnSubmitReminder");
   const chatView = $("#chatView");
   app.setText($("#reminderTemplateHint"), "reminderTemplateHint", { time: "{time}", initiator: "{initiator}", room: "{room}" });
-  let reminders: Reminder[] = [], generation = 0, roomGeneration = 0, activeRoomId: string | undefined, editing: Reminder | null = null, createDraft: ReminderDraft | null = null, saving = false, saveToken = 0;
+  let reminders: Reminder[] = [], generation = 0, roomGeneration = 0, activeRoomId: string | undefined, editing: Reminder | null = null, createDraft: ReminderDraft | null = null, saving = false, saveToken = 0, baseline = "";
   let opener: HTMLElement | null = null, pendingReopen = false, restoreSurfaceFocus = true;
   const drafts = new Map<string, ReminderDraft>();
   const roomId = (): string | undefined => app.state.room?.id;
@@ -46,6 +46,7 @@ export function initReminders(app: App) {
     else { heading.dataset.i18n = "reminderCreate"; submit.dataset.i18n = "reminderCreate"; }
     if (reminder) restoreDraft(editDraft(reminder));
     formStatus("");
+    baseline = formState();
     if (!dialog.open) dialog.showModal();
     $("#reminderText").focus();
   }
@@ -100,6 +101,8 @@ export function initReminders(app: App) {
   function formDraft(): ReminderDraft {
     return { type: $<HTMLSelectElement>("#reminderType").value, at: $<HTMLInputElement>("#reminderAt").value, cron: $<HTMLInputElement>("#reminderCron").value, timezone: $<HTMLInputElement>("#reminderTimezone").value, text: $<HTMLTextAreaElement>("#reminderText").value };
   }
+  const formState = () => Array.from($<HTMLFormElement>("#reminderForm").querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea"))
+    .map((field) => field.value).join("\0");
   function restoreDraft(draft: ReminderDraft | null | undefined) {
     $<HTMLSelectElement>("#reminderType").value = draft?.type || "once"; $<HTMLInputElement>("#reminderAt").value = draft?.at || "";
     $<HTMLInputElement>("#reminderCron").value = draft?.cron || ""; $<HTMLInputElement>("#reminderTimezone").value = draft?.timezone || "";
@@ -223,6 +226,12 @@ export function initReminders(app: App) {
   newButton.addEventListener("click", () => openDialog());
   $("#btnCloseReminder").addEventListener("click", () => dialog.close());
   $("#btnCancelReminder").addEventListener("click", () => dialog.close());
+  // A backdrop click closes only an untouched editor; a draft, create or edit, and
+  // a save in flight stay open for the explicit Close/Cancel path.
+  closeOnBackdrop(dialog, () => {
+    if (saving || formState() !== baseline) return;
+    dialog.close();
+  });
   dialog.addEventListener("close", () => { editing = null; });
   trigger.addEventListener("click", () => { app.closePanels(); openSurface(); });
   $("#btnCloseReminders").addEventListener("click", () => closeSurface());
@@ -238,12 +247,6 @@ export function initReminders(app: App) {
     const target = opener;
     opener = null;
     if (focus && target?.isConnected) target.focus({ preventScroll: true });
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.altKey || !surface.open || !surface.classList.contains("is-pane")) return;
-    if (!surface.contains(document.activeElement)) return;
-    event.preventDefault();
-    closeSurface();
   });
   app.registerPanelSurface?.("reminders", { element: surface, close: (restore = false) => closeSurface(restore) });
   app.watchPanel?.("reminders", syncMode);

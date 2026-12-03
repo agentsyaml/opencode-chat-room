@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { AdapterProcess } from "../src/adapter.ts";
 import { parseConfig } from "../src/config.ts";
-import { ChannelHost } from "../src/host.ts";
+import { ChannelHost, type AdapterHandle } from "../src/host.ts";
 import { openState, type ChannelState } from "../src/state.ts";
 
 const roots: string[] = [];
@@ -89,6 +89,79 @@ describe("parallel adapter startup", () => {
       await host.stop();
       if (previousEmit === undefined) delete process.env.CHANNELD_MOCK_EMIT;
       else process.env.CHANNELD_MOCK_EMIT = previousEmit;
+    }
+  });
+
+  test("startup recovery keeps one delivery loop per account", async () => {
+    const root = tempDir();
+    const stateFile = path.join(root, "state.sqlite");
+    const config = parseConfig({
+      stateFile,
+      accounts: [{ id: "a", platform: "mock", adapter: { command: ["unused"] } }],
+      rules: [{
+        id: "relay",
+        version: 1,
+        from: { platform: "mock", account: "a", room: "in" },
+        transforms: [],
+        to: [{ platform: "mock", account: "a", room: "out" }],
+      }],
+    });
+
+    const seed = openState(stateFile);
+    for (let index = 0; index < 4; index += 1) {
+      seed.commitIngest({
+        schemaVersion: 1,
+        eventId: `evt-${index}`,
+        kind: "message.created",
+        source: { platform: "mock", accountId: "a", roomId: "in" },
+        actor: { platform: "mock", identityNamespace: "mock", nativeUserId: "u1" },
+        sourceDedupKey: `evt-${index}`,
+        receivedAt: new Date().toISOString(),
+        content: { text: `hello ${index}` },
+      });
+      const rule = config.rules[0]!;
+      const created = seed.enqueueDeliveries(`evt-${index}`, rule, rule.to, ["{}"])[0]!;
+      seed.markDelivery(created.deliveryId, "in_flight", { attemptCount: 1 });
+    }
+    seed.close();
+
+    let active = 0;
+    let peak = 0;
+    let native = 0;
+    const adapter: AdapterHandle = {
+      capabilities: { send: { idempotency: "persistent_delivery_key" } },
+      start: async () => {},
+      send: async (_deliveryId, _attemptId, _key, target) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await Bun.sleep(40);
+        active -= 1;
+        native += 1;
+        return {
+          state: "sent",
+          providerMessage: { endpoint: target, nativeMessageId: `native-${native}` },
+        };
+      },
+      stop: async () => {},
+    };
+    let state: ChannelState | undefined;
+    const host = new ChannelHost(config, {
+      stateFactory: (file) => {
+        state = openState(file);
+        return state;
+      },
+      deliveryIntervalMs: 10,
+      spawnAdapter: () => adapter,
+    });
+    try {
+      await host.start();
+      await waitFor(() => {
+        const deliveries = state!.listDeliveries();
+        return deliveries.length === 4 && deliveries.every((delivery) => delivery.state === "sent");
+      });
+      expect(peak).toBe(1);
+    } finally {
+      await host.stop();
     }
   });
 });

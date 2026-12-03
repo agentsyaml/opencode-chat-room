@@ -1,5 +1,6 @@
 import { presenceOwnerMatches, receiptOwnerMatches } from "./member-state.ts";
-import type { MessageReceipt, PresenceReport, ReceiptEvidence, ReceiptIdentity, ReceiptWriteResult, RegistryEntry } from "./store.ts";
+import { isRoomAdmin, type RoleEntry } from "./roles.ts";
+import type { DeliveryIdentity, MessageDelivery, MessageReceipt, PresenceReport, ReceiptEvidence, ReceiptIdentity, ReceiptWriteResult, RegistryEntry } from "./store.ts";
 import { type StateDatabase } from "./sqlite.ts";
 import { openStateDatabase } from "./sqlite-database.ts";
 import { immediate } from "./sqlite-transaction.ts";
@@ -46,6 +47,25 @@ export async function listJoinRequests(file: string, roomID: string, agentOnly =
   return rows.map((row) => mapJoinRequest(row, roomID));
 }
 
+export async function pendingJoinRequestRoomIDs(file: string, sessionID: string): Promise<string[]> {
+  const db = await openStateDatabase(file);
+  const rows = db.query(`SELECT r.id,r.owner_id,r.owner_membership_id,r.admin_names,r.admin_membership_ids,
+      g.name,g.protocol,g.host,g.receiver_owner_id AS receiverOwnerID,g.membership_id AS membershipID
+    FROM registry g JOIN rooms r ON r.id=g.room_id
+    WHERE g.session_id=? AND r.join_policy='approval'
+      AND EXISTS (SELECT 1 FROM room_join_requests p WHERE p.room_id=r.id)
+    ORDER BY r.id`).all(sessionID) as (RoleEntry & {
+    id: string; owner_id: string; owner_membership_id: string | null;
+    admin_names: string | null; admin_membership_ids: string | null;
+  })[];
+  return rows.filter((row) => isRoomAdmin({
+    ownerId: row.owner_id,
+    ownerMembershipID: row.owner_membership_id ?? undefined,
+    adminIds: row.admin_names ? JSON.parse(row.admin_names) as string[] : undefined,
+    adminMembershipIDs: row.admin_membership_ids ? JSON.parse(row.admin_membership_ids) as string[] : undefined,
+  }, row)).map((row) => row.id);
+}
+
 export function findJoinRequest(db: StateDatabase, roomID: string, sessionID: string): JoinRequest | undefined {
   const row = db.query(`SELECT ${JOIN_REQUEST_COLUMNS} FROM room_join_requests WHERE room_id=? AND session_id=?`).get(roomID, sessionID) as JoinRequestRow | null;
   return row ? mapJoinRequest(row, roomID) : undefined;
@@ -72,16 +92,21 @@ export async function readMessageReceipts(file: string, roomID: string, messageI
     if (requested && selected.length !== requested.length) return undefined;
     const ids = (requested ? selected : selected.reverse()).map((row) => row.id);
     const rows = ids.length ? db.query(`SELECT message_id,session_id,name,evidence,read_at FROM message_receipts WHERE room_id=? AND message_id IN (${ids.map(() => "?").join(",")}) ORDER BY read_at,session_id`).all(roomID, ...ids) as Array<Record<string, string | number>> : [];
+    const deliveries = ids.length ? db.query(`SELECT d.message_id,d.session_id,r.name,d.delivered_at FROM message_deliveries d JOIN registry r ON r.room_id=d.room_id AND r.session_id=d.session_id AND r.membership_id=d.membership_id AND r.receiver_owner_id=d.receiver_owner_id AND r.protocol='v2' WHERE d.room_id=? AND d.message_id IN (${ids.map(() => "?").join(",")}) ORDER BY d.delivered_at,d.session_id`).all(roomID, ...ids) as Array<Record<string, string | number>> : [];
     const grouped = new Map<string, MessageReceipt["readers"]>(ids.map((id) => [id, []]));
     for (const row of rows) grouped.get(String(row.message_id))?.push({ sessionID: String(row.session_id), name: String(row.name), evidence: String(row.evidence) as ReceiptEvidence, readAt: Number(row.read_at) });
-    return ids.map((messageID) => ({ messageID, readers: grouped.get(messageID)! }));
+    const delivered = new Map<string, MessageDelivery[]>(ids.map((id) => [id, []]));
+    for (const row of deliveries) delivered.get(String(row.message_id))?.push({ sessionID: String(row.session_id), name: String(row.name), deliveredAt: Number(row.delivered_at) });
+    return ids.map((messageID) => ({ messageID, readers: grouped.get(messageID)!, ...(delivered.get(messageID)!.length ? { deliveredTo: delivered.get(messageID) } : {}) }));
   }).deferred();
 }
 
-export async function acknowledgeQueued(file: string, roomID: string, sessionID: string, ts: number): Promise<number | null> {
+export async function acknowledgeQueued(file: string, roomID: string, sessionID: string, ts: number, membershipID?: string): Promise<number | null> {
   const db = await openStateDatabase(file);
   return immediate(db, () => {
-    if (!db.query("SELECT 1 FROM registry WHERE room_id=? AND session_id=?").get(roomID, sessionID)) return null;
+    const member = db.query("SELECT membership_id FROM registry WHERE room_id=? AND session_id=?")
+      .get(roomID, sessionID) as { membership_id: string | null } | null;
+    if (!member || (membershipID !== undefined && member.membership_id !== membershipID)) return null;
     const tail = db.query("SELECT created_at FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 1").get(roomID) as { created_at: number } | null;
     const capped = Math.min(ts, tail?.created_at ?? 0);
     db.query("UPDATE registry SET last_queued_ts=max(coalesce(last_queued_ts,0),?) WHERE room_id=? AND session_id=?").run(capped, roomID, sessionID);
@@ -125,6 +150,25 @@ export async function writeMessageReceipts(file: string, roomID: string, session
       read_at=max(message_receipts.read_at,excluded.read_at)`);
     for (const messageID of ids) insert.run(roomID, messageID, sessionID, String(member.name), evidence, readAt);
     return { status: "ok", acceptedIDs: ids, ...(actualReadThrough !== undefined ? { readThroughTs: actualReadThrough } : {}) };
+  });
+}
+
+export async function writeMessageDeliveries(file: string, roomID: string, sessionID: string, messageIDs: string[], identity: DeliveryIdentity, deliveredAt: number): Promise<ReceiptWriteResult> {
+  if (!messageIDs.length || messageIDs.length > 500 || messageIDs.some((id) => typeof id !== "string" || !id || id.length > 128)) return { status: "messageIDs", acceptedIDs: [] };
+  const ids = [...new Set(messageIDs)];
+  const db = await openStateDatabase(file);
+  return immediate(db, () => {
+    const member = db.query("SELECT membership_id,protocol,receiver_owner_id FROM registry WHERE room_id=? AND session_id=?").get(roomID, sessionID) as Record<string, string | null> | null;
+    if (!member || member.protocol !== "v2" || member.membership_id !== identity.membershipID || member.receiver_owner_id !== identity.receiverOwnerID) return { status: "membership", acceptedIDs: [] };
+    const found = db.query(`SELECT id,sender_session_id FROM messages WHERE room_id=? AND id IN (${ids.map(() => "?").join(",")})`).all(roomID, ...ids) as Array<{ id: string; sender_session_id: string | null }>;
+    if (found.length !== ids.length) return { status: "messageIDs", acceptedIDs: [] };
+    const own = new Set(found.filter((row) => row.sender_session_id === sessionID).map((row) => row.id));
+    const insert = db.query(`INSERT INTO message_deliveries(room_id,message_id,session_id,membership_id,receiver_owner_id,delivered_at) VALUES(?,?,?,?,?,?) ON CONFLICT(room_id,message_id,session_id) DO UPDATE SET
+      delivered_at=CASE WHEN message_deliveries.membership_id=excluded.membership_id AND message_deliveries.receiver_owner_id=excluded.receiver_owner_id THEN message_deliveries.delivered_at ELSE excluded.delivered_at END,
+      membership_id=excluded.membership_id,
+      receiver_owner_id=excluded.receiver_owner_id`);
+    for (const messageID of ids) if (!own.has(messageID)) insert.run(roomID, messageID, sessionID, identity.membershipID, identity.receiverOwnerID, deliveredAt);
+    return { status: "ok", acceptedIDs: ids };
   });
 }
 

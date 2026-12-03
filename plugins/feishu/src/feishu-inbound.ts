@@ -3,8 +3,10 @@ import type { IngestEvent, MessageRef } from "../../../packages/chat-room-channe
 export interface InboundOptions {
   accountId: string;
   appId: string;
-  /** Group chat ids explicitly allowed by the operator. */
+  /** Group chat ids explicitly allowed by the operator. Ignored in direct mode. */
   chats: ReadonlySet<string>;
+  /** Opt-in single direct chat and its only allowed sender; allowlisted groups still relay. */
+  dm?: { chatId: string; openId: string };
 }
 
 export interface ParsedInbound {
@@ -70,7 +72,18 @@ function messageText(messageType: string, raw: string, mentions: unknown): strin
       : parsed.content;
     return richText(post);
   }
+  if (messageType === "audio") return audioLabel(parsed);
   return undefined;
+}
+
+function audioSeconds(parsed: Record<string, unknown>): number | undefined {
+  const raw = Number(parsed.duration);
+  return Number.isFinite(raw) && raw > 0 ? Math.max(1, Math.round(raw / 1000)) : undefined;
+}
+
+function audioLabel(parsed: Record<string, unknown>): string {
+  const seconds = audioSeconds(parsed);
+  return seconds ? `voice message (${seconds}s)` : "voice message";
 }
 
 type ParsedAttachment = { kind: "image" | "file"; name: string; sourceId: string };
@@ -91,6 +104,11 @@ function messageAttachments(messageType: string, raw: string): ParsedAttachment[
   if (messageType === "file") {
     const key = stringValue(parsed.file_key);
     return key ? [{ kind: "file", name: stringValue(parsed.file_name) ?? "file", sourceId: key }] : [];
+  }
+  if (messageType === "audio") {
+    const key = stringValue(parsed.file_key);
+    const seconds = audioSeconds(parsed);
+    return key ? [{ kind: "file", name: `voice-${seconds ?? 0}s.opus`, sourceId: key }] : [];
   }
   if (messageType !== "post") return [];
   const post = isRecord(parsed.content)
@@ -120,7 +138,8 @@ function occurredAt(value: unknown): string | undefined {
 
 /**
  * Map one Feishu `im.message.receive_v1` payload to a Channel D ingest event.
- * Only allowlisted group text/post/image/file messages from human senders are relayed.
+ * Relays allowlisted group messages, or in direct mode one exact p2p chat and
+ * sender, from human senders only.
  */
 export function parseInboundEvent(payload: string, options: InboundOptions): ParsedInbound {
   let root: unknown;
@@ -140,22 +159,34 @@ export function parseInboundEvent(payload: string, options: InboundOptions): Par
   const sender = body && isRecord(body.sender) ? body.sender : undefined;
   if (!body || !message || !sender) return { ignored: "malformed message event" };
 
+  const dm = options.dm;
   const chatType = stringValue(message.chat_type);
-  if (chatType !== "group" && chatType !== "topic_group") return { ignored: "not a group message" };
+  const direct = chatType === "p2p";
+  if (!direct && chatType !== "group" && chatType !== "topic_group") {
+    return { ignored: "unsupported chat type" };
+  }
   const chatId = stringValue(message.chat_id);
   const messageId = stringValue(message.message_id);
   const messageType = stringValue(message.message_type);
   if (!chatId || !messageId || !messageType) return { ignored: "message identity is incomplete" };
-  if (!options.chats.has(chatId)) return { ignored: "chat is not in FEISHU_INBOUND_CHATS" };
+  if (direct) {
+    if (!dm) return { ignored: "direct messages are not configured" };
+    if (chatId !== dm.chatId) return { ignored: "chat is not the configured DM chat" };
+  } else if (!options.chats.has(chatId)) {
+    return { ignored: "chat is not in FEISHU_INBOUND_CHATS" };
+  }
 
   const senderType = stringValue(sender.sender_type);
   if (senderType !== "user") return { ignored: "bot or unknown sender" };
   const senderIds = isRecord(sender.sender_id) ? sender.sender_id : {};
   if (stringValue(senderIds.app_id)) return { ignored: "bot sender" };
-  const nativeUserId = stringValue(senderIds.open_id)
-    ?? stringValue(senderIds.user_id)
-    ?? stringValue(senderIds.union_id);
-  if (!nativeUserId) return { ignored: "sender identity is unavailable" };
+  const openId = stringValue(senderIds.open_id);
+  const nativeUserId = direct
+    ? (dm && openId === dm.openId ? openId : undefined)
+    : openId ?? stringValue(senderIds.user_id) ?? stringValue(senderIds.union_id);
+  if (!nativeUserId) {
+    return { ignored: direct ? "sender is not the configured DM user" : "sender identity is unavailable" };
+  }
 
   const rawContent = stringValue(message.content) ?? "";
   const text = messageText(messageType, rawContent, message.mentions);

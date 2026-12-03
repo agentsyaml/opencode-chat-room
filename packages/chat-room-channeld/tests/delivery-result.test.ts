@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { SendReceipt } from "../src/adapter.ts";
 import { parseConfig, type ChannelConfig } from "../src/config.ts";
 import { ChannelHost, type HostDeps, type SpawnAdapter, type SpawnAdapterContext } from "../src/host.ts";
@@ -329,6 +330,77 @@ describe("delivery results", () => {
       expect(calls).toBe(0);
     } finally {
       await host.stop();
+    }
+  });
+
+  test("a sent-commit DB failure does not replay the provider and stays unknown after restart", async () => {
+    const root = tempDir();
+    const stateFile = path.join(root, "state.sqlite");
+    const config = relayConfig(stateFile, ["a", "b"], [{ account: "b", room: "out" }]);
+    let sends = 0;
+    const spawn: SpawnAdapter = () => ({
+      start: async () => {},
+      send: async (_deliveryId, _attemptId, _key, target) => {
+        sends += 1;
+        return {
+          state: "sent",
+          providerMessage: { endpoint: target, nativeMessageId: "native-once" },
+        };
+      },
+      stop: async () => {},
+    });
+    let state: ChannelState | undefined;
+    const host = new ChannelHost(config, {
+      stateFactory: (file) => {
+        state = openState(file);
+        return state;
+      },
+      deliveryIntervalMs: 10,
+      spawnAdapter: spawn,
+    });
+    try {
+      await host.start();
+      const trigger = new DatabaseSync(stateFile);
+      trigger.exec(
+        "CREATE TRIGGER fail_echo BEFORE INSERT ON channel_echoes BEGIN SELECT RAISE(ABORT, 'echo failure'); END;",
+      );
+      trigger.close();
+
+      await host.ingest(messageEvent("result-db-failure"));
+      await waitFor(() => sends === 1 && state!.listDeliveries()[0]?.state === "in_flight");
+      await Bun.sleep(100);
+      const delivery = state!.listDeliveries()[0]!;
+      expect(sends).toBe(1);
+      expect(delivery.state).toBe("in_flight");
+      expect(state!.listReceipts(delivery.deliveryId)).toHaveLength(0);
+      expect(state!.findEcho("mock/b/out", "native-once")).toBeUndefined();
+    } finally {
+      await host.stop();
+    }
+
+    let restarted: ChannelState | undefined;
+    const next = new ChannelHost(config, {
+      stateFactory: (file) => {
+        restarted = openState(file);
+        return restarted;
+      },
+      deliveryIntervalMs: 10,
+      spawnAdapter: () => ({
+        start: async () => {},
+        send: async () => {
+          sends += 1;
+          return { state: "sent" };
+        },
+        stop: async () => {},
+      }),
+    });
+    try {
+      await next.start();
+      await Bun.sleep(100);
+      expect(restarted!.listDeliveries()[0]?.state).toBe("unknown");
+      expect(sends).toBe(1);
+    } finally {
+      await next.stop();
     }
   });
 });

@@ -1,6 +1,7 @@
 // One shared confirmation dialog replaces the browser's native confirmation
 // window, so a destructive action stays inside the page.
 import type { App } from "./app-types.js";
+import { closeOnBackdrop } from "./panels.js";
 
 export function initConfirmDialog(app: App) {
   const dialog = app.$<HTMLDialogElement>("#confirmDialog"), message = app.$("#confirmMessage");
@@ -22,6 +23,8 @@ export function initConfirmDialog(app: App) {
 
   accept.addEventListener("click", () => close(true));
   cancel.addEventListener("click", () => close(false));
+  // The backdrop is a cancel path; it must never accept the pending action.
+  closeOnBackdrop(dialog, () => close(false));
   dialog.addEventListener("cancel", (event: Event) => { event.preventDefault(); close(false); });
   dialog.addEventListener("close", () => {
     // A close from outside the buttons still settles the promise; a re-open in the

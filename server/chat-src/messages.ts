@@ -80,12 +80,11 @@ export function initMessages(app: App): void {
     if (!item || app.state.retryingFailedIds.has(failedId)) return;
     app.state.retryingFailedIds.add(failedId); app.renderFailedMessages?.();
     try {
-      const questionTarget = item.replyTarget?.isQuestion, entry = app.state.rooms.get(roomId);
-      const updated: Room | undefined = questionTarget ? (await app.answerQuestionFromReply(roomId, item.replyToMessageID ?? "", item.text), entry?.room)
-        : await app.api(`/rooms/${encodeURIComponent(roomId)}/messages`, { method: "POST", body: JSON.stringify({ sessionID: LS.sessionID, text: item.text, isQuestion: Boolean(item.isQuestion), ...(item.clientMessageID ? { clientMessageID: item.clientMessageID } : {}), ...(item.replyToMessageID ? { replyToMessageID: item.replyToMessageID } : {}) }) }) as Room;
+      const entry = app.state.rooms.get(roomId);
+      const updated = await app.api(`/rooms/${encodeURIComponent(roomId)}/messages`, { method: "POST", body: JSON.stringify({ sessionID: LS.sessionID, text: item.text, isQuestion: Boolean(item.isQuestion), ...(item.clientMessageID ? { clientMessageID: item.clientMessageID } : {}), ...(item.replyToMessageID ? { replyToMessageID: item.replyToMessageID } : {}) }) }) as Room;
       app.completeAttachmentsFromText?.(roomId, item.text);
       if (entry) {
-        if (!questionTarget && updated) entry.room = mergeRoom(entry.room, updated);
+        if (updated) entry.room = mergeRoom(entry.room, updated);
         const latest = entry.room.messages.at(-1);
         if (latest && latest.createdAt >= entry.previewAt) setRoomPreview(entry, latest);
       }
@@ -122,12 +121,34 @@ export function initMessages(app: App): void {
     app.updateJump();
     void app.markActiveRoomRead(true);
   };
+  // Resizing or zooming rescales the thread under the pointer, so intermediate scroll
+  // positions would flicker the button. Stay hidden while the settle timer is armed,
+  // judge the final position when it fires, then fade in only if the reader is away.
+  const JUMP_SETTLE_MS = 2000;
+  let jumpHoldTimer = 0;
   app.updateJump = () => {
     const thread = $("#thread")!;
+    const button = $("#btnJump")!;
+    // The armed timer is the hold, so even a delayed callback cannot reveal it early.
+    if (jumpHoldTimer) { button.hidden = true; return; }
     // Match the distance that already counts as read, so unread never hides the button.
-    const away = thread.scrollHeight - thread.scrollTop - thread.clientHeight > 80;
-    $("#btnJump")!.hidden = !away;
+    button.hidden = thread.scrollHeight - thread.scrollTop - thread.clientHeight <= 80;
+    if (button.hidden) button.classList.remove("is-settling");
   };
+  const holdJumpWhileResizing = () => {
+    const button = $("#btnJump")!;
+    button.classList.remove("is-settling");
+    button.hidden = true;
+    clearTimeout(jumpHoldTimer);
+    jumpHoldTimer = window.setTimeout(() => {
+      jumpHoldTimer = 0;
+      app.updateJump();
+      if (!button.hidden) button.classList.add("is-settling");
+    }, JUMP_SETTLE_MS);
+  };
+  window.addEventListener("resize", holdJumpWhileResizing);
+  // Pinch zoom changes the visual viewport without a layout resize.
+  window.visualViewport?.addEventListener("resize", holdJumpWhileResizing);
   app.updateBadge = () => {
     const badge = $("#jumpBadge")!;
     badge.textContent = app.state.unread > 99 ? "99+" : String(app.state.unread);
@@ -410,9 +431,7 @@ export function initMessages(app: App): void {
     app.renderMessages(true);
     if (followedBottom) thread.scrollTop = thread.scrollHeight;
     try {
-      let updated: Room;
-      if (replyTarget?.isQuestion) { await app.answerQuestionFromReply(room.id, replyTarget.id, text); updated = app.state.rooms.get(room.id)?.room || room; }
-      else updated = await app.api(`/rooms/${encodeURIComponent(room.id)}/messages`, {
+      const updated = await app.api(`/rooms/${encodeURIComponent(room.id)}/messages`, {
         method: "POST", body: JSON.stringify({ sessionID: LS.sessionID, text, clientMessageID, ...(replyTarget ? { replyToMessageID: replyTarget.id } : {}) }),
       }) as Room;
       // A successful request proves the connection is usable, even if a stale
@@ -474,11 +493,7 @@ export function initMessages(app: App): void {
       const stored = (app.state.rooms.get(room.id)?.room ?? room).messages
         .some((item) => !item.pending && item.clientMessageID === clientMessageID);
       const unchanged = (app.state.draftRevision.get(room.id) || 0) === revision;
-      // Someone answered the question first; retrying the answer can never succeed,
-      // so keep the text as a draft instead of a failed message.
-      const staleReply = Boolean(replyTarget?.isQuestion) && (failure.status === 409 || failure.status === 404);
       if (stored) { /* delivered; nothing to retry */ }
-      else if (staleReply) app.saveDraft(room.id, text);
       else {
         const failures = app.state.failedMessages.get(room.id) || [];
         app.saveFailedMessages(room.id, [...failures, { id: createRandomId(), text, clientMessageID, ...(replyTarget ? { replyToMessageID: replyTarget.id, replyTarget } : {}) }]);
@@ -486,8 +501,7 @@ export function initMessages(app: App): void {
       }
       app.completeAttachments?.(room.id, message.ids);
       if (app.state.room?.id !== room.id) return false;
-      if (unchanged && !staleReply) app.clearDraft(room.id);
-      if (staleReply) input.draftValue = text;
+      if (unchanged) app.clearDraft(room.id);
       autoGrow(input);
       app.updateSendState?.();
       app.updateDraftCount?.();

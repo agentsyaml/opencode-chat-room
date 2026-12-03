@@ -1,5 +1,6 @@
 import type { App, Message, Room, RoomEntry, SearchHit } from "./app-types.js";
 import { icon } from "./icons.js";
+import { closeOnBackdrop } from "./panels.js";
 
 // Alt+Space or Ctrl+P opens one keyboard-first surface: message search plus common room commands.
 
@@ -379,12 +380,7 @@ export function initPalette(app: App) {
   input.addEventListener("compositionend", () => scheduleSearch());
   scopeButton.addEventListener("click", () => { toggleScope(); input.focus(); });
   app.$("#btnClosePalette")?.addEventListener("click", () => closePalette());
-  let dismissPress = false;
-  dialog.addEventListener("pointerdown", (event) => { dismissPress = event.target === dialog; });
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog && dismissPress) closePalette();
-    dismissPress = false;
-  });
+  closeOnBackdrop(dialog, () => closePalette());
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); closePalette(); });
   dialog.addEventListener("close", () => {
     clearTimeout(searchTimer);

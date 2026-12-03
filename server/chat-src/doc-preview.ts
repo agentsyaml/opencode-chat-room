@@ -4,6 +4,7 @@ import type { App, Resource } from "./app-types.js";
 import { formatBytes, renderMarkdown } from "./markdown.js";
 import { docPreviewFormat, OFFICE_KINDS, OFFICE_PREVIEW_LIMIT, TEXT_PREVIEW_LIMIT } from "./resource-format.js";
 import { createCopyButton, copyResourceText } from "./copy-action.js";
+import { closeOnBackdrop } from "./panels.js";
 
 type DocFormat = { kind: string; language: string; label: string };
 type DocPreviewTarget = { roomId: string; resource: Resource };
@@ -255,29 +256,37 @@ export function initDocPreview(app: App) {
   };
   if (typeof ResizeObserver === "function") new ResizeObserver(resizePptx).observe(body);
 
-  const renderPdf = (resource: Resource, data: Blob) => {
-    copyButton.hidden = true;
-    const pdf = data.type === "application/pdf" ? data : data.slice(0, data.size, "application/pdf");
-    objectUrl = URL.createObjectURL(pdf);
-    const frame = document.createElement("iframe");
-    frame.className = "doc-pdf-frame";
-    frame.title = resource.name;
-    frame.src = objectUrl;
-    frame.addEventListener("error", () => {
-      clearFrame();
-      body.textContent = "";
-      status.textContent = app.t("docPreviewFailed");
-      download.disabled = false;
+  // PDF and SVG bytes load through a blob URL; only an explicit element renders them.
+  const showBlob = (data: Blob, type: string, request: number, make: (url: string) => HTMLElement) => {
+    objectUrl = URL.createObjectURL(data.type === type ? data : data.slice(0, data.size, type));
+    const node = make(objectUrl);
+    node.addEventListener("error", () => {
+      if (request !== token) return; // a superseded blob must not clear the live preview
+      clearFrame(); body.textContent = "";
+      status.textContent = app.t("docPreviewFailed"); download.disabled = false;
     }, { once: true });
-    body.textContent = "";
-    body.append(frame);
-    dialog.classList.add("is-pdf");
-    languageLabel.textContent = "PDF";
-    languageLabel.hidden = false;
-    empty.hidden = true;
-    notice.hidden = true;
-    status.textContent = "";
-    download.disabled = false;
+    body.replaceChildren(node);
+  };
+
+  const renderPdf = (resource: Resource, data: Blob, request: number) => {
+    const frame = document.createElement("iframe");
+    frame.className = "doc-pdf-frame"; frame.title = resource.name;
+    copyButton.hidden = true;
+    showBlob(data, "application/pdf", request, (url) => { frame.src = url; return frame; });
+    dialog.classList.add("is-pdf"); languageLabel.textContent = "PDF"; languageLabel.hidden = false;
+    empty.hidden = true; notice.hidden = true;
+    status.textContent = ""; download.disabled = false;
+  };
+
+  // SVG decodes in an isolated image context: scripts do not run, external refs do not load.
+  const renderSvg = (resource: Resource, data: Blob, request: number) => {
+    const image = document.createElement("img");
+    image.className = "doc-svg-image"; image.alt = resource.name;
+    copyButton.hidden = true;
+    showBlob(data, "image/svg+xml", request, (url) => { image.src = url; return image; });
+    languageLabel.textContent = "SVG"; languageLabel.hidden = false;
+    empty.hidden = true; notice.hidden = true;
+    status.textContent = ""; download.disabled = false;
   };
 
   const open = async (roomId: string, resource: Resource, source: unknown) => {
@@ -322,7 +331,8 @@ export function initDocPreview(app: App) {
       if (request !== token) return;
       blob = data;
       if (format.kind !== "pdf" && data.size > limit) { showTooLarge(format); return; }
-      if (format.kind === "pdf") { renderPdf(resource, data); return; }
+      if (format.kind === "pdf") { renderPdf(resource, data, request); return; }
+      if (format.kind === "svg") { renderSvg(resource, data, request); return; }
       if (office) { await renderOfficeDocument(format.kind, data, request); return; }
       const text = await data.text();
       if (request !== token) return;
@@ -431,26 +441,22 @@ export function initDocPreview(app: App) {
   fullscreenButton?.addEventListener("click", () => setFullscreen(!fullscreen));
   download.addEventListener("click", downloadDocument);
   // A drag that starts in the document and ends on the backdrop produces a click
-  // whose target is the dialog; only a press and release on the backdrop closes.
-  let dismissPress = false;
-  dialog.addEventListener("pointerdown", (event) => { dismissPress = event.target === dialog; });
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog && dismissPress && !fullscreen && !dialog.classList.contains("is-pane")) close();
-    dismissPress = false;
-  });
+  // whose target is the dialog; closeOnBackdrop only honors a press and release
+  // on the backdrop, and the pane and full screen have no backdrop to hit.
+  closeOnBackdrop(dialog, () => { if (!fullscreen && !dialog.classList.contains("is-pane")) close(); });
   const escapePreview = (event: Event | null) => {
     const key = event && "key" in event && typeof event.key === "string" ? event.key : "";
     const altKey = Boolean(event && "altKey" in event && event.altKey);
     if (!event || altKey || key !== "Escape" || !dialog.open) return;
+    if (!fullscreen && dialog.classList.contains("is-pane")) return; // docked panes leave Esc to the page
     event.preventDefault();
     event.stopPropagation();
-    // The first Esc leaves full screen; the next one closes the preview.
     if (fullscreen) setFullscreen(false);
     else close();
   };
   document.addEventListener("keydown", (event) => {
     // Capture Escape while the preview is open: leaving full screen closes and
-    // reopens the dialog, and the reopened dialog must still obey the next Esc.
+    // reopens the dialog, and the reopened dialog must still apply its mode guard.
     escapePreview(event);
   }, true);
   dialog.addEventListener("cancel", escapePreview);

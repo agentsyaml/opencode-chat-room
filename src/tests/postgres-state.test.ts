@@ -304,6 +304,11 @@ async function stopChatServer(started: ReturnType<typeof startChatServer>): Prom
 
       second = startChatServer(stateDir, secondPort, token, operatorToken);
       await waitForServer(secondBase, token, second);
+      const approval = await api(base, token, "/rooms", "POST", { name: "__Test_pg_approval_badge", ownerId: "owner", sessionID: "owner", joinPolicy: "approval" }) as { id: string };
+      const request = await api(base, token, `/rooms/${approval.id}/join`, "POST", { sessionID: "applicant", participantId: "applicant", participantName: "applicant" });
+      expect(request).toMatchObject({ status: "pending" });
+      expect(await api(secondBase, token, "/rooms/pending-join-requests?sessionID=owner")).toEqual({ roomIDs: [approval.id] });
+      expect(await api(secondBase, token, "/rooms/pending-join-requests?sessionID=applicant")).toEqual({ roomIDs: [] });
       const secondRoom = await api(secondBase, token, "/rooms", "POST", { name: "second instance room", ownerId: "owner", sessionID: "owner" }) as { id: string };
       const secondSent = await api(secondBase, token, `/rooms/${encodeURIComponent(room.id)}/messages`, "POST", { sessionID: "owner", text: "from second instance" }) as { messages: Array<{ text: string }> };
       expect(secondSent.messages.at(-1)?.text).toBe("from second instance");
@@ -455,6 +460,11 @@ async function stopChatServer(started: ReturnType<typeof startChatServer>): Prom
       .run("reminder-1", roomID, "admin-session", "reminder text", "once", null, null, null, 0, now + 60_000, now, "owner");
     sourceDb.query("INSERT INTO system_operator_audit(id,room_id,actor,previous_owner,previous_owner_membership,target_name,target_membership,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
       .run("audit-1", roomID, "operator", "owner", null, "next owner", "next-membership", "Migration fixture", now);
+    const deliveredAt = now + 1, deliveredMessageID = sourceHistory.messages[0]!.id;
+    sourceDb.query("INSERT INTO registry(room_id,session_id,server_url,api_prefix,protocol,name,receiver_owner_id,membership_id) VALUES(?,?,?,?,?,?,?,?)")
+      .run(roomID, "delivery-session", "", "/api", "v2", "Delivery Reader", "delivery-owner", "delivery-generation");
+    sourceDb.query("INSERT INTO message_deliveries(room_id,message_id,session_id,membership_id,receiver_owner_id,delivered_at) VALUES(?,?,?,?,?,?)")
+      .run(roomID, deliveredMessageID, "delivery-session", "delivery-generation", "delivery-owner", deliveredAt);
     await closeStateDatabases();
     await dropSchema();
 
@@ -469,8 +479,10 @@ async function stopChatServer(started: ReturnType<typeof startChatServer>): Prom
     const rooms = await store.loadRooms();
     expect(rooms.map((room) => room.name)).toEqual(["legacy room"]);
     expect((await store.readHistory(roomID)).messages.map((message) => message.text)).toEqual(["old one", "old two", "old three"]);
-
+    const migratedDeliveries = await store.readReceipts(roomID, [deliveredMessageID]);
+    expect(migratedDeliveries?.[0]?.deliveredTo).toEqual([{ sessionID: "delivery-session", name: "Delivery Reader", deliveredAt }]);
     const db = await openStateDatabase(store.databasePath());
+    expect(Number((db.query("SELECT COUNT(*) AS count FROM message_deliveries").get() as { count: number }).count)).toBe(1);
     expect(Number((db.query("SELECT COUNT(*) AS count FROM admin_rooms").get() as { count: number }).count)).toBe(1);
     expect(Number((db.query("SELECT COUNT(*) AS count FROM room_reminders").get() as { count: number }).count)).toBe(1);
     expect(db.query("SELECT room_id, reason FROM system_operator_audit WHERE id=?").get("audit-1"))

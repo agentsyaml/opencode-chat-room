@@ -277,7 +277,7 @@ test.skipIf(!browserModule)("PageUp and PageDown scroll the thread while the com
       editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
     }, pasted);
     await page.waitForFunction((text: string) => (document.querySelector("#msgInput") as any).value === text, pasted);
-    expect(await page.locator("#msgInput b, #msgInput i, #msgInput u, #msgInput a, #msgInput font, #msgInput > div").count()).toBe(0);
+    expect(await foreignEditorNodes(page)).toBe(0);
     await page.locator("#msgInput").focus();
     await page.keyboard.press("End");
     await page.keyboard.press("Backspace");
@@ -328,7 +328,7 @@ test.skipIf(!browserModule)("PageUp and PageDown scroll the thread while the com
     await page.locator("#mentionPicker").waitFor({ state: "visible" });
     await page.locator(".mention-opt").first().click();
     expect(await page.evaluate(() => (document.querySelector("#msgInput") as any).value)).toBe(`<at>@all</at>${pasted}`);
-    expect(await page.evaluate(() => document.querySelectorAll("#msgInput div").length)).toBe(0);
+    expect(await foreignEditorNodes(page)).toBe(0);
 
     // A draft ending in a newline has a text node plus one <br>; the old
     // :has(> br:only-child) placeholder rule ignored the text and overlapped it.
@@ -355,6 +355,13 @@ test.skipIf(!browserModule)("PageUp and PageDown scroll the thread while the com
   }
 }, 60000);
 
+// Bare DIV blocks model pasted newlines; anything else is foreign markup.
+async function foreignEditorNodes(page: any): Promise<number> {
+  return page.evaluate(() => [...document.querySelectorAll("#msgInput *")].filter((node) =>
+    !(node.tagName === "BR" || node.classList.contains("editor-mention")
+      || node.hasAttribute("data-chat-auto-separator")
+      || (node.tagName === "DIV" && node.attributes.length === 0))).length);
+}
 async function api(origin: string, route: string, method: string, body: unknown) {
   const response = await fetch(`${origin}${route}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok) throw new Error(`${method} ${route} failed (${response.status})`);

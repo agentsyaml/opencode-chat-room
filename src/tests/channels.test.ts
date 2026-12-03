@@ -387,19 +387,20 @@ test("disabled forward targets are omitted and rejected without creating state",
     });
 
     const url = new URL(`http://center.test/rooms/${roomId}/forward`);
-    const post = (account: string) => channelRoutes(new Request(url, {
+    const post = (account: string, room = "chat") => channelRoutes(new Request(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sessionID: "session-alice",
         messageId,
-        target: { platform: "telegram", account, room: "chat" },
+        target: { platform: "telegram", account, room },
       }),
     }), url, runtime);
 
     const unavailable = await post("dead");
     expect(unavailable?.status).toBe(409);
     expect(await unavailable?.json()).toEqual({ error: "forward target is unavailable" });
+    expect((await post("test", "other-chat"))?.status).toBe(409);
 
     const channel = new DatabaseSync(path.join(directory, "channeld.sqlite"));
     expect((channel.prepare("SELECT COUNT(*) AS count FROM channel_events").get() as { count: number }).count).toBe(0);

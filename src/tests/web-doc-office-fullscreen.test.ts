@@ -102,7 +102,9 @@ test.skipIf(!browserModule)("Office previews and full screen work for every read
       await dialog.waitFor({ state: "visible" });
     };
     const closePreview = async () => {
-      await page.keyboard.press("Escape");
+      // Plain Escape only closes the modal overlay; docked panes use Alt+Esc.
+      const docked = await page.evaluate(() => document.querySelector("#docPreview")!.classList.contains("is-pane"));
+      await page.keyboard.press(docked ? "Alt+Escape" : "Escape");
       await dialog.waitFor({ state: "hidden" });
     };
     const toggleFullscreen = async () => {
@@ -178,14 +180,16 @@ test.skipIf(!browserModule)("Office previews and full screen work for every read
     await page.waitForTimeout(120);
     await page.screenshot({ path: path.join(artifacts, "web-doc-office-fullscreen-1440.png") });
 
-    // The first Esc leaves full screen only; the second closes and restores focus.
+    // The first Esc leaves full screen only; the docked pane then survives plain Esc.
     await leaveFullscreen();
     expect(await dialog.getAttribute("open")).not.toBeNull();
     expect(await page.locator("body").evaluate((node: HTMLElement) => getComputedStyle(node).overflow)).not.toBe("hidden");
     await page.waitForFunction(() => document.querySelector("#docPreview")!.classList.contains("is-pane"));
     expect(await fullscreen.getAttribute("aria-label")).toBe("Full screen");
     await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "hidden" });
+    await page.waitForTimeout(100);
+    expect(await dialog.isVisible()).toBe(true);
+    await closePreview();
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Preview: spec.docx");
 
     // Polling rerenders the message list while the preview is open; closing must
@@ -197,8 +201,7 @@ test.skipIf(!browserModule)("Office previews and full screen work for every read
       app.rerenderMessages();
     }, "/assets/chat/state.js");
     await page.waitForFunction(() => document.querySelectorAll("#msgList [data-preview-resource]").length === 8);
-    await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "hidden" });
+    await closePreview();
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Preview: spec.docx");
 
     // The close button exits full screen and restores the opener in one step.

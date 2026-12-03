@@ -424,6 +424,9 @@ export function createIntegrationRulesEditor(options: Options): IntegrationRules
     autoClosingQuotes: "never",
     wordWrap: "on",
     fixedOverflowWidgets: true,
+    // Monaco renders context menus in a shadow root whose theme variables never
+    // arrive from the page, leaving the menu background transparent.
+    useShadowDOM: false,
     renderLineHighlight: "line",
     overviewRulerLanes: 0,
     hideCursorInOverviewRuler: true,
@@ -569,7 +572,27 @@ export function createCodePreviewEditor(options: CodePreviewOptions): { dispose:
     padding: { top: 10, bottom: 10 },
     scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false },
     contextmenu: true,
+    // Same shadow-root theme gap as the integration editor; keep menus in the page.
+    useShadowDOM: false,
     ariaLabel: "Code preview",
   });
-  return { dispose: () => { editor.dispose(); model.dispose(); } };
+  // Monaco 0.58 ships no toggle-word-wrap action in the editor API. Toggle it
+  // here, using the physical key so Option+Z works on non-US Mac layouts too.
+  let wrapped = false;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.code !== "KeyZ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    wrapped = !wrapped;
+    editor.updateOptions({ wordWrap: wrapped ? "on" : "off" });
+  };
+  options.container.addEventListener("keydown", onKeyDown, true);
+  return {
+    dispose: () => {
+      options.container.removeEventListener("keydown", onKeyDown, true);
+      editor.dispose();
+      model.dispose();
+    },
+  };
 }

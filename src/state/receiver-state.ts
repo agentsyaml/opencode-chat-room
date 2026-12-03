@@ -9,6 +9,7 @@ function initialize(db: Database): void {
   for (let attempt = 0; ; attempt++) {
     try {
       db.exec("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS delivery_leases(session_id TEXT PRIMARY KEY,holder TEXT NOT NULL,expires_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS pending_admissions(session_id TEXT NOT NULL,room_id TEXT NOT NULL,admission TEXT NOT NULL,expires_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(session_id,room_id)); CREATE INDEX IF NOT EXISTS pending_admissions_expiry ON pending_admissions(expires_at); CREATE TABLE IF NOT EXISTS background_attempted_through(session_id TEXT NOT NULL,room_id TEXT NOT NULL,service TEXT NOT NULL,through_ts INTEGER NOT NULL,PRIMARY KEY(session_id,room_id,service)); CREATE TABLE IF NOT EXISTS watcher_claims(identity TEXT PRIMARY KEY,instance_id TEXT NOT NULL,pid INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS presence_sequences(owner_id TEXT PRIMARY KEY,sequence INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS presence_throttle(owner_id TEXT NOT NULL,target TEXT NOT NULL,last_report_at INTEGER NOT NULL,PRIMARY KEY(owner_id,target)); CREATE TABLE IF NOT EXISTS receipt_candidates(candidate_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,admission_id TEXT NOT NULL,destination TEXT NOT NULL,owner_id TEXT NOT NULL,candidate TEXT NOT NULL,ready INTEGER NOT NULL,expires_at INTEGER NOT NULL);");
+      db.exec("CREATE TABLE IF NOT EXISTS receipt_deliveries(delivery_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,room_id TEXT NOT NULL,destination TEXT NOT NULL,owner_id TEXT NOT NULL,membership_id TEXT NOT NULL,message_ids TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_attempt_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS receipt_deliveries_due ON receipt_deliveries(next_attempt_at);");
       migrateLegacyBackgroundAttempts(db);
       db.exec("COMMIT");
       return;
@@ -132,11 +133,57 @@ export function readyReceiptCandidates<T>(destination: string, ownerID: string |
 export function deleteReceiptCandidate(id: string): void {
   immediate((db) => db.query("DELETE FROM receipt_candidates WHERE candidate_id=?").run(id));
 }
+export type ReceiptDelivery = {
+  sessionID: string; roomID: string; destination: string; receiverOwnerID: string; membershipID: string; messageIDs: string[];
+};
+function parseDeliveryMessageIDs(raw: unknown): string[] {
+  try {
+    const value: unknown = JSON.parse(String(raw));
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+  } catch { return []; }
+}
+export function saveReceiptDelivery(id: string, value: ReceiptDelivery, now: number, expiresAt: number): void {
+  immediate((db) => {
+    db.query("DELETE FROM receipt_deliveries WHERE expires_at<=?").run(now);
+    db.query("INSERT INTO receipt_deliveries(delivery_id,session_id,room_id,destination,owner_id,membership_id,message_ids,created_at,expires_at,attempts,next_attempt_at) VALUES(?,?,?,?,?,?,?,?,?,0,?) ON CONFLICT(delivery_id) DO UPDATE SET message_ids=excluded.message_ids,expires_at=excluded.expires_at")
+      .run(id, value.sessionID, value.roomID, value.destination, value.receiverOwnerID, value.membershipID, JSON.stringify(value.messageIDs), now, expiresAt, now);
+  });
+}
+export function readyReceiptDeliveries(destination: string, ownerID: string | undefined, now: number, limit?: number): Array<{ id: string; value: ReceiptDelivery; attempts: number }> {
+  return immediate((db) => {
+    db.query("DELETE FROM receipt_deliveries WHERE expires_at<=?").run(now);
+    const query = "SELECT delivery_id,session_id,room_id,destination,owner_id,membership_id,message_ids,attempts FROM receipt_deliveries WHERE destination=? AND owner_id=? AND next_attempt_at<=? ORDER BY next_attempt_at,delivery_id" + (limit ? " LIMIT ?" : "");
+    const args = [destination, ownerID ?? "", now, ...(limit ? [limit] : [])];
+    const rows = db.query(query).all(...args) as Array<Record<string, string | number>>;
+    return rows.map((row) => ({ id: String(row.delivery_id), attempts: Number(row.attempts), value: { sessionID: String(row.session_id), roomID: String(row.room_id), destination: String(row.destination), receiverOwnerID: String(row.owner_id), membershipID: String(row.membership_id), messageIDs: parseDeliveryMessageIDs(row.message_ids) } }));
+  });
+}
+export function rescheduleReceiptDelivery(id: string, attempts: number, nextAttemptAt: number): void {
+  immediate((db) => db.query("UPDATE receipt_deliveries SET attempts=?,next_attempt_at=? WHERE delivery_id=?").run(attempts, nextAttemptAt, id));
+}
+export function deleteReceiptDelivery(id: string): void {
+  immediate((db) => db.query("DELETE FROM receipt_deliveries WHERE delivery_id=?").run(id));
+}
 
 export function claimBackgroundAttempt(sessionID: string, roomID: string, service: string, throughTs: number): boolean {
   return immediate((db) => Number.isSafeInteger(throughTs) && throughTs > 0 &&
     db.query("INSERT INTO background_attempted_through VALUES(?,?,?,?) ON CONFLICT(session_id,room_id,service) DO UPDATE SET through_ts=excluded.through_ts WHERE excluded.through_ts>background_attempted_through.through_ts")
       .run(sessionID, roomID, service, throughTs).changes === 1);
+}
+
+// ACP watch completion is a separate namespace in the existing attempt table,
+// so a known terminal result can resume only its idempotent ACK after a crash.
+const ACP_WATCH_COMPLETION = "acp-watch-completed:";
+function acpWatchCompletionService(service: string): string {
+  return `${ACP_WATCH_COMPLETION}${service}`;
+}
+export function saveAcpWatchCompletion(sessionID: string, roomID: string, service: string, throughTs: number): void {
+  claimBackgroundAttempt(sessionID, roomID, acpWatchCompletionService(service), throughTs);
+}
+export function hasAcpWatchCompletion(sessionID: string, roomID: string, service: string, throughTs: number): boolean {
+  const row = database().query("SELECT through_ts FROM background_attempted_through WHERE session_id=? AND room_id=? AND service=?")
+    .get(sessionID, roomID, acpWatchCompletionService(service)) as { through_ts: number } | null;
+  return row !== null && Number(row.through_ts) === throughTs;
 }
 
 export function nextPresenceSequence(ownerID: string): number {

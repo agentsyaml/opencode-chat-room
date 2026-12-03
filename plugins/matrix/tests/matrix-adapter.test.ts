@@ -49,7 +49,6 @@ class FakeMatrix {
   initialTimeline: unknown[] = [];
   readonly #server: Server;
   #port = 0;
-  #nextBatch = 0;
   #sendCalls = 0;
   constructor() {
     this.#server = createServer((request, response) => { void this.#handle(request, response); });
@@ -88,17 +87,20 @@ class FakeMatrix {
       this.#respond(response, { body: { next_batch: "s0", rooms } });
       return;
     }
+    const cursor = /^s(\d+)$/.exec(url.searchParams.get("since") ?? "");
+    const confirmed = cursor ? Number(cursor[1]) : 0;
     const waitMs = Math.min(Number(url.searchParams.get("timeout") ?? 0), 2000);
     const deadline = Date.now() + waitMs;
-    while (this.pending.length === 0 && Date.now() < deadline && !response.destroyed) await Bun.sleep(10);
-    const events = this.pending.splice(0);
+    while (this.pending.length <= confirmed && Date.now() < deadline && !response.destroyed) await Bun.sleep(10);
+    // Unconfirmed events replay on every sync, like a real next_batch cursor.
+    const events = this.pending.slice(confirmed);
     const join: Record<string, { timeline: { events: unknown[] } }> = {};
     for (const item of events) {
       join[item.roomId] ??= { timeline: { events: [] } };
       join[item.roomId]!.timeline.events.push(item.event);
     }
     this.#respond(response, {
-      body: { next_batch: `s${++this.#nextBatch}`, rooms: events.length ? { join } : {} },
+      body: { next_batch: `s${this.pending.length}`, rooms: events.length ? { join } : {} },
     });
   }
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -142,6 +144,7 @@ class Child {
   readonly child: ChildProcessWithoutNullStreams;
   readonly requests: AdapterFrame[] = [];
   ingestAcks = 0;
+  rejectIngests = 0;
   readonly #stderr: string[] = [];
   readonly #responses = new Map<string, AdapterFrame>();
   readonly #waiters = new Map<string, Waiter>();
@@ -198,6 +201,11 @@ class Child {
   }
   #answerRequest(frame: AdapterFrame): void {
     this.requests.push(frame);
+    if (frame.method === "ingest" && this.rejectIngests > 0) {
+      this.rejectIngests -= 1;
+      this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: frame.id, error: { code: -32603, message: "host commit failed" } })}\n`);
+      return;
+    }
     const result = frame.method === "ingest" ? { committed: true } : { ok: true };
     if (frame.method === "ingest") this.ingestAcks += 1;
     this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: frame.id, result })}\n`);
@@ -367,6 +375,33 @@ describe("matrix adapter", () => {
     const syncs = fake.requests.filter((request) => request.url.startsWith("/_matrix/client/v3/sync"));
     expect(syncs[0]!.url).toBe("/_matrix/client/v3/sync?timeout=0");
     expect(syncs[1]!.url).toBe("/_matrix/client/v3/sync?since=s0&timeout=500");
+  });
+
+  test("a rejected ingest keeps the sync cursor and retries the same event", async () => {
+    const fake = await startFake();
+    const child = newChild({ MATRIX_INBOUND: "1", MATRIX_POLL_TIMEOUT_MS: "300" }, fake);
+    child.rejectIngests = 1;
+    expect((await child.request("initialize", INIT_PARAMS)).error).toBeUndefined();
+    expect((await child.request("start", START_PARAMS)).result).toEqual({ ready: true });
+    fake.pushText("$r1", "first");
+    fake.pushText("$r2", "second");
+
+    await waitFor(() => child.requests.filter((frame) => frame.method === "ingest").length >= 1);
+    const syncs = (): RecordedRequest[] =>
+      fake.requests.filter((request) => request.url.startsWith("/_matrix/client/v3/sync?since="));
+    expect(syncs().some((request) => request.url.includes("since=s2"))).toBe(false);
+    await waitFor(() => syncs().filter((request) => request.url.includes("since=s0")).length >= 2);
+
+    await waitFor(() => child.requests.filter((frame) => frame.method === "ingest").length >= 3);
+    const ingests = child.requests.filter((frame) => frame.method === "ingest");
+    expect(ingests[0]!.params.sourceDedupKey).toBe(`matrix:${ROOM}:$r1`);
+    expect(ingests[1]!.params).toMatchObject({
+      eventId: ingests[0]!.params.eventId,
+      providerEventId: "$r1",
+      sourceDedupKey: `matrix:${ROOM}:$r1`,
+    });
+    expect(ingests[2]!.params.sourceDedupKey).toBe(`matrix:${ROOM}:$r2`);
+    await waitFor(() => syncs().some((request) => request.url.includes("since=s2")));
   });
 
   test("own and non-text messages are ignored", async () => {

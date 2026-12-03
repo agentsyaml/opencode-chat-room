@@ -76,6 +76,20 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
     await page.locator("#integrationPlugins").getByText("telegram.js").waitFor();
     await page.locator("#integrationRulesEditor .monaco-editor").waitFor();
     await page.locator("#integrationInboundEditor .monaco-editor").waitFor();
+    // The save row stays pinned at the scroll end; extra wheel input must not shift it.
+    await page.evaluate(() => { document.querySelector<HTMLElement>("#chatSettings .settings-content")!.scrollTop = 999999; });
+    const edge = await measureIntegrationsEdge(page);
+    expect(edge.max).toBeGreaterThan(0);
+    expect(Math.abs(edge.footerBottom - edge.scrollerBottom)).toBeLessThanOrEqual(1);
+    expect(edge.lastBottom).toBeLessThanOrEqual(edge.footerTop + 1);
+    const contentBox = (await page.locator("#chatSettings .settings-content").boundingBox())!;
+    await page.mouse.move(contentBox.x + 6, contentBox.y + contentBox.height / 2);
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(150);
+    const settled = await measureIntegrationsEdge(page);
+    expect(Math.abs(settled.scrollTop - edge.scrollTop)).toBeLessThanOrEqual(1);
+    expect(Math.abs(settled.footerBottom - edge.footerBottom)).toBeLessThanOrEqual(1);
+    await page.evaluate(() => { document.querySelector<HTMLElement>("#chatSettings .settings-content")!.scrollTop = 0; });
     await page.emulateMedia({ colorScheme: "dark" });
     await page.evaluate(() => {
       document.documentElement.dataset.theme = "custom";
@@ -94,6 +108,13 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
       document.documentElement.style.removeProperty("--custom-bg");
     });
     await page.emulateMedia({ colorScheme: "light" });
+    // The right-click menu must paint its own surface, not let the code show through.
+    await assertContextMenuOpaque(page, "#integrationInboundEditor");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await page.waitForFunction(() => document.querySelector("#integrationInboundEditor .monaco-editor.vs-dark"));
+    await assertContextMenuOpaque(page, "#integrationInboundEditor");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await page.waitForFunction(() => document.querySelector("#integrationInboundEditor .monaco-editor.vs"));
     // Both editors start in YAML; the user does not have to switch formats first.
     expect(await page.locator("#integrationRulesFormatYaml").getAttribute("aria-pressed")).toBe("true");
     expect(await page.locator("#integrationRulesFormatJson").getAttribute("aria-pressed")).toBe("false");
@@ -132,16 +153,55 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
     expect(new Set(mobile.tabs.map((tab: any) => tab.top)).size).toBe(1);
     expect(mobile.overflow).toBeLessThanOrEqual(1);
     expect(mobile.dialogX).toBeLessThanOrEqual(0);
+    await page.evaluate(() => { document.querySelector<HTMLElement>("#chatSettings .settings-content")!.scrollTop = 999999; });
+    const narrowEdge = await measureIntegrationsEdge(page);
+    expect(Math.abs(narrowEdge.footerBottom - narrowEdge.scrollerBottom)).toBeLessThanOrEqual(1);
+    const narrowBox = (await page.locator("#chatSettings .settings-content").boundingBox())!;
+    await page.mouse.move(narrowBox.x + 6, narrowBox.y + narrowBox.height / 2);
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(150);
+    const narrowSettled = await measureIntegrationsEdge(page);
+    expect(Math.abs(narrowSettled.scrollTop - narrowEdge.scrollTop)).toBeLessThanOrEqual(1);
+    expect(Math.abs(narrowSettled.footerBottom - narrowEdge.footerBottom)).toBeLessThanOrEqual(1);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(120);
 
     // Add an account with an environment value.
     await page.locator("#btnAddIntegrationAccount").click();
     await page.locator("#integrationAccountDialog[open]").waitFor();
-    // Clicking the dialog's edge/backdrop must not discard the form.
+    // Clicking the dialog's edge is not a backdrop click, so the form stays.
     await page.locator("#integrationAccountDialog").click({ position: { x: 8, y: 8 } });
     expect(await page.locator("#integrationAccountDialog[open]").count()).toBe(1);
+    // A true backdrop click dismisses an untouched form...
+    await page.mouse.click(4, 4);
+    await page.locator("#integrationAccountDialog").waitFor({ state: "hidden" });
+    await page.locator("#btnAddIntegrationAccount").click();
+    await page.locator("#integrationAccountDialog[open]").waitFor();
+    // A drag that starts inside and releases on the backdrop keeps the form.
+    const accountBox = (await page.locator("#integrationAccountDialog").boundingBox())!;
+    await page.mouse.move(accountBox.x + 4, accountBox.y + accountBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(4, 4, { steps: 4 });
+    await page.mouse.up();
+    expect(await page.locator("#integrationAccountDialog[open]").count()).toBe(1);
+    // A keyboard pick of an env key writes the draft without input or change.
+    const envKey = page.locator("#integrationAccountEnv .integration-env-key").first();
+    await envKey.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    expect(await envKey.inputValue()).toBe("API_TOKEN");
+    await page.mouse.click(4, 4);
+    expect(await page.locator("#integrationAccountDialog[open]").count()).toBe(1);
+    // Cancel, reopen clean, and confirm typed values protect the form too.
+    await page.locator("#btnCancelIntegrationAccount").click();
+    await page.locator("#integrationAccountDialog").waitFor({ state: "hidden" });
+    await page.locator("#btnAddIntegrationAccount").click();
+    await page.locator("#integrationAccountDialog[open]").waitFor();
+    expect(await envKey.inputValue()).toBe("");
     await page.locator("#integrationAccountId").fill("acct");
+    await page.mouse.click(4, 4);
+    expect(await page.locator("#integrationAccountDialog[open]").count()).toBe(1);
+    expect(await page.locator("#integrationAccountId").inputValue()).toBe("acct");
     await page.locator("#integrationAccountPlugin").selectOption("plugin-1");
     expect(await page.locator("#integrationAccountPlatform").count()).toBe(0);
     await page.locator("#integrationAccountEnv .integration-env-key").fill("API_TOKEN");
@@ -398,6 +458,11 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
     const putsBefore = putCount();
     await page.locator("#btnUploadPlugin").click();
     await page.locator("#integrationPluginDialog[open]").waitFor();
+    // An untouched upload dialog closes on a backdrop click; a chosen file does not.
+    await page.mouse.click(4, 4);
+    await page.locator("#integrationPluginDialog").waitFor({ state: "hidden" });
+    await page.locator("#btnUploadPlugin").click();
+    await page.locator("#integrationPluginDialog[open]").waitFor();
     expect(await page.locator("#integrationPluginName").count()).toBe(0);
     expect(await page.locator("#integrationPluginPlatform").count()).toBe(0);
     expect(await page.locator("#integrationPluginSource").count()).toBe(0);
@@ -406,6 +471,9 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
       mimeType: "text/javascript",
       buffer: Buffer.from("export default async () => ({});"),
     });
+    await page.mouse.click(4, 4);
+    expect(await page.locator("#integrationPluginDialog[open]").count()).toBe(1);
+    expect(await page.locator("#integrationPluginFile").evaluate((input: HTMLInputElement) => input.files?.length)).toBe(1);
     await page.locator("#btnSaveIntegrationPlugin").click();
     await page.locator("#integrationAccountDialog[open]").waitFor();
     expect(calls.filter((call) => call.path === "/channeld/plugins")).toHaveLength(uploadsBefore + 1);
@@ -478,6 +546,33 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
     expect(await page.locator("#integrationRulesFormatJson").isEnabled()).toBe(true);
     expect(await page.locator("#integrationRulesEditor").getAttribute("data-read-only")).toBe("false");
 
+    // A staged rule edit keeps the outer Settings backdrop from closing Settings;
+    // reverting it to the saved value releases the close.
+    await setEditorText(page, "#integrationRulesEditor", "#integrationRules", "[");
+    await page.mouse.click(4, 4);
+    expect(await page.locator("#chatSettings[open]").count()).toBe(1);
+    await setEditorText(page, "#integrationRulesEditor", "#integrationRules", JSON.stringify([rule], null, 2));
+    await page.mouse.click(4, 4);
+    await page.locator("#chatSettings").waitFor({ state: "hidden" });
+
+    // A committed account is a draft until Save integrations refreshes the snapshot.
+    await page.locator("#btnSettings").click();
+    await page.locator("#chatSettings[open]").waitFor();
+    const draftRefetch = page.waitForResponse((response: any) => response.url().endsWith("/channeld/integration") && response.request().method() === "GET");
+    await page.locator("#settingsTabIntegrations").click();
+    await draftRefetch;
+    await page.locator("#integrationRulesEditor .monaco-editor").waitFor();
+    await page.locator("#btnAddIntegrationAccount").click();
+    await page.locator("#integrationAccountDialog[open]").waitFor();
+    await page.locator("#integrationAccountId").fill("draft-acct");
+    await page.locator("#btnSaveIntegrationAccount").click();
+    await page.locator("#integrationAccountDialog").waitFor({ state: "hidden" });
+    await page.mouse.click(4, 4);
+    expect(await page.locator("#chatSettings[open]").count()).toBe(1);
+    await saveIntegrations(page);
+    await page.mouse.click(4, 4);
+    await page.locator("#chatSettings").waitFor({ state: "hidden" });
+
     // A blocked editor bundle must leave the plain textarea and its validation working.
     const putsBeforeFallback = () => calls.filter((call) => call.method === "PUT" && call.path === "/channeld/integration").length;
     fallbackContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -498,6 +593,8 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
     await fallbackPage.locator("#integrationRulesFallback").filter({ hasText: "could not load" }).waitFor();
     const beforeFallback = putsBeforeFallback();
     await fallbackPage.locator("#integrationRules").fill("[");
+    await fallbackPage.mouse.click(4, 4);
+    expect(await fallbackPage.locator("#chatSettings[open]").count()).toBe(1);
     await saveIntegrations(fallbackPage);
     await fallbackPage.locator("#integrationRulesError").filter({ hasText: /line/i }).waitFor();
     expect(putsBeforeFallback()).toBe(beforeFallback);
@@ -506,6 +603,8 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
     const fallbackSaved = calls.findLast((call) => call.method === "PUT" && call.path === "/channeld/integration")!.body;
     expect(fallbackSaved.rules).toEqual([]);
     expect(Object.hasOwn(fallbackSaved, "inbound")).toBe(false);
+    await fallbackPage.mouse.click(4, 4);
+    await fallbackPage.locator("#chatSettings").waitFor({ state: "hidden" });
 
     // Admin off removes the entry and never loads integration data.
     const integrationGets = calls.filter((call) => call.method === "GET" && call.path === "/channeld/integration").length;
@@ -539,8 +638,66 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
   }
 }, 180000);
 
+async function assertContextMenuOpaque(page: any, editor: string) {
+  await page.locator(editor).scrollIntoViewIfNeeded();
+  await page.locator(editor).click({ button: "right", position: { x: 90, y: 40 } });
+  await page.waitForFunction(() => {
+    const hosts = [...document.querySelectorAll(".shadow-root-host")];
+    return Boolean(
+      document.querySelector(".context-view.monaco-menu-container .monaco-scrollable-element") ||
+      hosts.some((host) => host.shadowRoot?.querySelector(".context-view.monaco-menu-container .monaco-scrollable-element")),
+    );
+  });
+  const background = await page.evaluate(() => {
+    const hosts = [...document.querySelectorAll(".shadow-root-host")];
+    const view = document.querySelector(".context-view.monaco-menu-container") ??
+      hosts.map((host) => host.shadowRoot?.querySelector(".context-view.monaco-menu-container")).find(Boolean);
+    const surface = view?.querySelector(".monaco-scrollable-element");
+    return surface ? getComputedStyle(surface).backgroundColor : "";
+  });
+  expect(background).not.toBe("");
+  const hitSurface = await page.evaluate(() => {
+    const hosts = [...document.querySelectorAll(".shadow-root-host")];
+    const view = document.querySelector(".context-view.monaco-menu-container") ??
+      hosts.map((host) => host.shadowRoot?.querySelector(".context-view.monaco-menu-container")).find(Boolean);
+    const surface = view?.querySelector(".monaco-scrollable-element");
+    if (!surface) return false;
+    const rect = surface.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return Boolean(hit && surface.contains(hit));
+  });
+  expect(hitSurface).toBe(true);
+  const channels = (background.match(/[\d.]+/g) || []).map(Number);
+  // Opaque means a painted rgb()/rgba() color; rgba(..., 0) and transparent let the YAML show through.
+  expect(channels.length).toBeGreaterThanOrEqual(3);
+  expect(channels[3] ?? 1).toBe(1);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => {
+    const hosts = [...document.querySelectorAll(".shadow-root-host")];
+    const view = document.querySelector(".context-view.monaco-menu-container") ??
+      hosts.map((host) => host.shadowRoot?.querySelector(".context-view.monaco-menu-container")).find(Boolean);
+    return !view || view.getClientRects().length === 0;
+  });
+}
+
+async function measureIntegrationsEdge(page: any) {
+  return page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>("#chatSettings .settings-content")!;
+    const footer = document.querySelector<HTMLElement>(".integration-actions")!;
+    const last = document.querySelector<HTMLElement>("#integrationInboundEditor")!;
+    const scrollerBox = scroller.getBoundingClientRect(), footerBox = footer.getBoundingClientRect();
+    return {
+      scrollTop: scroller.scrollTop, max: scroller.scrollHeight - scroller.clientHeight,
+      scrollerBottom: scrollerBox.bottom, footerTop: footerBox.top, footerBottom: footerBox.bottom,
+      lastBottom: last.getBoundingClientRect().bottom,
+    };
+  });
+}
+
 async function setEditorText(page: any, editor: string, textarea: string, text: string) {
-  await page.locator(`${editor} .view-lines`).click({ position: { x: 12, y: 14 } });
+  // Click the editor box itself: .view-lines can sit above the clip when Monaco
+  // scrolled internally, which makes its top-left hit the section heading.
+  await page.locator(editor).click({ position: { x: 80, y: 24 } });
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.press("Backspace");
   await page.keyboard.insertText(text);

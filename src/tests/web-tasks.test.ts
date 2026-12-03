@@ -282,11 +282,24 @@ test.skipIf(!browserModule)("room tasks pane, fields, steps, permissions, and cl
     expect(await page.locator("#tasksDialog").getAttribute("open")).not.toBeNull();
     expect(await page.locator("#taskGroups .task-title").textContent()).toBe("Review launch checklist");
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-task-action") === "edit");
-    // A backdrop click keeps the editor open; Escape is the cancel path that keeps the old card.
+    // A backdrop click closes an untouched editor and holds a dirty one; Escape cancels.
+    await page.locator('#taskGroups [data-task-action="edit"]').click();
+    await page.locator("#taskEditDialog[open]").waitFor();
+    await page.mouse.click(4, 4);
+    await page.locator("#taskEditDialog").waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-task-action") === "edit");
+    expect(await page.locator("#taskGroups .task-title").textContent()).toBe("Review launch checklist");
     await page.locator('#taskGroups [data-task-action="edit"]').click();
     await page.locator("#taskEditDialog[open]").waitFor();
     await page.locator(".task-edit-title").fill("Backdrop title");
     await page.mouse.click(4, 4);
+    expect(await page.locator("#taskEditDialog").isVisible()).toBe(true);
+    // Pressing inside and releasing outside is a drag, not a backdrop click.
+    const titleBox = await page.locator(".task-edit-title").boundingBox();
+    await page.mouse.move(titleBox!.x + 20, titleBox!.y + titleBox!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(4, 4);
+    await page.mouse.up();
     expect(await page.locator("#taskEditDialog").isVisible()).toBe(true);
     await page.keyboard.press("Escape");
     await page.locator("#taskEditDialog").waitFor({ state: "hidden" });
@@ -326,6 +339,18 @@ test.skipIf(!browserModule)("room tasks pane, fields, steps, permissions, and cl
     expect(await page.locator("#taskGroups .task-row").count()).toBe(1);
     expect(await page.evaluate(() => document.querySelector("#chatView")!.classList.contains("has-tasks"))).toBe(false);
     expect(await handle.isVisible()).toBe(false);
+    // A clean backdrop click closes the modal board; an inline create draft holds it.
+    await page.mouse.click(4, 4);
+    await page.locator("#tasksDialog").waitFor({ state: "hidden" });
+    await openTasks(page);
+    await page.waitForFunction(() => !document.querySelector("#tasksDialog")!.classList.contains("is-pane"));
+    await page.locator("#taskCreateDetails summary").click();
+    await page.locator("#taskTitle").fill("Backdrop create draft");
+    await page.mouse.click(4, 4);
+    expect(await page.locator("#tasksDialog").isVisible()).toBe(true);
+    expect(await page.locator("#taskTitle").inputValue()).toBe("Backdrop create draft");
+    await page.locator("#taskTitle").fill("");
+    await page.locator("#taskCreateDetails summary").click();
     // Editing from the modal board opens the same edit dialog above it.
     await page.locator('#taskGroups [data-task-action="edit"]').click();
     await page.locator("#taskEditDialog[open]").waitFor();
@@ -392,15 +417,16 @@ test.skipIf(!browserModule)("room tasks pane, fields, steps, permissions, and cl
     expect(await page.locator("#btnRefreshTasks").isEnabled()).toBe(true);
     expect(await page.locator("#tasksDialog").getAttribute("aria-busy")).toBe("false");
 
-    // The pane close button and Escape restore focus to Options.
+    // The pane close button restores focus; a docked board ignores plain Escape.
     await page.locator("#btnCloseTasks").click();
     await page.locator("#tasksDialog").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
     await openTasks(page);
     await page.locator("#tasksHeading").focus();
     await page.keyboard.press("Escape");
-    await page.locator("#tasksDialog").waitFor({ state: "hidden" });
-    await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
+    await page.waitForTimeout(150);
+    expect(await page.locator("#tasksDialog").isVisible()).toBe(true);
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe("tasksHeading");
 
     // Alt+Esc is the dedicated pane close: same focus return, no plain-Escape regression.
     await openTasks(page);
@@ -441,10 +467,11 @@ test.skipIf(!browserModule)("room tasks pane, fields, steps, permissions, and cl
     await page.locator("#paletteDialog[open]").waitFor();
     await page.locator("#paletteInput").fill("/");
     expect(await page.locator("#paletteList .palette-command .palette-label").allTextContents()).toContain("Tasks");
+    // The palette opens the docked board; Alt+Esc closes it without stealing dialog focus.
     await page.locator("#paletteList .palette-command").filter({ hasText: "Tasks" }).click();
     await page.locator("#tasksDialog[open]").waitFor();
     await page.waitForFunction(() => document.querySelectorAll("#taskGroups .task-row").length === 1);
-    await page.keyboard.press("Escape");
+    await page.keyboard.press("Alt+Escape");
     await page.locator("#tasksDialog").waitFor({ state: "hidden" });
     await page.waitForFunction(() => ["btnRoomOptions", "msgInput"].includes(document.activeElement?.id || ""));
 
@@ -547,7 +574,7 @@ test.skipIf(!browserModule)("room tasks pane, fields, steps, permissions, and cl
     await agentPage.locator('#taskGroups .task-row[data-status="done"]').waitFor();
     await agentPage.waitForTimeout(250);
     await agentPage.screenshot({ path: path.join(screenshotDir, "web-tasks-agent-actions-1280.png") });
-    await agentPage.keyboard.press("Escape");
+    await agentPage.keyboard.press("Alt+Escape");
     await agentPage.locator("#tasksDialog").waitFor({ state: "hidden" });
     await agentPage.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
 
@@ -617,7 +644,7 @@ test.skipIf(!browserModule)("room tasks pane, fields, steps, permissions, and cl
     expect(await page.locator("#btnCreateTask").isEnabled()).toBe(true);
 
     await page.locator("#tasksHeading").focus();
-    await page.keyboard.press("Escape");
+    await page.keyboard.press("Alt+Escape");
     await page.locator("#tasksDialog").waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "btnRoomOptions");
 

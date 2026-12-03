@@ -18,6 +18,7 @@ import type { InboxItem } from "./center-inbox.ts";
 import { assertDeliveryLease } from "./session-delivery.ts";
 import { formatTasks, taskFields, validateTaskFields, type Task } from "../agent/task-tool.ts";
 import type { CatchUpOptions, CatchUpPage } from "../protocol/addressing.ts";
+import { runForwardAction } from "./forward-client.ts";
 export { queueAdmissionId } from "./queue.ts";
 export { createQueueTransport, sendAsyncNotification, sendQueue } from "./queue-transport.ts";
 export type { QueueTransport, PushResult } from "./queue-transport.ts";
@@ -220,6 +221,7 @@ export async function centerAction(
     receiverOwnerID?: string;
     protocol?: "v1" | "v2";
     joinPolicy?: "open" | "approval";
+    target?: unknown;
   },
   sessionID: string,
 ): Promise<string> {
@@ -396,6 +398,9 @@ export async function centerAction(
       });
       return JSON.stringify(page);
     }
+    case "forward_targets":
+    case "forward":
+      return runForwardAction(opts, args, sessionID);
     case "send": {
       if (!args.roomId) {
         return "error: roomId is required; use a room UUID from the room list, not the room name";

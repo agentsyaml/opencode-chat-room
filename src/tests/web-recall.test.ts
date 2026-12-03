@@ -255,6 +255,113 @@ test.skipIf(!browserModule)("the confirmed recall and content endpoints drive th
   }
 }, 60000);
 
+test.skipIf(!browserModule)("observed recalls survive an offline reload and blank a saved reply preview", async () => {
+  const { chromium } = await import(pathToFileURL(browserModule!).href);
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-recall-cache-"));
+  const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  let browser: any;
+  try {
+    await waitForServer(origin);
+    browser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_UI_BROWSER_EXECUTABLE });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+    page.setDefaultTimeout(15000);
+    await page.addInitScript((value: string) => localStorage.setItem("chat.token", value), token);
+    await page.goto(`${origin}/chat`);
+    await page.locator("#inName").fill("Cold recall");
+    await page.locator("#inRoomName").fill("Cold recall room");
+    await page.locator("#btnCreate").click();
+    await page.locator("#chatView").waitFor({ state: "visible" });
+    const roomId = await page.evaluate(async (url: string) => (await import(url)).app.state.room.id, "/assets/chat/state.js");
+    await page.locator("#msgInput").fill("__Test_recall_cold_text");
+    await page.locator("#btnSend").click();
+    const row = page.locator('#msgList [data-msg-id]:not([data-msg-id^="pending-"])').filter({ hasText: "__Test_recall_cold_text" }).last();
+    await row.waitFor();
+    const id = (await row.getAttribute("data-msg-id"))!;
+    const readCache = (room: string) => page.evaluate((roomId: string) => new Promise<any>((resolve) => {
+      const request = indexedDB.open("chat-room-history", 1);
+      request.onsuccess = () => {
+        const db = request.result;
+        const get = db.transaction("rooms", "readonly").objectStore("rooms").get(roomId);
+        get.onsuccess = () => {
+          const record = get.result as any;
+          db.close();
+          resolve(record ? { savedAt: Number(record.savedAt) || 0, roomId: String(record.roomId || ""), messages: (record.room?.messages || []).map((message: any) => ({ id: message.id, text: message.text, recalledAt: Number(message.recalledAt) || 0 })) } : null);
+        };
+        get.onerror = () => { db.close(); resolve(null); };
+      };
+      request.onerror = () => resolve(null);
+    }), room);
+    const waitCache = async (check: (record: any) => boolean) => {
+      const deadline = Date.now() + 10000;
+      for (;;) {
+        const record = await readCache(roomId);
+        if (check(record)) return record;
+        if (Date.now() > deadline) throw new Error("cache condition timed out");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+    // The pre-recall snapshot must positively contain the row.
+    const initial = await waitCache((record) => record?.messages?.some((message: any) => message.id === id));
+    expect(initial.roomId).toBe(roomId);
+    // Stop the long-poll, then let a single scheduled write land so only applyRecall
+    // can refresh the snapshot afterwards.
+    await page.evaluate(async (url: string) => (await import(url)).app.stopPolling(), "/assets/chat/state.js");
+    const before = Number((await readCache(roomId))?.savedAt || 0);
+    await page.evaluate(async ({ url, roomId }: { url: string; roomId: string }) => (await import(url)).app.cacheRoomSoon(roomId), { url: "/assets/chat/state.js", roomId });
+    await waitCache((record) => Number(record?.savedAt || 0) > before);
+    const database = new Database(path.join(stateDir, "chat-room.sqlite"));
+    database.exec("PRAGMA busy_timeout=5000");
+    database.query("UPDATE messages SET recalled_at=?,recalled_by=? WHERE id=?").run(Date.now(), "Moderator", id);
+    database.close();
+    await page.evaluate(async ({ url, id, roomId }: { url: string; id: string; roomId: string }) => {
+      const { app } = await import(url);
+      app.applyRecall(roomId, { messageID: id, recalledAt: Date.now(), recalledBy: "Moderator" });
+    }, { url: "/assets/chat/state.js", id, roomId });
+    // Positive control: the observed tombstone itself reached IndexedDB.
+    await waitCache((record) => {
+      const message = record?.messages?.find((item: any) => item.id === id);
+      return Number(message?.recalledAt) > 0 && message?.text === "";
+    });
+    const target = page.locator(`#msgList [data-msg-id="${id}"]`);
+    await target.locator(".recalled-note").waitFor();
+    // A draft saved before the recall still carries the original text.
+    await page.evaluate(async ({ url, id, roomId }: { url: string; id: string; roomId: string }) => {
+      const { app } = await import(url);
+      app.setReplyTarget(roomId, { id, text: "__Test_recall_cold_text", senderId: "Cold recall", senderSessionID: app.LS.sessionID, isQuestion: false });
+    }, { url: "/assets/chat/state.js", id, roomId });
+    await page.route(/\/rooms(?:\?|\/)/, (route: any) => route.abort());
+    await page.route(/\/inbox(?:\?|$)/, (route: any) => route.abort());
+    const preRecord = await readCache(roomId);
+    expect(preRecord?.roomId).toBe(roomId);
+    expect(preRecord?.messages?.some((message: any) => message.id === id)).toBe(true);
+    await page.reload();
+    await page.locator("#chatView").waitFor({ state: "visible" });
+    const restored = await page.evaluate(async ({ url, id }: { url: string; id: string }) => {
+      const { app } = await import(url);
+      const message = app.state.room?.messages.find((item: any) => item.id === id);
+      return {
+        recalledAt: message?.recalledAt ?? 0,
+        text: message?.text ?? "missing",
+        body: document.querySelector("#msgList")?.textContent || "",
+        preview: document.querySelector("#replyPreviewText")?.textContent || "",
+        previewVisible: Boolean(document.querySelector("#replyPreview") && !document.querySelector<HTMLElement>("#replyPreview")!.hidden),
+        targetId: app.replyTargetFor?.(app.state.room?.id ?? "")?.id ?? "",
+      };
+    }, { url: "/assets/chat/state.js", id });
+    expect(restored.recalledAt).toBeGreaterThan(0);
+    expect(restored.text).toBe("");
+    expect(restored.body).not.toContain("__Test_recall_cold_text");
+    expect(restored.previewVisible).toBe(true);
+    expect(restored.targetId).toBe(id);
+    expect(restored.preview).toBe("Original message was recalled.");
+  } finally {
+    await browser?.close(); server.kill("SIGTERM");
+    await new Promise((resolve) => server.once("exit", resolve));
+    await rm(stateDir, { recursive: true, force: true });
+  }
+}, 60000);
+
 async function unusedPort() {
   const server = createServer(); await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); if (!address || typeof address === "string") throw new Error("No local port");

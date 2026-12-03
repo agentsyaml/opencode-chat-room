@@ -127,7 +127,7 @@ function applyRecall(roomId: string, event: RecallEvent, app: App) {
   if (!entry || typeof messageID !== "string") return false;
   const message = entry.room.messages.find((item) => item.id === messageID);
   if (!message) return false;
-  const changed = !message.recalledAt;
+  const changed = !message.recalledAt, cleared = message.text !== "";
   message.recalledAt = Number(event.recalledAt) || message.recalledAt || Date.now();
   if (typeof event.recalledBy === "string" && event.recalledBy) message.recalledBy = event.recalledBy;
   message.text = "";
@@ -158,6 +158,9 @@ function applyRecall(roomId: string, event: RecallEvent, app: App) {
       if (list) app.renderRoomOptions?.(list, app.state.availableRooms || []);
     }
   }
+  // The debounced write reads the room after this mutation, so an offline reload
+  // restores the tombstone instead of the retained text.
+  if (changed || cleared) app.cacheRoomSoon?.(roomId);
   return changed;
 }
 
