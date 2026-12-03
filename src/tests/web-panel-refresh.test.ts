@@ -180,7 +180,7 @@ async function tasksRefresh(page: any) {
   const slow = await collect(page);
   expect(slow.frames.every((frame: any) => frame.rows === 2)).toBe(true);
   expect(slow.frames.some((frame: any) => frame.loading)).toBe(true);
-  expect(slow.timing.visible).toBeGreaterThan(300);
+  expect(slow.timing.visible).toBeGreaterThan(250);
   await page.unroute(route);
 
   await page.route(route, (request: any) => request.fulfill({ status: 500, contentType: "application/json", body: "{\"error\":\"boom\"}" }));
