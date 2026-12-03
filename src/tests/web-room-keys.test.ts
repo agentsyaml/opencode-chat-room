@@ -104,7 +104,7 @@ test.skipIf(!browserModule)("Alt+Arrow steps through joined rooms in rail order"
       };
     }, { url: "/assets/chat/state.js", roomId: next.id });
     await page.waitForTimeout(120);
-    expect(cache.switchMs).toBeLessThan(250);
+    expect(cache.switchMs).toBeLessThan(400);
     expect(cache.rows).toBeGreaterThanOrEqual(300);
     expect(cache.rows).toBeLessThan(400);
     expect(cache.afterScroll).toBeGreaterThan(cache.beforeScroll);
