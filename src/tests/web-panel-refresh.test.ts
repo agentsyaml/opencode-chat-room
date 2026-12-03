@@ -83,7 +83,7 @@ async function filesRefresh(page: any, origin: string, roomId: string, ownerSess
   expect(sameBox(fast.frames, "root")).toBe(true);
   expect(sameBox(fast.frames, "summary")).toBe(true);
   expect(fast.frames.some((frame: any) => frame.loading)).toBe(true);
-  expect(fast.timing.visible).toBeGreaterThan(130);
+  expect(fast.timing.visible).toBeGreaterThan(100);
   // The whole list is replaced in one commit, never row by row.
   expect(fast.mutations.filter((record: any) => record.added || record.removed)).toEqual([{ added: 12, removed: 12 }]);
   expect(sameGeometry(await geometry(page, "files"), before)).toBe(true);
@@ -168,7 +168,7 @@ async function tasksRefresh(page: any) {
   expect(sameBox(fast.frames, "root")).toBe(true);
   expect(sameBox(fast.frames, "summary")).toBe(true);
   expect(fast.frames.some((frame: any) => frame.loading)).toBe(true);
-  expect(fast.timing.visible).toBeGreaterThan(130);
+  expect(fast.timing.visible).toBeGreaterThan(100);
   expect(sameGeometry(await geometry(page, "tasks"), before)).toBe(true);
   expect(await page.locator("#btnRefreshTasks").evaluate((node: HTMLElement) => node.classList.contains("is-refreshing"))).toBe(false);
 

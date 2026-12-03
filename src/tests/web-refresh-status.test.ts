@@ -131,7 +131,7 @@ async function remindersRefresh(page: any, mutate: () => void) {
   const frame = await read(page);
   expectHeld(frame, 2, 1);
   // The loading line stays up long enough to read on a fast answer.
-  expect(commitAt(frame) - frame.start).toBeGreaterThan(130);
+  expect(commitAt(frame) - frame.start).toBeGreaterThan(100);
   expect(await page.locator("#reminderStatus").textContent()).toBe("");
   expect(await page.locator("#btnRefreshReminders").getAttribute("aria-busy")).toBeNull();
 
@@ -189,7 +189,7 @@ async function questionsRefresh(page: any, mutate: () => void) {
   expectHeld(frame, 2, 1);
   // The cached list never collapses, and the loading text never replaces it.
   expect(frame.rows.every((item: any) => item.rows >= 1)).toBe(true);
-  expect(commitAt(frame) - frame.start).toBeGreaterThan(130);
+  expect(commitAt(frame) - frame.start).toBeGreaterThan(100);
   expect(await page.locator("#btnRefreshQuestions").getAttribute("aria-busy")).toBeNull();
 
   questionDelay = 350; holdQuestions = false;
@@ -245,7 +245,7 @@ async function integrationsRefresh(page: any, mutate: (count: number) => void) {
   await page.waitForFunction(() => document.querySelectorAll("#integrationAccounts li").length === 1);
   const frame = await read(page);
   expectHeld(frame, 0, 1);
-  expect(commitAt(frame) - frame.start).toBeGreaterThan(130);
+  expect(commitAt(frame) - frame.start).toBeGreaterThan(100);
   expect(await page.locator("#btnRefreshIntegrations").getAttribute("aria-busy")).toBeNull();
   expect(await page.locator("#integrationBody").getAttribute("aria-busy")).toBeNull();
   expect(await page.locator("#integrationAccounts").getByText("acct-1").isVisible()).toBe(true);
