@@ -59,12 +59,14 @@ test.skipIf(!browserModule)("integrations settings manage accounts, plugins, rul
     await page.locator("#settingsTabIntegrations").click();
     expect(calls.some((call) => call.method === "GET" && call.path === "/channeld/integration")).toBe(true);
     // Reopening the panel refetches instead of reusing the first snapshot.
-    const getsBeforeReopen = calls.filter((call) => call.method === "GET" && call.path === "/channeld/integration").length;
-    const refetched = page.waitForResponse((response: any) => response.url().endsWith("/channeld/integration") && response.request().method() === "GET");
+    const integrationGetCount = () => calls.filter((call) => call.method === "GET" && call.path === "/channeld/integration").length;
+    const getsBeforeReopen = integrationGetCount();
     await page.locator("#settingsTabGeneral").click();
     await page.locator("#settingsTabIntegrations").click();
-    await refetched;
-    expect(calls.filter((call) => call.method === "GET" && call.path === "/channeld/integration").length).toBeGreaterThan(getsBeforeReopen);
+    // Reads are serialized: the refetch starts only after the first response lands.
+    for (let waited = 0; waited < 50 && integrationGetCount() === getsBeforeReopen; waited++)
+      await page.waitForTimeout(100);
+    expect(integrationGetCount()).toBeGreaterThan(getsBeforeReopen);
     await page.locator("#integrationDisabledHint").waitFor({ state: "visible" });
     expect(await page.locator("#inIntegrationsEnabled").isChecked()).toBe(false);
     expect(await page.locator("#integrationBody").isVisible()).toBe(false);
