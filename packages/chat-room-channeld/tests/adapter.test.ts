@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { AdapterProcess, adapterChildEnv } from "../src/adapter.ts";
+import { selectFeature } from "../src/protocol.ts";
 import type { AccountConfig } from "../src/config.ts";
 import { AdapterGoneError, writeFrame } from "../src/framing.ts";
 
@@ -93,7 +94,16 @@ process.stdin.on("data", (chunk) => {
       result: request.method === "initialize"
         ? {
             version: 1, eventSchema: 1, platform: "probe-platform", maxFrameBytes: 1048576,
-            accounts: { probe: { displayName: "Probe", account: { schema: [{ key: "TOKEN", type: "secret", required: true }] } } },
+            accounts: { probe: { displayName: "Probe", account: { schema: [{ key: "TOKEN", type: "secret", required: true }] }, features: {
+              "message.text": [{ version: "v1" }],
+              "message.post": [{ version: "example.com/v1" }],
+              "message.card": [
+                { version: "v1", direction: "send", limits: { update: true, maxUpdates: 20 } },
+                { version: "v2", direction: "send" },
+              ],
+              "bad id": [{ version: "v1" }],
+              "message.bad": [{ version: "1" }],
+            } } },
           }
         : { ready: true },
     }) + "\\n");
@@ -124,6 +134,18 @@ describe("adapter probe", () => {
     expect(probed.platform).toBe("probe-platform");
     expect(probed.capabilities?.displayName).toBe("Probe");
     expect(probed.capabilities?.account?.schema?.[0]?.key).toBe("TOKEN");
+    expect(probed.capabilities?.features?.["message.text"]).toEqual([{ version: "v1" }]);
+    expect(probed.capabilities?.features?.["message.post"]).toEqual([{ version: "example.com/v1" }]);
+    expect(selectFeature(probed.capabilities, "message.post", ["v1"])).toBeUndefined();
+    expect(selectFeature(probed.capabilities, "message.post", ["example.com/v1"])?.version).toBe("example.com/v1");
+    expect(probed.capabilities?.features?.["message.card"]).toEqual([
+      { version: "v1", direction: "send", limits: { update: true, maxUpdates: 20 } },
+      { version: "v2", direction: "send" },
+    ]);
+    expect(selectFeature(probed.capabilities, "message.card", ["v2", "v1"])?.version).toBe("v2");
+    expect(selectFeature(probed.capabilities, "message.card", ["v3"])).toBeUndefined();
+    expect(probed.capabilities?.features?.["bad id"]).toBeUndefined();
+    expect(probed.capabilities?.features?.["message.bad"]).toBeUndefined();
     expect(existsSync(marker)).toBe(false);
   });
 });

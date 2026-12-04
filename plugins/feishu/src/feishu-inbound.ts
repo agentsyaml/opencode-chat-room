@@ -34,6 +34,19 @@ function replaceMentions(text: string, mentions: unknown): string {
   return next;
 }
 
+function eventMentions(mentions: unknown): Array<{ id: string; name: string }> | undefined {
+  if (!Array.isArray(mentions)) return undefined;
+  const found: Array<{ id: string; name: string }> = [];
+  for (const item of mentions) {
+    if (!isRecord(item)) continue;
+    const name = stringValue(item.name);
+    const ids = isRecord(item.id) ? item.id : {};
+    const id = stringValue(ids.open_id) ?? stringValue(ids.user_id) ?? stringValue(ids.union_id);
+    if (name && id) found.push({ id, name });
+  }
+  return found.length ? found : undefined;
+}
+
 function richText(value: unknown): string | undefined {
   if (!Array.isArray(value)) return undefined;
   const parts: string[] = [];
@@ -73,7 +86,36 @@ function messageText(messageType: string, raw: string, mentions: unknown): strin
     return richText(post);
   }
   if (messageType === "audio") return audioLabel(parsed);
+  if (messageType === "interactive") return cardText(parsed);
   return undefined;
+}
+
+/** Interactive cards carry no message text; collect their visible strings instead of dropping them. */
+function cardText(parsed: Record<string, unknown>): string {
+  const parts: string[] = [];
+  collectCardStrings(parsed, parts, 0);
+  const unique = [...new Set(parts)].join(" / ");
+  return unique ? `[card] ${unique}`.slice(0, 5000) : "[card]";
+}
+
+function collectCardStrings(value: unknown, out: string[], depth: number): void {
+  if (depth > 8) return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectCardStrings(item, out, depth + 1);
+    return;
+  }
+  if (!isRecord(value)) return;
+  for (const key of ["title", "text", "content"]) {
+    const field = value[key];
+    if (typeof field === "string" && field.trim()) out.push(field.trim());
+    else if (isRecord(field) && typeof field.content === "string" && field.content.trim()) {
+      out.push(field.content.trim());
+    }
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "title" || key === "text" || key === "content") continue;
+    collectCardStrings(item, out, depth + 1);
+  }
 }
 
 function audioSeconds(parsed: Record<string, unknown>): number | undefined {
@@ -172,7 +214,7 @@ export function parseInboundEvent(payload: string, options: InboundOptions): Par
   if (direct) {
     if (!dm) return { ignored: "direct messages are not configured" };
     if (chatId !== dm.chatId) return { ignored: "chat is not the configured DM chat" };
-  } else if (!options.chats.has(chatId)) {
+  } else if (!options.chats.has("*") && !options.chats.has(chatId)) {
     return { ignored: "chat is not in FEISHU_INBOUND_CHATS" };
   }
 
@@ -191,6 +233,7 @@ export function parseInboundEvent(payload: string, options: InboundOptions): Par
   const rawContent = stringValue(message.content) ?? "";
   const text = messageText(messageType, rawContent, message.mentions);
   const attachments = messageAttachments(messageType, rawContent);
+  const mentions = eventMentions(message.mentions);
   if (!text && attachments.length === 0) return { ignored: `unsupported or empty ${messageType} message` };
 
   const source = { platform: "feishu", accountId: options.accountId, roomId: chatId };
@@ -224,6 +267,7 @@ export function parseInboundEvent(payload: string, options: InboundOptions): Par
       content: {
         ...(text ? { text } : {}),
         ...(attachments.length ? { attachments } : {}),
+        ...(mentions ? { mentions } : {}),
       },
     },
   };

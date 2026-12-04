@@ -177,10 +177,14 @@ export function roomSchema() {
       platform: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target platform identifier from forward_targets."),
       account: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target account identifier from forward_targets."),
       room: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target room identifier from forward_targets."),
-    }).optional().describe("For forward: one exact ready target from forward_targets; tool arguments cannot choose credentials."),
+    }).optional().describe("For forward and send: one exact ready target from forward_targets; tool arguments cannot choose credentials."),
+  forward: z.object({
+    platform: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target platform identifier from forward_targets."),
+    account: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target account identifier from forward_targets."),
+    room: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target room identifier from forward_targets."),
+  }).optional().describe("For send: queue the new reply to this exact target in the same call; sent first, then forwarded. Use forward_targets to read valid values."),
     resourceId: z.string().optional(),
     filePath: z.string().optional().describe("Local regular file to upload; central mode only; requires host read permission."),
-    text: z.string().max(5000).optional(),
     isQuestion: z.boolean().optional(),
     parentMessageId: z.string().optional().describe("For send: the ID of the message this one answers or replies to."),
     replyToMessageID: z.string().optional().describe("Legacy alias of parentMessageId for send."),
@@ -201,6 +205,7 @@ export function roomSchema() {
     reminderId: z.string().optional(),
     schedule: z.discriminatedUnion("type", [z.object({ type: z.literal("once"), at: z.string(), timezone: z.string().refine((value) => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "timezone must be an IANA timezone").optional() }), z.object({ type: z.literal("cron"), expression: z.string().regex(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/), timezone: z.string().refine((value) => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "timezone must be an IANA timezone").optional() })]).optional(),
     paused: z.boolean().optional(),
+    text: z.string().max(5000).optional(),
   }).superRefine((args, ctx) => {
     if (args.action === "join" && !args.name?.trim()) {
       ctx.addIssue({ code: "custom", path: ["name"], message: "name is required to join a room" });

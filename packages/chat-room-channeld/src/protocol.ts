@@ -57,13 +57,45 @@ export type AccountCapabilities = {
   env?: AccountField[];
 };
 
+/** A feature contract version such as `v1`. A `domain/` prefix means a different contract; matching is exact. */
+export const FEATURE_VERSION_PATTERN = /^(?:[A-Za-z0-9][A-Za-z0-9.-]*\/)?v[1-9]\d*$/;
+
+export type FeatureDirection = "receive" | "send" | "both";
+
+/** One capability, versioned on its own so features can evolve independently. */
+export type FeatureDeclaration = {
+  version: string;
+  direction?: FeatureDirection;
+  limits?: Record<string, string | number | boolean>;
+};
+
 /** Adapter-declared platform facts the generic host must not hardcode. */
 export type AdapterCapabilities = {
   displayName?: string;
   attachments?: AttachmentCapabilities;
   account?: AccountCapabilities;
   send?: { idempotency?: string };
+  /**
+   * Stable feature id to every version the adapter implements. An adapter may
+   * declare several versions of one feature; the host picks the highest it supports.
+   */
+  features?: Record<string, FeatureDeclaration[]>;
 };
+
+/** Return the first host-supported version of a feature, or undefined when none match. */
+export function selectFeature(
+  capabilities: AdapterCapabilities | undefined,
+  id: string,
+  hostVersions: string[],
+): FeatureDeclaration | undefined {
+  const declared = capabilities?.features?.[id];
+  if (!declared?.length) return undefined;
+  for (const version of hostVersions) {
+    const match = declared.find((feature) => feature.version === version);
+    if (match) return match;
+  }
+  return undefined;
+}
 
 export interface IngestEvent {
   schemaVersion: number;
@@ -77,7 +109,12 @@ export interface IngestEvent {
   parent?: MessageRef;
   occurredAt?: string;
   receivedAt: string;
-  content?: { text?: string; attachmentRefs?: string[]; attachments?: AttachmentRef[] };
+  content?: {
+    text?: string;
+    attachmentRefs?: string[];
+    attachments?: AttachmentRef[];
+    mentions?: Array<{ id: string; name: string }>;
+  };
   selectedMessage?: MessageRef;
   requestedTarget?: Endpoint;
   cause?: { rootEventId: string; visitedEndpoints: Endpoint[]; hopCount: number };

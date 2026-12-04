@@ -100,11 +100,11 @@ describe("feishu attachment sends", () => {
       expect(receipt.state).toBe("sent");
       const messages = fake.requests.filter((request) => request.url.startsWith("/open-apis/im/v1/messages"));
       expect(messages).toHaveLength(2);
-      const card = JSON.parse(messages[0]!.body) as { msg_type: string; content: string; uuid: string };
-      expect(card.msg_type).toBe("interactive");
-      expect(card.content).toContain("caption");
-      expect(card.content).not.toContain("[[resource:");
-      expect(card.uuid).toBe(deterministicUuid("key-1:text"));
+      const post = JSON.parse(messages[0]!.body) as { msg_type: string; content: string; uuid: string };
+      expect(post.msg_type).toBe("post");
+      expect(JSON.parse(post.content)).toEqual({ zh_cn: { content: [[{ tag: "md", text: "caption" }]] } });
+      expect(post.content).not.toContain("[[resource:");
+      expect(post.uuid).toBe(deterministicUuid("key-1:text"));
       const image = JSON.parse(messages[1]!.body) as { msg_type: string; content: string; uuid: string };
       expect(image.msg_type).toBe("image");
       expect(JSON.parse(image.content)).toEqual({ image_key: "img_1" });
@@ -113,6 +113,29 @@ describe("feishu attachment sends", () => {
       expect(upload.body).toContain('name="image_type"');
       expect(upload.body).toContain("message");
       expect(upload.body).toContain("photo.png");
+    } finally {
+      await fake.close();
+    }
+  });
+
+  test("renders mentions with an open id in the card text", async () => {
+    const fake = new FakeFeishu();
+    await fake.start();
+    try {
+      const receipt = await sendMessage(config(fake.baseUrl), state(), {
+        idempotencyKey: "key-mention",
+        target: { roomId: "oc_chat" },
+        payload: {
+          text: "@Alex 看一下",
+          mentions: [{ id: "ou_123", name: "Alex" }],
+        },
+      });
+      expect(receipt.state).toBe("sent");
+      const post = JSON.parse(
+        fake.requests.find((request) => request.url.startsWith("/open-apis/im/v1/messages"))!.body,
+      ) as { content: string };
+      const rendered = JSON.parse(post.content) as { zh_cn: { content: Array<Array<{ text: string }>> } };
+      expect(rendered.zh_cn.content[0]![0]!.text).toBe('<at user_id="ou_123">Alex</at> 看一下');
     } finally {
       await fake.close();
     }

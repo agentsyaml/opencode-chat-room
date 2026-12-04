@@ -103,6 +103,39 @@ test("send forwards parentMessageId and clientMessageID to /messages", async () 
   expect(calls[1]!.body).toEqual({ sessionID: "s1", text: "old", replyToMessageID: "m1" });
 });
 
+test("send with forward queues the reply in the same call", async () => {
+  const room = {
+    id: "r1", name: "dev", ownerId: "Alice", createdAt: 1, kind: "group",
+    participants: [{ id: "Alice", name: "Alice" }],
+    messages: [{ id: "m9", roomId: "r1", senderId: "Alice", senderSessionID: "s1", text: "answer", createdAt: 10 }],
+  };
+  const calls = stubFetch((call) => call.url.endsWith("/forward")
+    ? { status: 202, body: { eventId: "fwd-9" } }
+    : { body: room });
+  const output = await centerAction(opts, {
+    action: "send", roomId: "r1", target,
+    forward: target, text: "answer",
+  }, "s1");
+  expect(output).toBe('sent message_id=m9 room_id=r1\n{"status":"queued","eventId":"fwd-9"}');
+  expect(calls.map((call) => new URL(call.url).pathname)).toEqual(["/rooms/r1/messages", "/rooms/r1/forward"]);
+  expect(calls[1]!.body).toEqual({ sessionID: "s1", messageId: "m9", target });
+});
+
+test("send rejects a malformed forward target before calling the center", async () => {
+  const room = {
+    id: "r1", name: "dev", ownerId: "Alice", createdAt: 1, kind: "group",
+    participants: [{ id: "Alice", name: "Alice" }],
+    messages: [{ id: "m9", roomId: "r1", senderId: "Alice", senderSessionID: "s1", text: "answer", createdAt: 10 }],
+  };
+  const calls = stubFetch(() => ({ body: room }));
+  const output = await centerAction(opts, {
+    action: "send", roomId: "r1", text: "answer",
+    forward: { platform: "telegram", account: "ops" },
+  }, "s1");
+  expect(output).toContain("error: forward must be one exact target");
+  expect(calls).toHaveLength(1);
+});
+
 test("centerAction exposes get_message and catch_up without extra calls", async () => {
   const calls = stubFetch((call) => ({ body: call.url.includes("/catch-up") ? page : tombstone }));
   expect(JSON.parse(await centerAction(opts, { action: "get_message", roomId: "r1", messageId: "m2" }, "s1")))
@@ -122,6 +155,8 @@ test("V1 and V2 schemas expose get_message, catch_up and the send parent", async
     expect(schema.safeParse({ action: "catch_up", roomId: "r1", afterSeq: 3, limit: 200 }).success).toBe(true);
     expect(schema.safeParse({ action: "catch_up", roomId: "r1", limit: 201 }).success).toBe(false);
     expect(schema.safeParse({ action: "send", roomId: "r1", text: "answer", parentMessageId: "m1" }).success).toBe(true);
+    expect(schema.safeParse({ action: "send", roomId: "r1", text: "answer", forward: target }).success).toBe(true);
+    expect(schema.safeParse({ action: "send", roomId: "r1", text: "answer", forward: { platform: "x" } }).success).toBe(false);
   }
 });
 

@@ -1,6 +1,7 @@
 import { PgDatabase } from "./pg/database.ts";
 import { Database, type SQLQueryBindings, type StateDatabase } from "./pg/sqlite.ts";
 import { PUBLISHED_RESULT_PREFIX } from "./published.ts";
+import type { FeatureDeclaration } from "./protocol.ts";
 
 export type ChannelAccountState = "started" | "failed" | "disabled" | "unknown";
 
@@ -8,12 +9,14 @@ export type ChannelAccountState = "started" | "failed" | "disabled" | "unknown";
 export interface ChannelAccountRuntime {
   state: ChannelAccountState;
   lastError?: string;
+  features?: Record<string, FeatureDeclaration[]>;
 }
 
 export interface ChannelAccountStats {
   account: string;
   state: ChannelAccountState;
   lastError?: string;
+  features?: Record<string, FeatureDeclaration[]>;
   queueDepth: number;
   oldestBacklogAt: number | null;
   unknown: number;
@@ -183,6 +186,7 @@ function buildStats(
     account.state = live.state;
     const lastError = live.lastError ? sanitizeAccountError(live.lastError) : "";
     if (lastError) account.lastError = lastError;
+    if (live.features) account.features = live.features;
     accounts.set(key, account);
   }
 

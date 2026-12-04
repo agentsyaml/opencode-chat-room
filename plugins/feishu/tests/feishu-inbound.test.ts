@@ -473,6 +473,26 @@ describe("feishu inbound long connection", () => {
     await waitForAck(ws, 200);
   });
 
+  test("interactive cards ingest their visible text instead of being dropped", async () => {
+    const { http, ws } = await startFake();
+    const child = await boot(http, INBOUND_ENV);
+
+    ws.sendEvent(messageEvent({
+      eventId: "evt-card",
+      messageId: "om_card",
+      messageType: "interactive",
+      content: JSON.stringify({
+        title: "连接问题",
+        elements: [[{ tag: "text", text: "无法连接到服务" }]],
+      }),
+    }));
+
+    const ingest = await child.waitForIngest();
+    const content = ingest.params.content as { text?: string };
+    expect(content.text).toBe("[card] 连接问题 / 无法连接到服务");
+    await waitForAck(ws, 200);
+  });
+
   test("audio messages ingest a voice attachment and a duration label", async () => {
     const { http, ws } = await startFake();
     const child = await boot(http, INBOUND_ENV);
@@ -544,6 +564,16 @@ describe("feishu inbound long connection", () => {
     await waitForAck(ws, 200);
 
     expect(child.requests.filter((frame) => frame.method === "ingest")).toHaveLength(0);
+  });
+
+  test("a wildcard chat allowlist relays any group the bot can see", async () => {
+    const { http, ws } = await startFake();
+    const child = await boot(http, { ...DM_ENV, FEISHU_INBOUND_CHATS: "*" });
+
+    ws.sendEvent(messageEvent({ eventId: "evt-new", messageId: "om_new", chatId: "oc_brand_new" }));
+    const ingest = await child.waitForIngest();
+    expect(ingest.params).toMatchObject({ source: { roomId: "oc_brand_new" } });
+    await waitForAckCount(ws, 1);
   });
 
   test("inbound stays off by default and outbound is unchanged", async () => {

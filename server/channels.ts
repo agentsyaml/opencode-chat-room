@@ -25,7 +25,7 @@ import { createHost, type ChannelHost, type SpawnAdapter } from "../packages/cha
 import { validateTargets } from "../packages/chat-room-channeld/src/host-helpers.ts";
 import { EVENT_SCHEMA_VERSION, type Endpoint, type IngestEvent } from "../packages/chat-room-channeld/src/protocol.ts";
 import { matchRules, targetKey } from "../packages/chat-room-channeld/src/rules.ts";
-import { inboundRoomText, matchInboundRoutes } from "../packages/chat-room-channeld/src/inbound.ts";
+import { inboundRoomText, inboundRoutes } from "../packages/chat-room-channeld/src/inbound.ts";
 import { forwardAttachments, inboundAttachments, prepareSendPayload } from "./channel-attachments.ts";
 import {
   isTerminalDeliveryState,
@@ -147,9 +147,9 @@ export function createInboundRelay(config: ChannelConfig): {
   notificationOnly: (event: IngestEvent) => boolean;
 } {
   return {
-    notificationOnly: (event) => matchInboundRoutes(config, event).length > 0,
+    notificationOnly: (event) => inboundRoutes(config, event).length > 0,
     onIngestCommitted: async (event) => {
-      for (const route of matchInboundRoutes(config, event)) {
+      for (const route of inboundRoutes(config, event)) {
         const text = inboundRoomText(event, route);
         if (!text && !event.content?.attachments?.length) continue;
         // Resource uploads are idempotent per event, room, and index, so a
@@ -332,7 +332,8 @@ export function createChannelController(
   const handle = async (req: Request, url: URL): Promise<Response | undefined> => {
     const adminPath = url.pathname === "/channeld/reload"
       || url.pathname === "/channeld/enable"
-      || url.pathname === "/channeld/disable";
+      || url.pathname === "/channeld/disable"
+      || url.pathname === "/channeld/op";
     const integrationPath = url.pathname === "/channeld/plugins"
       || url.pathname.startsWith("/channeld/plugins/")
       || url.pathname === "/channeld/integration";
@@ -349,6 +350,22 @@ export function createChannelController(
     if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
 
     if (url.pathname === "/channeld/disable") return serial(disableCore);
+
+    if (url.pathname === "/channeld/op") {
+      if (!runtime) return json({ error: "relay is disabled; enable it first" }, 409);
+      const raw = await req.json().catch(() => undefined) as Record<string, unknown> | undefined;
+      const account = typeof raw?.account === "string" ? raw.account.trim() : "";
+      const op = typeof raw?.op === "string" ? raw.op.trim() : "";
+      if (!account || !op) return json({ error: "account and op are required" }, 400);
+      const params = raw?.params && typeof raw.params === "object" && !Array.isArray(raw.params)
+        ? raw.params as Record<string, unknown>
+        : {};
+      try {
+        return json({ ok: true, result: await runtime.host.runOp(account, op, params) });
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : String(error) }, 502);
+      }
+    }
 
     const body = await readAdminBody(req);
     if (!body.ok) return json({ error: "invalid request body" }, 400);

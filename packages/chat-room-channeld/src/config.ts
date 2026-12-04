@@ -47,6 +47,8 @@ export interface ChannelConfig {
   rules: RuleConfig[];
   /** Room notifications for inbound events; never matched by outbound rules. */
   inbound: InboundRoute[];
+  /** Optional room that receives inbound events with no matching route. */
+  inboundFallback?: string;
 }
 
 type RecordValue = Record<string, unknown>;
@@ -244,7 +246,10 @@ export function parseConfig(value: unknown): ChannelConfig {
     if (ruleKeys.has(key)) throw new ConfigError(`config: duplicate rule "${rule.id}" version ${rule.version}`);
     ruleKeys.add(key);
   }
-  return { stateFile, accounts, rules, inbound };
+  const inboundFallback = raw.inboundFallback === undefined
+    ? undefined
+    : stringValue(raw.inboundFallback, "inboundFallback");
+  return { stateFile, accounts, rules, inbound, ...(inboundFallback ? { inboundFallback } : {}) };
 }
 
 /** Load a config file. YAML parsing also accepts JSON documents. */

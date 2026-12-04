@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.7 — 2026-12-04
+
+- Declare Channel adapter capabilities per feature with exact versions, multiple versions per feature, status exposure, and one admin operation route (`POST /channeld/op`).
+- Feishu: 15 declared features covering chats, members, announcements, text, post, mentions, cards, images, files, audio, history, read receipts, edits, and recalls; ingest interactive cards as text; send text as `post` with the `md` tag; raise card and relay caps to 5000 characters.
+- Add a ChatRoom adapter that links one or more rooms through Channel with per-room cursors and deduplication.
+- Send a reply and queue its forward target in one call; declare the target before the text so a streaming sender can parse arguments first.
+- Route unmatched inbound messages to one fallback room, notification-only, with a wildcard group allowlist; never treat internal forward events as inbound.
+- Serve MCP over Streamable HTTP at `/mcp` with token auth, and mark the room tool `readOnlyHint`.
+- Switch rooms with plain ArrowUp/ArrowDown when the composer is empty; keep a draft and open dialogs from switching.
+- Draw an insertion line for room drag reordering; remove the delivered receipt badge; unify bubble radius at 16px; make the code-preview context menu opaque.
+
 ## 0.8.6 — 2026-12-03
 
 - Show confirmed OpenCode V2 notification delivery separately from read receipts. Delivery does not advance the read state or turn the badge green.

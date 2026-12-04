@@ -13,9 +13,11 @@ import {
   rpcError,
   rpcRequest,
   rpcResult,
+  FEATURE_VERSION_PATTERN,
   type Endpoint,
   type AccountField,
   type AdapterCapabilities,
+  type FeatureDeclaration,
   type IngestEvent,
   type JsonRpcId,
   type MessageRef,
@@ -157,7 +159,48 @@ function readCapabilities(result: unknown, accountId: string): AdapterCapabiliti
     const value = (send as Record<string, unknown>).idempotency;
     if (typeof value === "string" && value.trim()) capabilities.send = { idempotency: value.trim() };
   }
+  const features = readFeatures(entry.features);
+  if (features) capabilities.features = features;
   return Object.keys(capabilities).length ? capabilities : undefined;
+}
+
+const FEATURE_ID_PATTERN = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
+
+function readFeatures(raw: unknown): Record<string, FeatureDeclaration[]> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const features: Record<string, FeatureDeclaration[]> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!FEATURE_ID_PATTERN.test(id)) continue;
+    const declared = (Array.isArray(value) ? value : [value])
+      .map(readFeature)
+      .filter((feature): feature is FeatureDeclaration => feature !== undefined);
+    if (declared.length) features[id] = declared;
+  }
+  return Object.keys(features).length ? features : undefined;
+}
+
+function readFeature(raw: unknown): FeatureDeclaration | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const entry = raw as Record<string, unknown>;
+  if (typeof entry.version !== "string" || !FEATURE_VERSION_PATTERN.test(entry.version)) return undefined;
+  const feature: FeatureDeclaration = { version: entry.version };
+  if (entry.direction === "receive" || entry.direction === "send" || entry.direction === "both") {
+    feature.direction = entry.direction;
+  }
+  const limits = readLimits(entry.limits);
+  if (limits) feature.limits = limits;
+  return feature;
+}
+
+function readLimits(raw: unknown): Record<string, string | number | boolean> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const limits: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      limits[key] = value;
+    }
+  }
+  return Object.keys(limits).length ? limits : undefined;
 }
 
 export class AdapterProcess {
@@ -242,6 +285,15 @@ export class AdapterProcess {
 
     this.#started = true;
     log.info("adapter started", { account: this.#account.id });
+  }
+
+  /**
+   * Platform operation declared by the adapter (history, members, ...).
+   * The adapter rejects ops it did not declare or lacks permission for.
+   */
+  async op(op: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    if (!this.#started) throw new Error(`adapter ${this.#account.id} is not started`);
+    return this.#call("op", { op, ...params }, this.#sendTimeoutMs);
   }
 
   /**

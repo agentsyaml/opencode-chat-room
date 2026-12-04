@@ -225,6 +225,7 @@ async function forwardMessage(
 /** Store sends and accept every delivery with the given terminal state. */
 function fakeAdapter(state: "sent" | "permanent" | "unknown" = "sent") {
   const sends: Array<{ target: unknown; payload: unknown }> = [];
+  const ops: Array<{ op: string; params: Record<string, unknown> }> = [];
   const spawnAdapter: SpawnAdapter = () => ({
     start: async () => {},
     send: async (_deliveryId, _attemptId, _idempotencyKey, target, payload) => {
@@ -234,9 +235,13 @@ function fakeAdapter(state: "sent" | "permanent" | "unknown" = "sent") {
       }
       return { state, detail: "rejected by test" };
     },
+    op: async (op: string, params: Record<string, unknown>) => {
+      ops.push({ op, params });
+      return { ok: true, data: { op } };
+    },
     stop: async () => {},
   });
-  return { sends, spawnAdapter };
+  return { sends, ops, spawnAdapter };
 }
 
 async function waitFor(check: () => Promise<boolean> | boolean, timeout = 3000): Promise<void> {
@@ -722,6 +727,7 @@ test("a forward creates one delivery, one system message, and a stable dedup key
     expect(stats.accounts).toContainEqual(expect.objectContaining({ account: "telegram/test" }));
     expect(JSON.stringify(stats)).not.toContain("hello channel");
 
+
     // Same message and target: the dedup key returns the first event, not a twin.
     const replay = await post("request-two");
     expect(replay?.status).toBe(202);
@@ -757,6 +763,31 @@ test("a forward creates one delivery, one system message, and a stable dedup key
     expect((await channelRoutes(outsider, url, runtime))?.status).toBe(404);
   } finally {
     await stopChannels(runtime);
+  }
+});
+
+test("admin op route runs one adapter operation", async () => {
+  const { roomId, directory } = await makeRoom("admin-op");
+  const configPath = writeChannelConfig(directory, roomId);
+  const { ops, spawnAdapter } = fakeAdapter("sent");
+  const controller = createChannelController(settings(configPath), {
+    spawnAdapter,
+    env: adminEnv({ CHATROOM_ALLOW_ADMIN: "true" }),
+    persistSettings: () => false,
+  });
+  try {
+    await controller.start();
+    const url = new URL("http://center.test/channeld/op");
+    const response = await controller.handle(adminRequest(url, {
+      account: "test",
+      op: "message.history",
+      params: { chatId: "chat" },
+    }), url);
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({ ok: true, result: { ok: true, data: { op: "message.history" } } });
+    expect(ops).toEqual([{ op: "message.history", params: { chatId: "chat" } }]);
+  } finally {
+    await controller.stop();
   }
 });
 

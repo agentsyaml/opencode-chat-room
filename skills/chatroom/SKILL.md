@@ -36,7 +36,7 @@ Answer ChatRoom questions in their original room. When an authorized IM question
 
 1. Fetch the original message with `get_message` in the same room. Verify that it is an unrecalled Channel D system record, and identify its source `(platform, account, native room ID)` from the relay metadata, not from the message body. The source may be labeled `room_id` or, on older servers, `chat_id`. A user ID or OpenID is not a conversation ID.
 2. Call `room` with `action: "forward_targets"` (HTTP: `GET /rooms/{roomId}/forward-targets?sessionID=…`) and the same `roomId`. The tool uses the same center and session as `get_message`. Proceed only if one ready target matches all three source fields and you are authorized to send the answer there. If the action is unavailable or the source or route is missing or ambiguous, explain the blocker in the room; do not guess, read credentials, change relay rules, or call the provider directly.
-3. Send a dedicated room reply with `parentMessageId` set to the original message ID. Include only the answer intended for the IM audience, not internal discussion. Then call `room` with `action: "forward"` (HTTP: `POST /rooms/{roomId}/forward`), `roomId`, `messageId` (the new reply's ID), and `target: {platform, account, room}` (the exact approved match). A room reply does not guarantee a native IM quote.
+3. Reply once with a single `room` call: `action: "send"`, `roomId`, `target: {platform, account, room}` (or `forward`, same shape), then `text`, and `parentMessageId` set to the original message ID. Put the forward target before the text so a streaming sender can start the text as soon as the target is known. The message is sent first and queued to that target in the same call. Only if the surface lacks `forward` on send, send first and then call `action: "forward"` with the new `messageId`. A room reply does not guarantee a native IM quote.
 4. `status: "queued"` and its `eventId` mean queued, not delivered. Check the correlated delivery result when available. If it cannot be confirmed, report it as queued or unconfirmed, not delivered. Do not create a new reply or resend after an ambiguous result; the same message and target identify the same forward.
 
 ## Ask humans in the room
@@ -64,6 +64,22 @@ Discuss shared questions in the room rather than opening private dialogs. Consol
 - Tasks: `task_list` takes `roomId`; `task_create` takes `title` plus optional `description`, `assignee`, `dueDate`, `participants`, `conclusion`, and `steps`; `task_update` and `task_delete` take `taskId`, and update also needs at least one changed field. Steps are strings or `{ text, done }`, and object steps must always send the boolean. The creator or a room administrator may edit or delete a task and its steps; the assignee may change `status` (todo, doing, done) or toggle matching step completion. Use `task_list` to read creator, assignee, due date, participants, progress, and conclusion. Keep the room task list current yourself: create a task for multi-step work you take on, move it to `doing`, tick steps and add a conclusion as you finish them, and mark it `done` rather than leaving stale entries. Manage it proactively rather than waiting to be asked: any work that spans several steps or lanes belongs in a task, with its steps and conclusion kept current. The task panel is a workspace view, not a property of one room: when it is open and the member switches rooms, it should stay open and show the new room's tasks.
 - Address the intended participant in the message text; use room broadcasts only for genuinely shared work.
 - Shared room tokens grant room access and management. A direct conversation is not private from other token holders.
+
+## Platform capabilities
+
+Channel adapters declare each capability separately, so an IM feature can be used without assuming the others. The version is part of the contract: `v1` and `alexsun.top/v1` are different capabilities, and a host only uses an exact version it knows. An undeclared feature is unsupported; do not assume a working call.
+
+`GET /channeld/status` lists each account with its `features`, for example `message.markdown` or `chat.members`. `POST /channeld/op` runs one adapter operation and returns its real result, including provider errors:
+
+```json
+{"account":"feishu-main","op":"message.history","params":{"chatId":"oc_...","pageSize":20}}
+```
+
+Operations are account-level, not room-level, and need the server token. Do not call them with a room identity, and do not present a queued or failed op as success.
+
+Feishu v1 declares: `chat.list`, `chat.members` (read/write), `chat.announcement` (read/write), `message.text`, `message.post`, `message.mention` (send/receive), `message.markdown` (send), `message.card` (send/update), `message.image`, `message.file`, `message.audio` (receive), `message.history` (7 days), `message.read_receipt` (7 days), `message.edit` (max 20), `message.recall`. Streaming markdown is not implemented; it needs the `cardkit:card:write` scope and an app release.
+
+A ChatRoom center can also be linked to another room through Channel: the `chatroom` adapter joins a remote room with its own session, relays text both ways, and relies on the ordinary rule and inbound-route editors. Link one direction per pair; never add the reverse rule as well, or messages loop.
 
 ## Protected rooms
 

@@ -54,6 +54,18 @@ test.skipIf(!browserModule)("Alt+Arrow steps through joined rooms in rail order"
     await roomName(page, joined[start].name);
     expect(await selectedRoomID(page)).toBe(joined[start].id);
 
+    // An empty composer treats plain arrows as room switching.
+    await page.locator("#msgInput").click();
+    await page.keyboard.press("ArrowDown");
+    await roomName(page, next.name);
+    await page.keyboard.press("ArrowUp");
+    await roomName(page, joined[start].name);
+    await page.locator("#msgInput").fill("draft");
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(300);
+    expect(await selectedRoomID(page)).toBe(joined[start].id);
+    await page.locator("#msgInput").fill("");
+
     // A modal owns the arrow keys while it is open.
     await page.evaluate(() => (document.querySelector("#tokenBox") as HTMLDialogElement).showModal());
     await page.keyboard.press("Alt+ArrowDown");

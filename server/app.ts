@@ -5,6 +5,7 @@ import { addressingRoutes } from "./addressing-routes.ts";
 import type { ChannelController } from "./channels.ts";
 import { historyRoute } from "./history-route.ts";
 import { joinRequestRoutes } from "./join-requests.ts";
+import { mcpHttpRoutes } from "./mcp-http.ts";
 import { memberRoutes } from "./member-routes.ts";
 import { messageRecallRoutes } from "./message-recall-routes.ts";
 import { roomManagement } from "./newrooms.ts";
@@ -24,6 +25,7 @@ export type AppOptions = {
   operatorToken?: string;
   serveWakeUrl: string;
   channeld: () => ChannelController | undefined;
+  mcp?: { center: string; sessionID: string };
 };
 
 const json = (body: unknown, status = 200) =>
@@ -42,6 +44,10 @@ export function createApp(options: AppOptions): (req: Request) => Promise<Respon
     // The operator panel owns /system before any page, asset or shared-token path.
     if (p === "/system" || p.startsWith("/system/")) {
       return operatorRoutes(req, url, { here: options.here, token: operatorToken });
+    }
+    if (options.mcp) {
+      const mcp = await mcpHttpRoutes(req, url, { ...options.mcp, token: options.token });
+      if (mcp) return mcp;
     }
     const page = await pageRoutes(req, url, options.here, options.channeld()?.enabled ?? false);
     if (page) return page;

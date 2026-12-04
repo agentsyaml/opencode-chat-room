@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { cardVersionFromEnv, type CardVersion } from "./feishu-card.ts";
 import { parseInboundEvent } from "./feishu-inbound.ts";
 import { FeishuLiveConnection } from "./feishu-live.ts";
+import { runOp } from "./feishu-ops.ts";
 import {
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
@@ -359,6 +360,23 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
               idempotency: "persistent_delivery_key",
               card: ["1.0", "2.0"],
             },
+            features: {
+              "chat.list": [{ version: "v1", direction: "both" }],
+              "chat.members": [{ version: "v1", direction: "both", limits: { write: true } }],
+              "chat.announcement": [{ version: "v1", direction: "both", limits: { write: true } }],
+              "message.text": [{ version: "v1", direction: "both" }],
+              "message.post": [{ version: "v1", direction: "both" }],
+              "message.mention": [{ version: "v1", direction: "both", limits: { send: true, receive: true } }],
+              "message.markdown": [{ version: "v1", direction: "send", limits: { via: "card" } }],
+              "message.card": [{ version: "v1", direction: "send", limits: { update: true } }],
+              "message.image": [{ version: "v1", direction: "both" }],
+              "message.file": [{ version: "v1", direction: "both" }],
+              "message.audio": [{ version: "v1", direction: "receive" }],
+              "message.history": [{ version: "v1", direction: "receive", limits: { windowDays: 7 } }],
+              "message.read_receipt": [{ version: "v1", direction: "send", limits: { windowDays: 7 } }],
+              "message.edit": [{ version: "v1", direction: "send", limits: { maxEdits: 20 } }],
+              "message.recall": [{ version: "v1", direction: "send" }],
+            },
             ...(!("error" in config) && config.inbound ? { ingress: "durable_outbox" } : {}),
           },
         },
@@ -418,6 +436,24 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
       logLine(state.accountId, `send ${receipt.state}${receipt.detail ? `: ${receipt.detail}` : ""}`);
     }
     await writeFrame(process.stdout, rpcResult(id, receipt));
+    return;
+  }
+
+  if (method === "op") {
+    if (!state.started || !state.config) {
+      await writeFrame(process.stdout, rpcError(id, RPC_INTERNAL_ERROR, "adapter is not started"));
+      return;
+    }
+    const params = (message.params ?? {}) as Record<string, unknown>;
+    const op = typeof params.op === "string" ? params.op : "";
+    const run = runOp(state.config, state, op, params);
+    if (!run) {
+      await writeFrame(process.stdout, rpcError(id, RPC_METHOD_NOT_FOUND, `unknown op: ${op}`));
+      return;
+    }
+    const result = await run;
+    if (!result.ok) logLine(state.accountId, `op ${op} failed: ${result.detail}`);
+    await writeFrame(process.stdout, rpcResult(id, result));
     return;
   }
 

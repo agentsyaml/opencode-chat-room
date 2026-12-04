@@ -125,6 +125,12 @@ test.skipIf(!browserModule)("recently viewed images survive offline within an id
       const items = response ? await response.json() : [];
       return !items.some((item: any) => item.url === url);
     }, imageURL, { timeout: 10000 });
+    // Under load the body can be evicted just after the index drops it; wait for both.
+    await page.waitForFunction(async (url: string) => {
+      const cache = await caches.open("oc-chat-media");
+      const keys = await cache.keys();
+      return !keys.some((key: Request) => key.url === url);
+    }, imageURL, { timeout: 10000 });
     await context.unroute(routePattern);
     expect((await fetchImage(page, imageURL)).cache).toBe("miss");
     expect((await fetchImage(page, imageURL)).cache).toBe("hit");

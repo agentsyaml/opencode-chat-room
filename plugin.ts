@@ -281,10 +281,14 @@ export const roomArgs = z.object({
     platform: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target platform identifier from forward_targets."),
     account: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target account identifier from forward_targets."),
     room: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target room identifier from forward_targets."),
-  }).optional().describe("For forward: one exact ready target from forward_targets; tool arguments cannot choose credentials."),
+  }).optional().describe("For forward and send: one exact ready target from forward_targets; tool arguments cannot choose credentials."),
+  forward: z.object({
+    platform: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target platform identifier from forward_targets."),
+    account: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target account identifier from forward_targets."),
+    room: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target room identifier from forward_targets."),
+  }).optional().describe("For send: queue the new reply to this exact target in the same call; sent first, then forwarded. Use forward_targets to read valid values."),
   resourceId: z.string().optional().describe("Resource UUID returned by upload_resource. read_resource and delete_resource also require roomId."),
   filePath: z.string().optional().describe("Absolute path to a regular local file to upload; central mode only; requires host read permission."),
-  text: z.string().max(5000).optional().describe("Message text, at most 5000 characters; required for send."),
   isQuestion: z.boolean().optional().describe("For send: mark the message as a question awaiting an answer."),
   parentMessageId: z.string().optional().describe("For send: the ID of the message this one answers or replies to."),
   replyToMessageID: z.string().optional().describe("Legacy alias of parentMessageId for send."),
@@ -306,6 +310,7 @@ export const roomArgs = z.object({
   schedule: z.discriminatedUnion("type", [z.object({ type: z.literal("once"), at: z.string(), timezone: z.string().refine((value) => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "timezone must be an IANA timezone").optional() }), z.object({ type: z.literal("cron"), expression: z.string().regex(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/), timezone: z.string().refine((value) => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "timezone must be an IANA timezone").optional() })]).optional(),
   paused: z.boolean().optional(),
   joinPolicy: z.enum(["open", "approval"]).optional().describe("For create: \"approval\" holds new identities as pending until a human administrator approves them; central mode only."),
+  text: z.string().max(5000).optional().describe("Message text, at most 5000 characters; required for send."),
 }).superRefine((args, ctx) => {
   if (args.action === "join" && !args.name?.trim()) {
     ctx.addIssue({ code: "custom", path: ["name"], message: "name is required to join a room; pass your participant display name" });

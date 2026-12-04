@@ -18,7 +18,7 @@ import type { InboxItem } from "./center-inbox.ts";
 import { assertDeliveryLease } from "./session-delivery.ts";
 import { formatTasks, taskFields, validateTaskFields, type Task } from "../agent/task-tool.ts";
 import type { CatchUpOptions, CatchUpPage } from "../protocol/addressing.ts";
-import { runForwardAction } from "./forward-client.ts";
+import { isForwardTarget, runForwardAction } from "./forward-client.ts";
 export { queueAdmissionId } from "./queue.ts";
 export { createQueueTransport, sendAsyncNotification, sendQueue } from "./queue-transport.ts";
 export type { QueueTransport, PushResult } from "./queue-transport.ts";
@@ -222,6 +222,7 @@ export async function centerAction(
     protocol?: "v1" | "v2";
     joinPolicy?: "open" | "approval";
     target?: unknown;
+    forward?: unknown;
   },
   sessionID: string,
 ): Promise<string> {
@@ -427,7 +428,18 @@ export async function centerAction(
       const sentID = [...parsed.messages].reverse()
         .find((message) => message.senderSessionID === sessionID && message.text === args.text!.trim())?.id
         ?? parsed.messages.at(-1)?.id;
-      return `sent${sentID ? ` message_id=${sentID}` : ""} room_id=${parsed.id}`;
+      const sent = `sent${sentID ? ` message_id=${sentID}` : ""} room_id=${parsed.id}`;
+      if (args.forward === undefined) return sent;
+      if (!isForwardTarget(args.forward)) {
+        return `${sent}\nerror: forward must be one exact target {platform, account, room} from forward_targets`;
+      }
+      if (!sentID) return `${sent}\nerror: forward skipped because the sent message id is unknown`;
+      const forwarded = await runForwardAction(
+        opts,
+        { action: "forward", roomId: args.roomId, messageId: sentID, target: args.forward },
+        sessionID,
+      );
+      return `${sent}\n${forwarded}`;
     }
     case "recall": {
       if (!args.roomId) return "error: roomId is required; use a room UUID from the room list, not the room name";

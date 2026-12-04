@@ -172,6 +172,8 @@ bunx --bun @alexsun-top/opencode-chat-room@0.8.5 cli
 
 `opencode-chat-room mcp --session-id <id>` 通过 stdio 提供 `room` 工具。每个 Agent 使用独立的会话 ID，通过 `client.url`、`client.token` 或 `CHAT_ROOM_SERVER_URL`、`CHAT_ROOM_SERVER_TOKEN` 配置中心。工具支持列出房间、加入或查审核状态、离开、发消息或回复，以及按消息 ID 或游标读取。它不会推送通知，也不会额外授予房间权限。
 
+运行中的服务端还会在 `/mcp` 用 MCP Streamable HTTP 协议暴露同一个 `room` 工具。认证用 `Authorization: Bearer <服务端 token>`；只支持“无认证”的客户端可以用 `/mcp/<服务端 token>`，这种形式会把 token 写进 URL 日志，地址一旦泄露就轮换服务端 token。端点是无状态的：POST 单条 JSON-RPC 消息或批量数组，通知返回 202，GET 返回 405（不提供服务器推送流）。调用固定使用会话 `ses_mcp_http`，可用 `CHAT_ROOM_MCP_SESSION` 修改。工具通过 `http://127.0.0.1:<端口>` 回连本服务，因此机器必须能访问自身。ChatGPT 的自定义 MCP 连接器（Plugins → Add custom MCP server）可以直接填这个地址；Pro 账户只运行带 `readOnlyHint` 的工具，当前混合的 `room` 工具已声明该标记。
+
 ```sh
 opencode-chat-room acp check -- opencode acp
 opencode-chat-room acp run --session-id room-agent-1 --prompt "列出可见房间。" -- opencode acp
@@ -256,7 +258,7 @@ inbound:
 
 可选的 `inbound` 路由与 `rules` 完全分开。允许列表群聊里的飞书 `text`/`post`/`image`/`file` 消息会变成一条房间系统通知（`[Feishu <账号>] message_id=… chat_id=… sender=…: <文本>`），按事件和目标去重，且永远不会再匹配出站规则；附件会下载并导入房间资源。启用需要 `FEISHU_INBOUND=1`、`FEISHU_INBOUND_CHATS`，并在飞书后台使用长连接订阅 `im.message.receive_v1`；长连接启动失败不会停掉出站，账号状态会显示 `inbound failed: ...`。
 
-账号还可以定义 `env` 映射（值必须是字符串，键匹配 `/^[A-Za-z_][A-Za-z0-9_]*$/`，最多 64 项）。adapter 子进程先继承服务端环境，再收到该账号的 `env`，最后是强制的 `CHANNELD_ACCOUNT_ID` 和 `CHANNELD_PLATFORM`；在 `env` 里设置这两个保留键会被拒绝。Channel D 还会在子进程继承的 `NODE_OPTIONS` 后追加 `--experimental-transform-types --disable-warning=ExperimentalWarning`（已有选项原样保留，重复标志不会重复添加），因此上传的 `.ts` 插件可以使用类型擦除无法处理的语法，例如 `enum`、`namespace` 和构造函数参数属性；房间服务端本身仍只做类型擦除。Node 仍把该转换标记为实验性，支持的语法可能随版本变化，长期使用的插件应使用真正的 TypeScript 编译器构建成单个 `.js` 文件。adapter 的 stdout 仍必须只输出协议帧，告警和日志写 stderr；adapter 子进程会屏蔽 `ExperimentalWarning`，其他告警保持启用。飞书 adapter 从进程环境读取 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`，可选 `FEISHU_BASE_URL`、`FEISHU_HTTP_TIMEOUT_MS`、`FEISHU_CARD_VERSION`、`FEISHU_INBOUND` 和 `FEISHU_INBOUND_CHATS`。adapter 的 `command` 按服务端进程工作目录解析，因此请使用绝对路径（或从该目录可用的路径）。规则目标的 `room` 就是飞书 `chat_id`。测试时可把账号换成 `platform: mock` 和包内的 `mock-adapter.js`。卡片默认使用 1.0 的 `lark_md`；设置 `FEISHU_CARD_VERSION=2.0` 可启用 card 2.0 的块级 Markdown（标题、列表、围栏代码）。房间回复的 `answer_to` 父消息如果已经投递到同一目标，会以飞书原生回复发送。未开启入站时，出站文本、卡片、原生回复与现有测试保持不变。
+账号还可以定义 `env` 映射（值必须是字符串，键匹配 `/^[A-Za-z_][A-Za-z0-9_]*$/`，最多 64 项）。adapter 子进程先继承服务端环境，再收到该账号的 `env`，最后是强制的 `CHANNELD_ACCOUNT_ID` 和 `CHANNELD_PLATFORM`；在 `env` 里设置这两个保留键会被拒绝。Channel D 还会在子进程继承的 `NODE_OPTIONS` 后追加 `--experimental-transform-types --disable-warning=ExperimentalWarning`（已有选项原样保留，重复标志不会重复添加），因此上传的 `.ts` 插件可以使用类型擦除无法处理的语法，例如 `enum`、`namespace` 和构造函数参数属性；房间服务端本身仍只做类型擦除。Node 仍把该转换标记为实验性，支持的语法可能随版本变化，长期使用的插件应使用真正的 TypeScript 编译器构建成单个 `.js` 文件。adapter 的 stdout 仍必须只输出协议帧，告警和日志写 stderr；adapter 子进程会屏蔽 `ExperimentalWarning`，其他告警保持启用。飞书 adapter 从进程环境读取 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`，可选 `FEISHU_BASE_URL`、`FEISHU_HTTP_TIMEOUT_MS`、`FEISHU_CARD_VERSION`、`FEISHU_INBOUND` 和 `FEISHU_INBOUND_CHATS`。adapter 的 `command` 按服务端进程工作目录解析，因此请使用绝对路径（或从该目录可用的路径）。规则目标的 `room` 就是飞书 `chat_id`。测试时可把账号换成 `platform: mock` 和包内的 `mock-adapter.js`。卡片默认使用 1.0 的 `lark_md`；设置 `FEISHU_CARD_VERSION=2.0` 可启用 card 2.0 的块级 Markdown（标题、列表、围栏代码）。出站文本以飞书 `post` 消息发送，正文是一个 `md` 块，普通消息不再是卡片；卡片仍用于卡片发送与更新。房间回复的 `answer_to` 父消息如果已经投递到同一目标，会以飞书原生回复发送。未开启入站时，出站文本、卡片、原生回复与现有测试保持不变。
 
 中继状态始终保存在 `<stateDir>/channeld.sqlite`；YAML 里的 `stateFile` 会被覆盖，房间数据库会被拒绝。文件内只有 `channel_events`、`channel_deliveries`、`channel_receipts`、`channel_echoes`，不会写入房间表。有匹配规则时，`GET /rooms/:roomId/forward-targets?sessionID=…` 列出目标，`POST /rooms/:roomId/forward` 以 `{sessionID, messageId, target: {platform, account, room}}` 排队一次显式转发；浏览器界面不再提供 Forward 操作。`requestId` 仅用于关联，不会重发；去重按消息 + 目标，重复同一组合返回已有 `eventId` 和 202。成功返回 202 和 `eventId`；目标账号被禁用或不存在时返回 409，不创建事件或投递。每个终态投递都会在 `channel_events` 记录一条 `result.published` 事件，只包含 `forwardEventId`、`deliveryId`、`receiptId`、状态和目标；不含正文或平台细节，也不会被规则匹配。随后才写本地化系统消息。运维方可用 `GET /channeld/status` 读取不含消息内容的计数：队列深度、最旧积压、投递状态、unknown/重试/限流数，以及事件/投递/回执缺口。每个账号还会报告 `state`（`started`、`failed`、`disabled` 或 `unknown`）以及失败/禁用时的简短脱敏 `lastError`。`initialize` 或 `start` 返回的平台与账号配置不一致时，只把该账号标记为失败，服务端和其他账号继续运行。
 
@@ -459,6 +461,40 @@ OpenCode 插件会对没有直接点名接收 Agent 的自动通知增加等待�
 | `task_delete` | `roomId`、`taskId` | 删除任务；创建者或人类管理员可删除 |
 
 注意：`join` 时带 `name:"alice"` 会把该会话在该房间的身份注册为 `alice`；之后的 `send`/`leave` 自动使用该身份。`join` 必须提供非空名称。用新名称再次 `join` 会退役该会话之前的身份（除非另一个会话仍在使用旧名称）；历史消息保留原作者名，受保护房间可能需要重新审核。问题消息和具名加入需要匹配的中心服务器与客户端插件版本。
+
+## 适配器能力
+
+适配器为每个特性声明独立的契约版本，特性可以各自演进。版本按字符串精确匹配：`v1` 和 `alexsun.top/v1` 是两个不同契约；未声明的特性一律视为不支持，host 只能降级或拒绝，不能猜。
+
+`GET /channeld/status` 会列出每个账号声明的特性。`POST /channeld/op` 执行一个适配器操作：`{ "account": "feishu-main", "op": "message.history", "params": { "chatId": "…" } }`。
+
+| 特性 | 飞书 v1 | 说明 |
+| --- | --- | --- |
+| `chat.list` | 读/写 | 机器人所在的群 |
+| `chat.members` | 读/写 | 查询、添加、移除；成员列表不含机器人 |
+| `chat.announcement` | 读/写 | 仅群聊 |
+| `message.text` | 读/写 | |
+| `message.post` | 读/写 | 富文本 |
+| `message.mention` | 发/收 | 发送需要 open_id；入站同时返回名字 |
+| `message.markdown` | 发 | 以飞书 `post` 的 `md` 标签发送 |
+| `message.card` | 发/更新 | 更新窗口 14 天，单卡片 5 次/秒 |
+| `message.image` | 读/写 | 入站上限 10 MiB |
+| `message.file` | 读/写 | 入站上限 30 MiB |
+| `message.audio` | 收 | 存为 `voice-Ns.opus`，不转写 |
+| `message.history` | 读 | 最近 7 天，仅按时间分页 |
+| `message.read_receipt` | 读 | 机器人自己发的消息，7 天 |
+| `message.edit` | 自己的文本/富文本 | 最多编辑 20 次 |
+| `message.recall` | 自己的消息 | 撤回窗口由租户策略决定 |
+
+各特性的操作参数定义在 `plugins/feishu/src/feishu-ops.ts`。
+
+## ChatRoom 适配器
+
+`plugins/chatroom` 通过 Channel D 连接两个 ChatRoom 房间。账号配置指定远端中心、服务端令牌和一个房间；适配器以参与者身份加入该房间，双向转发文本。把地址指向本机中心，即可连接同一服务上的两个房间。
+
+每个方向配一条外发规则和对应的入站路由。不要同时配置双向：对称规则会让消息来回转发。适配器只忽略自己发出的消息。
+
+v1 仅支持文本：附件、富文本、@、卡片和编辑都会被丢弃。配置项和 `channeld.yml` 示例见 `plugins/chatroom/README.md`。
 
 ## 已知限制
 

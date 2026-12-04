@@ -17,6 +17,10 @@ const serve = createApp({
   token: bootstrap.token,
   serveWakeUrl: bootstrap.serveWakeUrl,
   channeld: () => channels,
+  mcp: {
+    center: `http://127.0.0.1:${bootstrap.port}`,
+    sessionID: process.env.CHAT_ROOM_MCP_SESSION ?? "ses_mcp_http",
+  },
 });
 // Test-only request accounting: asset hits prove whether a warm open re-downloaded.
 const handle: typeof serve = process.env.CHAT_ROOM_TEST_ACCESS_LOG === "1"

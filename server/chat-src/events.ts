@@ -503,7 +503,11 @@ export function initEvents(app: EventsApp) {
       app.closePanels();
       $("#btnRoomOptions").focus();
     }
-    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+    const composer = $("#msgInput") as ComposerEditor | null;
+    const composerEmpty = !!composer && event.target === composer && !composer.draftValue.trim();
+    // An empty composer has no history to walk, so plain arrows switch rooms.
+    const plainSwitch = composerEmpty && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    if ((event.altKey || plainSwitch) && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       // Same switch as a rail row click on a joined room, in the order the rail renders.
       const joined = (app.state.availableRooms || []).filter((room) => app.state.rooms.has(room.id));
       const index = joined.findIndex((room) => room.id === app.state.room?.id);

@@ -23,6 +23,8 @@ export interface AdapterHandle {
     target: Endpoint,
     payload: unknown,
   ): Promise<SendReceipt>;
+  /** Optional platform operation declared through capabilities. */
+  op?(op: string, params: Record<string, unknown>): Promise<unknown>;
   stop(): Promise<void>;
 }
 
@@ -115,6 +117,14 @@ export class ChannelHost {
   }
 
   /** Read-only view for routes: unknown ids or platform mismatches are missing. */
+  /** Run a capability-declared platform operation on a started adapter. */
+  async runOp(accountId: string, op: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    const adapter = this.#adapters.get(accountId);
+    if (!adapter) throw new Error(`adapter ${accountId} is not running`);
+    if (!adapter.op) throw new Error(`adapter ${accountId} does not support operations`);
+    return adapter.op(op, params);
+  }
+
   targetStatus(platform: string, accountId: string): "ready" | "disabled" | "missing" {
     const account = this.#config.accounts.find((item) => item.id === accountId);
     if (!account || account.platform !== platform) return "missing";
@@ -519,13 +529,12 @@ export class ChannelHost {
     if (this.#disabled.has(accountId)) return;
     const account = this.#config.accounts.find((item) => item.id === accountId);
     if (!account) return;
-    const key = `${account.platform}/${account.id}`;
     if (status.inbound === "failed") {
       const detail = sanitizeAccountError(`inbound failed: ${status.detail ?? "unknown"}`);
-      this.#accountStates.set(key, { state: "started", lastError: detail });
+      this.#setAccountState(account, "started", detail);
       log.warn(detail, { account: accountId });
     } else if (status.inbound === "ready") {
-      this.#accountStates.set(key, { state: "started" });
+      this.#setAccountState(account, "started");
     }
   }
 
@@ -534,10 +543,12 @@ export class ChannelHost {
     state: ChannelAccountRuntime["state"],
     lastError?: string,
   ): void {
-    this.#accountStates.set(
-      `${account.platform}/${account.id}`,
-      lastError ? { state, lastError } : { state },
-    );
+    const features = this.#adapters.get(account.id)?.capabilities?.features;
+    this.#accountStates.set(`${account.platform}/${account.id}`, {
+      state,
+      ...(lastError ? { lastError } : {}),
+      ...(features ? { features } : {}),
+    });
   }
 
   #disableAccount(accountId: string, reason: string): void {

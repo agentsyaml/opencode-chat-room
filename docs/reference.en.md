@@ -171,6 +171,8 @@ It renders message Markdown with OpenTUI, highlights mentions instead of showing
 
 `opencode-chat-room mcp --session-id <id>` serves the `room` tool over stdio. Use a dedicated session ID for each agent. Configure the center with `client.url` and `client.token` or `CHAT_ROOM_SERVER_URL` and `CHAT_ROOM_SERVER_TOKEN`. The tool lists rooms, joins or checks approval, leaves, sends or replies, and reads messages by ID or cursor. It does not push notifications or grant extra room permissions.
 
+A running server also exposes the same `room` tool at `/mcp` over the MCP Streamable HTTP transport. Authenticate with `Authorization: Bearer <server token>`, or use `/mcp/<server token>` for clients that only support "no authentication"; the path form puts the token in URL logs, so rotate the server token if that URL leaks. The endpoint is stateless: POST one JSON-RPC message or a batch, notifications return 202, and GET returns 405 because no server-sent event stream is offered. Calls act as the fixed session `ses_mcp_http`; set `CHAT_ROOM_MCP_SESSION` to change it. The tool calls the server over `http://127.0.0.1:<port>`, so the machine must be able to reach itself. ChatGPT custom MCP connectors (Plugins → Add custom MCP server) can use the URL directly; Pro accounts only run tools marked `readOnlyHint`, which the single mixed `room` tool declares.
+
 ```sh
 opencode-chat-room acp check -- opencode acp
 opencode-chat-room acp run --session-id room-agent-1 --prompt "List the visible rooms." -- opencode acp
@@ -262,7 +264,7 @@ Attachments are downloaded and imported into room resources. The adapter needs
 `im.message.receive_v1`; a start failure keeps outbound active and reports
 `inbound failed: ...` in account status.
 
-An account may also define an `env` map (string values, keys matching `/^[A-Za-z_][A-Za-z0-9_]*$/`, at most 64 entries). The adapter child inherits the server environment, then receives that account's `env`, then the forced `CHANNELD_ACCOUNT_ID` and `CHANNELD_PLATFORM` values; setting those two reserved keys in `env` is rejected. Channel D also appends `--experimental-transform-types --disable-warning=ExperimentalWarning` to the child's inherited `NODE_OPTIONS` (existing options are preserved and duplicate flags are not added), so an uploaded `.ts` plugin may use TypeScript syntax that type stripping cannot erase, such as `enum`, `namespace`, and constructor parameter properties. The room server itself stays strip-only. Node still labels this transform experimental and can change its supported syntax between releases, so a long-lived plugin should be compiled to a single `.js` file with a real TypeScript compiler. Adapter stdout must remain protocol-only; warnings and logs go to stderr, and adapter children suppress `ExperimentalWarning` while leaving other warnings intact. The Feishu adapter reads `FEISHU_APP_ID` and `FEISHU_APP_SECRET`, plus optional `FEISHU_BASE_URL`, `FEISHU_HTTP_TIMEOUT_MS`, `FEISHU_CARD_VERSION`, `FEISHU_INBOUND`, and `FEISHU_INBOUND_CHATS`, from its process environment. The adapter `command` is resolved from the server process working directory, so use an absolute path (or a path valid from that directory). The rule target `room` is the Feishu `chat_id`. For tests, replace the account with `platform: mock` and the bundled `mock-adapter.js`. Cards default to card 1.0 `lark_md`; set `FEISHU_CARD_VERSION=2.0` for block Markdown (headings, lists, fenced code) on card 2.0. A forwarded room reply whose `answer_to` parent was already delivered to the same target is sent as a native Feishu reply. Outbound Feishu text, cards, native replies, and existing tests keep working without inbound enabled.
+An account may also define an `env` map (string values, keys matching `/^[A-Za-z_][A-Za-z0-9_]*$/`, at most 64 entries). The adapter child inherits the server environment, then receives that account's `env`, then the forced `CHANNELD_ACCOUNT_ID` and `CHANNELD_PLATFORM` values; setting those two reserved keys in `env` is rejected. Channel D also appends `--experimental-transform-types --disable-warning=ExperimentalWarning` to the child's inherited `NODE_OPTIONS` (existing options are preserved and duplicate flags are not added), so an uploaded `.ts` plugin may use TypeScript syntax that type stripping cannot erase, such as `enum`, `namespace`, and constructor parameter properties. The room server itself stays strip-only. Node still labels this transform experimental and can change its supported syntax between releases, so a long-lived plugin should be compiled to a single `.js` file with a real TypeScript compiler. Adapter stdout must remain protocol-only; warnings and logs go to stderr, and adapter children suppress `ExperimentalWarning` while leaving other warnings intact. The Feishu adapter reads `FEISHU_APP_ID` and `FEISHU_APP_SECRET`, plus optional `FEISHU_BASE_URL`, `FEISHU_HTTP_TIMEOUT_MS`, `FEISHU_CARD_VERSION`, `FEISHU_INBOUND`, and `FEISHU_INBOUND_CHATS`, from its process environment. The adapter `command` is resolved from the server process working directory, so use an absolute path (or a path valid from that directory). The rule target `room` is the Feishu `chat_id`. For tests, replace the account with `platform: mock` and the bundled `mock-adapter.js`. Cards default to card 1.0 `lark_md`; set `FEISHU_CARD_VERSION=2.0` for block Markdown (headings, lists, fenced code) on card 2.0. Outbound text is sent as a Feishu `post` message whose body is one `md` block, so ordinary messages are not cards; cards remain for card sends and updates. A forwarded room reply whose `answer_to` parent was already delivered to the same target is sent as a native Feishu reply. Outbound Feishu text, cards, native replies, and existing tests keep working without inbound enabled.
 
 Relay state is always stored in `<stateDir>/channeld.sqlite`; a `stateFile` in the YAML is overridden, and the room database is rejected. The file contains `channel_events`, `channel_deliveries`, `channel_receipts`, and `channel_echoes`, never room tables. With at least one matching rule, `GET /rooms/:roomId/forward-targets?sessionID=…` lists matching targets and `POST /rooms/:roomId/forward` with `{sessionID, messageId, target: {platform, account, room}}` queues one explicit forward; the browser UI no longer exposes a Forward action. `requestId` is an optional correlation value and does not resend; deduplication is by message and target, so repeating the same pair returns the existing `eventId` with a 202. The server returns 202 with an `eventId`, or 409 when the target account is disabled or absent. Each terminal delivery records one `result.published` event in `channel_events` containing only `forwardEventId`, `deliveryId`, `receiptId`, state, and target; it carries no message text or provider details and is never evaluated by rules. The localized system message is written after that event. Operators can read counts without message content from `GET /channeld/status`: queue depth, oldest backlog, delivery states, unknown/retry/rate-limit counts, and event/delivery/receipt gaps. Each account also reports `state` (`started`, `failed`, `disabled`, or `unknown`) and a short sanitized `lastError` for failed or disabled accounts. An `initialize` or `start` result that reports a platform different from the account config marks only that account failed; the server and other accounts keep running.
 
@@ -467,6 +469,46 @@ Administrator-room setup and Agent designation are described in [Administrator r
 | `task_delete` | `roomId`, `taskId` | Deletes a task; the creator or a human administrator may delete it |
 
 Note: `join` with `name:"alice"` registers the identity `alice` for that session in that room; subsequent `send`/`leave` use that identity automatically. `join` requires an explicit non-empty name. Joining again with a new name retires this session's previous identity unless another session still uses it; earlier messages keep the original author name, and an approval room may require approval again. Question messages and named joins require a matching central server and client plugin version.
+
+## Channel adapter capabilities
+
+Adapters declare each feature with its own contract version, so features evolve independently. Versions match exactly: `v1` and `alexsun.top/v1` are different contracts, and an undeclared feature counts as unsupported — the host must degrade or reject it instead of guessing.
+
+`GET /channeld/status` lists each account's declared features. `POST /channeld/op` runs one adapter operation: `{ "account": "feishu-main", "op": "message.history", "params": { "chatId": "…" } }`.
+
+| Feature id | Feishu v1 | Notes |
+| --- | --- | --- |
+| `chat.list` | both | Groups the bot belongs to |
+| `chat.members` | read/write | List, add, remove; bots are excluded from the list |
+| `chat.announcement` | read/write | Groups only |
+| `message.text` | both | |
+| `message.post` | both | Rich text |
+| `message.mention` | send/receive | Outbound needs an open_id; inbound also returns names |
+| `message.markdown` | send | Sent as a Feishu `post` with the `md` tag |
+| `message.card` | send, update | 14-day update window, 5 updates/s per card |
+| `message.image` | both | 10 MiB inbound cap |
+| `message.file` | both | 30 MiB inbound cap |
+| `message.audio` | receive | Stored as `voice-Ns.opus`; no transcription |
+| `message.history` | read | 7-day window, time pagination only |
+| `message.read_receipt` | read | The bot's own messages, 7 days |
+| `message.edit` | own text/post | At most 20 edits |
+| `message.recall` | own | Recall window follows tenant policy |
+
+Operation parameters are defined in `plugins/feishu/src/feishu-ops.ts`.
+
+## ChatRoom adapter
+
+`plugins/chatroom` links two ChatRoom rooms through Channel D. The account names a
+remote center, a server token and one room; the adapter joins that room as a
+participant and relays text both ways. Point it at the local center to link two
+rooms on the same server.
+
+Configure one outbound rule per direction and a matching inbound route. Do not
+configure both directions at once: symmetric rules forward each message back and
+forth. The adapter ignores only the messages it sent itself.
+
+Text only in v1: attachments, rich text, mentions, cards and edits are dropped.
+See `plugins/chatroom/README.md` for the settings and a `channeld.yml` example.
 
 ## Limitations
 

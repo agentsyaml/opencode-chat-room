@@ -186,12 +186,13 @@ describe("account runtime", () => {
     openState(file).close();
     const state = readChannelStats(file, Date.now(), new Map([[
       "mock/a",
-      { state: "failed", lastError: "token=supersecret\nsecond line " + "x".repeat(500) },
+      { state: "failed", lastError: "token=supersecret\nsecond line " + "x".repeat(500), features: { "message.text": [{ version: "v1", direction: "both" }] } },
     ]]));
     const account = state.accounts.find((item) => item.account === "mock/a");
     expect(account?.state).toBe("failed");
     expect(account?.lastError).not.toContain("supersecret");
     expect(account?.lastError).not.toContain("\n");
     expect(account?.lastError?.length).toBeLessThanOrEqual(200);
+    expect(account?.features?.["message.text"]?.[0]?.version).toBe("v1");
   });
 });

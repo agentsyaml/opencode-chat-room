@@ -354,10 +354,9 @@ describe("feishu adapter", () => {
       content: string;
       uuid: string;
     };
-    expect(posted).toMatchObject({ receive_id: "oc_chat", msg_type: "interactive", uuid });
+    expect(posted).toMatchObject({ receive_id: "oc_chat", msg_type: "post", uuid });
     expect(JSON.parse(posted.content)).toEqual({
-      config: { wide_screen_mode: true },
-      elements: [{ tag: "div", text: { tag: "lark_md", content: "hello world" } }],
+      zh_cn: { content: [[{ tag: "md", text: "hello world" }]] },
     });
     expect(child.stderr).not.toContain("hello world");
     expect(child.stderr).not.toContain("secret_test");
@@ -555,21 +554,17 @@ describe("feishu adapter", () => {
     expect(child.stderr).not.toContain("secret_test");
   });
 
-  test("card 2.0 is opt-in and renders block Markdown content", async () => {
+  test("text sends one Markdown post without a card frame", async () => {
     const fake = await startFake();
-    const child = await boot(fake, { FEISHU_CARD_VERSION: "2.0" });
+    const child = await boot(fake);
 
     const text = "## heading\n\n- one\n- two\n\n```js\nconst x = 1;\n```";
-    const sent = await send(child, "card-2", text);
+    const sent = await send(child, "post-1", text);
     expect(sent.result.state).toBe("sent");
 
     const posted = JSON.parse(fake.sendRequests()[0]!.body) as { content: string; msg_type: string };
-    expect(posted.msg_type).toBe("interactive");
-    expect(JSON.parse(posted.content)).toEqual({
-      schema: "2.0",
-      config: { update_multi: true },
-      body: { elements: [{ tag: "markdown", content: text }] },
-    });
+    expect(posted.msg_type).toBe("post");
+    expect(JSON.parse(posted.content)).toEqual({ zh_cn: { content: [[{ tag: "md", text }]] } });
   });
 
   test("an invalid card version fails start with a clear prerequisite", async () => {
@@ -610,7 +605,7 @@ describe("feishu adapter", () => {
     expect(requests[0]!.url).toBe("/open-apis/im/v1/messages/om_parent/reply");
     const posted = JSON.parse(requests[0]!.body) as Record<string, unknown>;
     expect(posted).not.toHaveProperty("receive_id");
-    expect(posted).toMatchObject({ msg_type: "interactive" });
+    expect(posted).toMatchObject({ msg_type: "post" });
     expect(posted.uuid).toBe(createHash("sha256").update("reply-key").digest("hex").slice(0, 32));
   });
 

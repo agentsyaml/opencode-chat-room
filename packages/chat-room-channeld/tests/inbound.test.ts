@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseConfig } from "../src/config.ts";
 import { validateTargets } from "../src/host-helpers.ts";
-import { inboundRoomText, matchInboundRoutes } from "../src/inbound.ts";
+import { inboundRoomText, inboundRoutes, matchInboundRoutes } from "../src/inbound.ts";
 import type { IngestEvent } from "../src/protocol.ts";
 
 function config(inbound: unknown) {
@@ -35,6 +35,28 @@ describe("inbound routes", () => {
     expect(matchInboundRoutes(parsed, event())).toHaveLength(1);
     expect(matchInboundRoutes(parsed, event({ source: { ...event().source, roomId: "oc_other" } }))).toHaveLength(0);
     expect(inboundRoomText(event(), parsed.inbound[0]!)).toBe("[Feishu feishu-main] message_id=evt-1 room_id=oc_allowed open_id=ou_alice: hello");
+  });
+
+  test("an unmatched source falls back to the configured room", () => {
+    const parsed = parseConfig({
+      stateFile: "state.sqlite",
+      accounts: [{ id: "feishu-main", platform: "feishu", adapter: { command: ["unused"] } }],
+      inbound: [{ from: { platform: "feishu", account: "feishu-main", room: "oc_allowed" }, to: { room: "lab" } }],
+      inboundFallback: "fallback",
+    });
+    expect(parsed.inboundFallback).toBe("fallback");
+    expect(inboundRoutes(parsed, event())).toHaveLength(1);
+    const other = event({ source: { ...event().source, roomId: "oc_other" } });
+    expect(inboundRoutes(parsed, other)).toEqual([{
+      from: { platform: "feishu", account: "feishu-main", room: "oc_other" },
+      to: { room: "fallback" },
+    }]);
+    expect(inboundRoutes(parseConfig({
+      stateFile: "state.sqlite",
+      accounts: [{ id: "feishu-main", platform: "feishu", adapter: { command: ["unused"] } }],
+      inbound: [],
+    }), other)).toEqual([]);
+    expect(inboundRoutes(parsed, event({ source: { ...event().source, roomId: "oc_other" }, kind: "message.forward_requested" }))).toEqual([]);
   });
 
   test("the same notice labels native user IDs without calling them OpenIDs", () => {

@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { CardVersion } from "./feishu-card.ts";
-import { buildCard } from "./feishu-card.ts";
 import type { AttachmentRef, Endpoint } from "../../../packages/chat-room-channeld/src/protocol.ts";
 
 const DEFAULT_BASE_URL = "https://open.feishu.cn";
@@ -299,7 +298,7 @@ async function sendPart(
   chatId: string,
   endpoint: Endpoint,
   parentId: string | undefined,
-  messageType: "interactive" | "image" | "file",
+  messageType: "post" | "interactive" | "image" | "file",
   content: unknown,
   idempotencyKey: string,
 ): Promise<SendReceipt> {
@@ -409,6 +408,10 @@ export async function sendMessage(
   const attachments = isRecord(params.payload) && Array.isArray(params.payload.attachments)
     ? params.payload.attachments.filter((item): item is AttachmentRef => isRecord(item) && typeof item.kind === "string" && typeof item.name === "string")
     : [];
+  const mentions = isRecord(params.payload) && Array.isArray(params.payload.mentions)
+    ? params.payload.mentions.filter((item): item is { id: string; name: string } =>
+      isRecord(item) && typeof item.id === "string" && Boolean(item.id) && typeof item.name === "string" && Boolean(item.name))
+    : [];
   if (text === undefined && attachments.length === 0) {
     return { state: "permanent", detail: "send payload.text must be a string" };
   }
@@ -421,14 +424,18 @@ export async function sendMessage(
   const key = params.idempotencyKey;
   // Resource markers are rendered natively as attachments below; leaving them
   // in the card would show internal ids to the external room.
-  const clean = (text ?? "").replace(RESOURCE_MARKER, " ").trim();
+  let clean = (text ?? "").replace(RESOURCE_MARKER, " ").trim();
+  // Card markdown renders real @ mentions only when the open id is present.
+  for (const mention of mentions) {
+    clean = clean.split(`@${mention.name}`).join(`<at user_id="${mention.id}">${mention.name}</at>`);
+  }
   let receipt: SendReceipt | undefined;
   const sent: string[] = [];
   if (clean || attachments.length === 0) {
-    // Card 2.0 renders block Markdown; card 1.0 keeps the 0.8.0 lark_md payload.
+    // A post with one md tag renders the same Markdown without a card frame.
     receipt = await sendPart(
-      config, state, chatId, endpoint, parentId, "interactive",
-      buildCard(config.cardVersion, clean),
+      config, state, chatId, endpoint, parentId, "post",
+      { zh_cn: { content: [[{ tag: "md", text: clean || " " }]] } },
       attachments.length ? `${key}:text` : key,
     );
     if (receipt.state !== "sent") return receipt;

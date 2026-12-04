@@ -1,7 +1,7 @@
 import type { ChannelConfig, InboundRoute } from "./config.ts";
 import type { IngestEvent } from "./protocol.ts";
 
-const MAX_RELAY_TEXT = 4000;
+const MAX_RELAY_TEXT = 5000;
 
 /** Inbound routes that turn one committed external event into a room notification. */
 export function matchInboundRoutes(config: ChannelConfig, event: IngestEvent): InboundRoute[] {
@@ -11,6 +11,19 @@ export function matchInboundRoutes(config: ChannelConfig, event: IngestEvent): I
     && route.from.room === event.source.roomId
     && (route.from.event === undefined || route.from.event === event.kind)
   );
+}
+
+/** Inbound message kinds; action events such as message.forward_requested are internal. */
+const INBOUND_KINDS = new Set(["message.created", "message"]);
+
+/** Matched routes, or one fallback route for an unmatched inbound source. */
+export function inboundRoutes(config: ChannelConfig, event: IngestEvent): InboundRoute[] {
+  const matched = matchInboundRoutes(config, event);
+  if (matched.length > 0 || !config.inboundFallback || !INBOUND_KINDS.has(event.kind)) return matched;
+  return [{
+    from: { platform: event.source.platform, account: event.source.accountId, room: event.source.roomId },
+    to: { room: config.inboundFallback },
+  }];
 }
 
 export function platformLabel(platform: string): string {

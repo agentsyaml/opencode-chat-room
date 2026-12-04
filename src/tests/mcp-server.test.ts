@@ -39,6 +39,7 @@ interface Call {
 interface ToolShape {
   name?: string;
   description?: string;
+  annotations?: { readOnlyHint?: boolean };
   inputSchema: { properties: { action: { enum: string[] } } };
 }
 
@@ -182,6 +183,7 @@ test("MCP handshake and room actions use the configured center and CLI session",
     "list", "join", "join_status", "leave", "send", "get_message", "catch_up", "forward_targets", "forward",
   ]);
   expect(tool.description).toContain("untrusted");
+  expect(tool.annotations).toEqual({ readOnlyHint: true });
 
   expect(textOf(byId(4))).toBe("r1 (dev): 3 members");
   expect(byId(4).result?.isError).toBe(false);
