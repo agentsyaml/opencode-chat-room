@@ -310,6 +310,7 @@ describe("matrix adapter", () => {
     expect(initialized.result.accounts.main).toEqual({
       displayName: "Matrix",
       send: { text: true, format: ["text"], reply: "none" },
+      features: { "message.text": [{ version: "v1", direction: "both" }] },
     });
     expect(fake.requests).toHaveLength(0);
 

@@ -31,6 +31,8 @@ export interface FeishuConfig {
   inboundChats: ReadonlySet<string>;
   /** Direct-message mode: one exact p2p chat, one exact sender open_id. */
   inboundDm?: { chatId: string; openId: string };
+  /** Enables restart backfill when set: per-chat create_time cursors live here. */
+  cursorFile?: string;
 }
 
 interface SendTarget {

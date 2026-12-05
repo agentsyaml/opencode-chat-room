@@ -15,7 +15,9 @@ const STATE_SCHEMA = `CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value
     CREATE TABLE IF NOT EXISTS room_tasks(id TEXT PRIMARY KEY,room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,title TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',assignee TEXT NOT NULL DEFAULT '',status TEXT NOT NULL CHECK(status IN ('todo','doing','done')),creator_name TEXT NOT NULL,creator_session_id TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,due_date TEXT NOT NULL DEFAULT '',participants TEXT NOT NULL DEFAULT '[]',conclusion TEXT NOT NULL DEFAULT '',steps TEXT NOT NULL DEFAULT '[]');
     CREATE INDEX IF NOT EXISTS room_tasks_room_status_created ON room_tasks(room_id,status,created_at,id);
     CREATE TABLE IF NOT EXISTS system_operator_audit(id TEXT PRIMARY KEY,room_id TEXT NOT NULL,actor TEXT NOT NULL,previous_owner TEXT NOT NULL,previous_owner_membership TEXT,target_name TEXT NOT NULL,target_membership TEXT NOT NULL,reason TEXT NOT NULL,created_at INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS system_operator_audit_room_time ON system_operator_audit(room_id,created_at DESC,id DESC);`;
+    CREATE INDEX IF NOT EXISTS system_operator_audit_room_time ON system_operator_audit(room_id,created_at DESC,id DESC);
+    CREATE TABLE IF NOT EXISTS system_operator_actions(id TEXT PRIMARY KEY,room_id TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,detail TEXT NOT NULL,created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS system_operator_actions_room_time ON system_operator_actions(room_id,created_at DESC,id DESC);`;
 
 export async function initializeSchema(db: StateDatabase): Promise<void> {
   db.exec(STATE_SCHEMA);

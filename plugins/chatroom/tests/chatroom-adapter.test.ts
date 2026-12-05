@@ -22,6 +22,7 @@ const server = Bun.serve({
       return Response.json({ messages, nextCursor: after, hasMore: false });
     }
     if (url.pathname.endsWith("/messages")) return Response.json({ id: "sent-1" });
+    if (url.pathname === "/rooms/summary") return Response.json([{ id: "remote-room", name: "Remote", kind: "group" }]);
     return new Response("not found", { status: 404 });
   },
 });
@@ -93,6 +94,9 @@ test("joins, sends and relays remote room messages", async () => {
   const joins = requests.filter((request) => request.path.endsWith("/join")).map((request) => request.path);
   expect(joins.some((path) => path.startsWith("/rooms/remote-room/join"))).toBe(true);
   expect(joins.some((path) => path.startsWith("/rooms/remote-two/join"))).toBe(true);
+
+  const listed = await call("op-1", "op", { op: "chat.list" });
+  expect(listed.result).toEqual({ ok: true, data: { rooms: [{ id: "remote-room", name: "Remote", kind: "group" }] } });
 
   const sent = await call("3", "send", {
     deliveryId: "d1",

@@ -16,48 +16,54 @@
     <div class="operator-brand">
       <span class="operator-mark" aria-hidden="true">OC</span>
       <div>
-        <p class="eyebrow">Server administration</p>
-        <h1 id="pageHeading" tabindex="-1">Room ownership</h1>
+        <p class="eyebrow" data-i18n="eyebrow"></p>
+        <h1 id="pageHeading" tabindex="-1" data-i18n="heading"></h1>
       </div>
     </div>
-    <button id="btnLock" class="btn ghost small" type="button" hidden>Lock</button>
+    <div class="operator-tools">
+      <button id="btnLang" class="btn ghost small" type="button" data-i18n="langLabel" aria-label="Switch language"></button>
+      <button id="btnLock" class="btn ghost small" type="button" data-i18n="lock" hidden></button>
+    </div>
   </header>
 
   <main>
     <section id="gateView" class="gate" aria-labelledby="gateHeading">
       <form id="gateForm" class="card gate-card" novalidate>
-        <h2 id="gateHeading" tabindex="-1">Open server administration</h2>
-        <p class="lead">Review room owners and recover ownership when the current owner cannot hand over the room. This page is separate from room owners, room administrators, and the management agent.</p>
+        <h2 id="gateHeading" tabindex="-1" data-i18n="gateTitle"></h2>
+        <p class="lead" data-i18n="gateLead"></p>
         <label class="field" for="tokenInput">
-          <span class="label">Server access key</span>
+          <span class="label" data-i18n="keyLabel"></span>
         </label>
         <input id="tokenInput" class="input" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="tokenHint">
-        <p id="tokenHint" class="hint">Kept in this tab only. Reloading asks again.</p>
+        <p id="tokenHint" class="hint" data-i18n="keyHint"></p>
         <p id="gateError" class="error" role="alert" hidden></p>
         <p id="gateStatus" class="hint" role="status" aria-live="polite" hidden></p>
-        <button id="btnUnlock" class="btn primary" type="submit">Continue</button>
+        <button id="btnUnlock" class="btn primary" type="submit" data-i18n="continue"></button>
       </form>
     </section>
 
     <section id="roomsView" hidden aria-labelledby="roomsHeading">
       <div class="section-head">
         <div>
-          <h2 id="roomsHeading" tabindex="-1">Rooms</h2>
-          <p class="hint">Select a room to review its owner and recent ownership changes.</p>
+          <h2 id="roomsHeading" tabindex="-1" data-i18n="roomsTitle"></h2>
+          <p class="hint" data-i18n="roomsLead"></p>
         </div>
-        <button id="btnRefresh" class="btn ghost small" type="button">Refresh rooms</button>
+      </div>
+      <div class="room-tools">
+        <input id="roomSearch" class="input" type="search" autocomplete="off" data-i18n-placeholder="searchPlaceholder" aria-label="Search rooms">
+        <button id="btnRefresh" class="btn ghost small" type="button" data-i18n="refresh"></button>
       </div>
       <div class="status-slot" id="roomsStatusSlot"><p id="roomsStatus" class="hint" role="status" aria-live="polite" hidden></p></div>
       <p id="roomsError" class="error" role="alert" hidden></p>
       <ul id="roomList" class="room-list" aria-busy="false"></ul>
-      <p id="roomsEmpty" class="hint" hidden>No rooms are available on this server.</p>
+      <p id="roomsEmpty" class="hint" hidden data-i18n="noRooms"></p>
     </section>
 
     <section id="detailView" hidden aria-labelledby="detailHeading">
-      <button id="btnBack" class="btn ghost small back" type="button">Back to rooms</button>
+      <button id="btnBack" class="btn ghost small back" type="button" data-i18n="back"></button>
       <div class="section-head">
         <div>
-          <p class="eyebrow">Room</p>
+          <p class="eyebrow" data-i18n="roomEyebrow"></p>
           <h2 id="detailHeading" tabindex="-1"></h2>
           <p id="detailMeta" class="hint"></p>
         </div>
@@ -65,44 +71,82 @@
       <p id="detailStatus" class="hint" role="status" aria-live="polite" hidden></p>
       <p id="detailError" class="error" role="alert" hidden></p>
 
+      <section class="audit" aria-labelledby="membersHeading">
+        <h3 id="membersHeading" data-i18n="membersTitle"></h3>
+        <ul id="memberList" class="member-list"></ul>
+        <p id="memberEmpty" class="hint" hidden data-i18n="noMembers"></p>
+      </section>
+
+      <section class="audit" aria-labelledby="pendingHeading">
+        <h3 id="pendingHeading" data-i18n="pendingTitle"></h3>
+        <ul id="joinList" class="join-list"></ul>
+        <p id="joinEmpty" class="hint" hidden data-i18n="noPending"></p>
+      </section>
+
+      <form id="renameForm" class="card" novalidate>
+        <h3 data-i18n="renameTitle"></h3>
+        <label class="field" for="renameInput">
+          <span class="label" data-i18n="renameLabel"></span>
+        </label>
+        <input id="renameInput" class="input" type="text" maxlength="64" autocomplete="off">
+        <button id="btnRename" class="btn primary" type="submit" data-i18n="rename"></button>
+      </form>
+
+      <form id="deleteForm" class="card danger-card" novalidate>
+        <h3 data-i18n="deleteTitle"></h3>
+        <p class="hint" data-i18n="deleteHint"></p>
+        <label class="field" for="deleteInput">
+          <span class="label" data-i18n="deleteLabel"></span>
+        </label>
+        <input id="deleteInput" class="input" type="text" maxlength="64" autocomplete="off" spellcheck="false">
+        <p id="deleteHint" class="hint" data-i18n="deleteMismatch"></p>
+        <button id="btnDelete" class="btn danger" type="submit" data-i18n="delete" disabled></button>
+      </form>
+
       <form id="recoverForm" class="card" novalidate hidden>
-        <h3>Recover ownership</h3>
-        <p class="lead">Use this when the current owner cannot hand over the room. The new owner must already be in the room. The current owner loses control immediately; messages, files, and settings stay as they are.</p>
+        <h3 data-i18n="recoverTitle"></h3>
+        <p class="lead" data-i18n="recoverLead"></p>
         <fieldset id="candidateField" class="candidates">
-          <legend class="label">New owner</legend>
+          <legend class="label" data-i18n="newOwner"></legend>
           <div id="candidateList" class="candidate-list"></div>
-          <p id="candidateEmpty" class="hint" hidden>No other people are in this room, so nobody can take ownership.</p>
+          <p id="candidateEmpty" class="hint" hidden data-i18n="noCandidates"></p>
         </fieldset>
         <label class="field" for="reasonInput">
-          <span class="label">Reason for recovery</span>
+          <span class="label" data-i18n="reasonLabel"></span>
         </label>
         <textarea id="reasonInput" class="input" rows="3" maxlength="200" aria-describedby="reasonHint"></textarea>
-        <p id="reasonHint" class="hint">Stored in the server audit log. Room members only see that ownership changed. <span id="reasonCount">0</span>/200</p>
+        <p id="reasonHint" class="hint"><span data-i18n="reasonHint"></span> <span id="reasonCount">0</span>/200</p>
         <p id="recoverError" class="error" role="alert" hidden></p>
-        <button id="btnReview" class="btn primary" type="submit">Review recovery</button>
+        <button id="btnReview" class="btn primary" type="submit" data-i18n="review"></button>
       </form>
 
       <section class="audit" aria-labelledby="auditHeading">
-        <h3 id="auditHeading">Recent ownership changes</h3>
+        <h3 id="auditHeading" data-i18n="auditTitle"></h3>
         <ul id="auditList" class="audit-list"></ul>
-        <p id="auditEmpty" class="hint" hidden>No ownership changes recorded.</p>
+        <p id="auditEmpty" class="hint" hidden data-i18n="noAudit"></p>
+      </section>
+
+      <section class="audit" aria-labelledby="actionHeading">
+        <h3 id="actionHeading" data-i18n="actionsTitle"></h3>
+        <ul id="actionList" class="audit-list"></ul>
+        <p id="actionEmpty" class="hint" hidden data-i18n="noActions"></p>
       </section>
     </section>
   </main>
 </div>
 
 <dialog id="confirmDialog" class="confirm" aria-labelledby="confirmHeading" aria-describedby="confirmBody">
-  <h2 id="confirmHeading" tabindex="-1">Confirm ownership recovery</h2>
+  <h2 id="confirmHeading" tabindex="-1" data-i18n="confirmTitle"></h2>
   <div id="confirmBody">
-    <p>Room <strong id="confirmRoom"></strong></p>
-    <p>Current owner: <strong id="confirmFrom"></strong></p>
-    <p>New owner: <strong id="confirmTo"></strong></p>
-    <p class="hint">Reason: <span id="confirmReason"></span></p>
-    <p class="warning">The current owner loses control immediately. This cannot be undone from this page.</p>
+    <p><span data-i18n="confirmRoom"></span> <strong id="confirmRoom"></strong></p>
+    <p><span data-i18n="confirmFrom"></span> <strong id="confirmFrom"></strong></p>
+    <p><span data-i18n="confirmTo"></span> <strong id="confirmTo"></strong></p>
+    <p class="hint"><span data-i18n="confirmReason"></span> <span id="confirmReason"></span></p>
+    <p class="warning" data-i18n="confirmWarning"></p>
   </div>
   <div class="dialog-actions">
-    <button id="btnCancelConfirm" class="btn ghost" type="button">Cancel</button>
-    <button id="btnConfirm" class="btn primary" type="button">Confirm recovery</button>
+    <button id="btnCancelConfirm" class="btn ghost" type="button" data-i18n="cancel"></button>
+    <button id="btnConfirm" class="btn primary" type="button" data-i18n="confirm"></button>
   </div>
 </dialog>
 </body>

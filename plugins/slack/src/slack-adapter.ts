@@ -323,6 +323,10 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
       accounts: { [state.accountId]: {
         displayName: "Slack",
         send: { text: true, format: ["text", "markdown"], reply: "native" },
+        features: {
+          "message.text": [{ version: "v1", direction: "both" }],
+          "message.markdown": [{ version: "v1", direction: "send" }],
+        },
       } },
     } });
     return;

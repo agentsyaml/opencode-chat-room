@@ -26,6 +26,7 @@ const MODULES: Module[] = [
     },
   },
   { file: "plugins/feishu/src/feishu-live.ts", rename: { isRecord: "liveIsRecord" } },
+  { file: "plugins/feishu/src/feishu-backfill.ts" },
   { file: "plugins/feishu/src/feishu-adapter.ts" },
 ];
 const OUTPUT = "plugins/feishu/dist/feishu-adapter.ts";

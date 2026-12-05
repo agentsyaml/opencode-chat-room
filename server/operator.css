@@ -137,3 +137,32 @@ dialog p { margin: 0 0 8px; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .status-slot[data-busy]::after { display: none; }
 }
+
+/* Room list, members, joins, and administrator actions. */
+.operator-tools { display: flex; justify-content: flex-end; gap: 8px; flex: none; }
+.room-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.room-tools .input { flex: 1; }
+.room-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.room-meta { grid-column: 1 / -1; color: var(--ink-3); font-size: 12.5px; overflow-wrap: anywhere; }
+.member-list, .join-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.member-row, .join-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.member-head, .join-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.member-name, .join-name { font-weight: 650; overflow-wrap: anywhere; }
+.member-badges { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-size: 11.5px; font-weight: 650; }
+.badge.role-owner { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--accent); }
+.badge.role-admin { background: color-mix(in srgb, var(--warning) 16%, var(--surface)); color: var(--warning); }
+.badge.agent { background: var(--accent-soft); color: var(--accent); }
+.member-seen, .join-time { color: var(--ink-3); font-size: 12.5px; }
+.member-controls, .join-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.card form, .card .btn { margin-top: 12px; }
+.card .btn { margin-top: 12px; }
+.danger-card { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
+.btn.danger { background: var(--danger); color: #fffdf6; }
+.btn.danger:hover { filter: brightness(1.06); }
+[dir="rtl"] .member-controls, [dir="rtl"] .join-controls { justify-content: flex-start; }
+@media (max-width: 560px) {
+  .member-row, .join-row { grid-template-columns: 1fr; }
+  .member-controls, .join-controls { justify-content: flex-start; }
+  .room-tools { flex-wrap: wrap; }
+}

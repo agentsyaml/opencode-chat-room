@@ -1,5 +1,4 @@
 import { formatRoomPreview } from "./system-messages.js";
-import { iconNode } from "./icons.js";
 import type { App, Room } from "./app-types.js";
 
 const LIST_IDS = ["roomList", "roomListChat"] as const;
@@ -74,11 +73,23 @@ function rerender(app: App) {
   }
 }
 
-function moveRoom(app: App, roomId: string, targetId: string) {
-  const ids = (app.state.availableRooms || []).map((room) => room.id);
-  const from = ids.indexOf(roomId), to = ids.indexOf(targetId);
-  if (from < 0 || to < 0 || from === to) return;
-  ids.splice(to, 0, ...ids.splice(from, 1));
+function rankedIds(app: App): string[] {
+  const rooms = app.state.availableRooms || [];
+  const rank = new Map(app.LS.roomOrder.map((id, index) => [id, index]));
+  return [...rooms]
+    .sort((left, right) => (rank.get(left.id) ?? 1e9) - (rank.get(right.id) ?? 1e9))
+    .map((room) => room.id);
+}
+
+function moveRoom(app: App, roomId: string, targetId: string, after = false) {
+  const ids = rankedIds(app);
+  const from = ids.indexOf(roomId);
+  if (from < 0) return;
+  const source = ids.splice(from, 1)[0]!;
+  const to = ids.indexOf(targetId);
+  if (to < 0) return;
+  ids.splice(to + (after ? 1 : 0), 0, source);
+  if (ids.every((id, index) => id === rankedIds(app)[index])) return;
   app.LS.roomOrder = ids;
   const room = (app.state.availableRooms || []).find((item) => item.id === roomId);
   keepRowFocus = true;
@@ -88,11 +99,38 @@ function moveRoom(app: App, roomId: string, targetId: string) {
 
 function stepRoom(app: App, roomId: string, joined: boolean, step: number) {
   const rooms = app.state.availableRooms || [], joinedIds = joinedRoomIds(app, rooms);
-  const group = rooms.filter((room) => joinedIds.has(room.id) === joined);
+  // The saved order is the rendered order; the state array may still be raw.
+  const rank = new Map(app.LS.roomOrder.map((id, index) => [id, index]));
+  const ordered = [...rooms].sort((left, right) =>
+    (rank.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(right.id) ?? Number.MAX_SAFE_INTEGER));
+  const group = ordered.filter((room) => joinedIds.has(room.id) === joined);
   const index = group.findIndex((room) => room.id === roomId);
   const target = group[index + step];
   if (index < 0 || !target) return;
   moveRoom(app, roomId, target.id);
+}
+
+let dropMarked: HTMLElement | null = null;
+let dropAfter = false;
+
+function clearDropMark() {
+  dropMarked?.classList.remove("drop-before", "drop-after");
+  dropMarked = null;
+}
+
+function markDrop(element: HTMLElement, after: boolean) {
+  if (dropMarked === element && dropAfter === after) return;
+  clearDropMark();
+  dropMarked = element;
+  dropAfter = after;
+  element.classList.add(after ? "drop-after" : "drop-before");
+}
+
+function dropTargetAt(x: number, y: number) {
+  const row = document.elementFromPoint(x, y)?.closest<HTMLElement>(".room-row");
+  if (!row || !row.dataset.roomId) return null;
+  const rect = row.getBoundingClientRect();
+  return { el: row, roomId: row.dataset.roomId, after: y > rect.top + rect.height / 2 };
 }
 
 // The room rows in the rail and the mobile drawer share one renderer.
@@ -185,7 +223,16 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
         }
         void app.joinRoom(room.id, name);
       });
-      // Drag only reorders inside one group, so joined rooms stay above the rest.
+      button.addEventListener("keydown", (event) => {
+        if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
+        const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        event.stopPropagation();
+        stepRoom(app, room.id, joined, step);
+      });
+      // Drag reorders inside one group; the target shows a line so a drag has
+      // one unambiguous insertion point. Coarse pointers get a hold-to-drag.
       button.addEventListener("dragstart", (event) => {
         dragging = { roomId: room.id, joined };
         suppressClickUntil = Date.now() + 500;
@@ -196,48 +243,66 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
       button.addEventListener("dragend", () => {
         dragging = null;
         suppressClickUntil = Date.now() + 250;
+        clearDropMark();
         button.classList.remove("dragging");
-        for (const marked of list.querySelectorAll(".drop-target")) marked.classList.remove("drop-target");
       });
       button.addEventListener("dragover", (event) => {
         if (!dragging || dragging.joined !== joined || dragging.roomId === room.id) return;
         event.preventDefault();
         if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-        button.classList.add("drop-target");
+        markDrop(button, event.clientY > button.getBoundingClientRect().top + button.offsetHeight / 2);
       });
-      button.addEventListener("dragleave", (event) => { if (!button.contains(event.relatedTarget as Node | null)) button.classList.remove("drop-target"); });
+      button.addEventListener("dragleave", clearDropMark);
       button.addEventListener("drop", (event) => {
         event.preventDefault();
-        button.classList.remove("drop-target");
         const source = dragging;
+        const after = dropAfter;
         dragging = null;
+        clearDropMark();
         if (!source || source.joined !== joined || source.roomId === room.id) return;
-        moveRoom(app, source.roomId, room.id);
+        moveRoom(app, source.roomId, room.id, after);
       });
-      button.addEventListener("keydown", (event) => {
-        if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
-        const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
-        if (!step) return;
+      // A coarse pointer cannot start an HTML5 drag, so the grip runs a pointer drag.
+      const grip = document.createElement("span");
+      grip.className = "room-grip";
+      grip.setAttribute("aria-hidden", "true");
+      grip.textContent = "⠿";
+      grip.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
         event.preventDefault();
-        event.stopPropagation();
-        stepRoom(app, room.id, joined, step);
+        dragging = { roomId: room.id, joined };
+        suppressClickUntil = Date.now() + 500;
+        button.classList.add("dragging");
+        const finish = (up: PointerEvent) => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", finish);
+          window.removeEventListener("pointercancel", cancel, true);
+          dragging = null;
+          suppressClickUntil = Date.now() + 350;
+          button.classList.remove("dragging");
+          const target = dropTargetAt(up.clientX, up.clientY);
+          const after = dropAfter;
+          clearDropMark();
+          if (target && target.roomId !== room.id) moveRoom(app, room.id, target.roomId, after);
+        };
+        const cancel = () => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", finish);
+          window.removeEventListener("pointercancel", cancel, true);
+          dragging = null;
+          button.classList.remove("dragging");
+          clearDropMark();
+        };
+        const move = (point: PointerEvent) => {
+          const target = dropTargetAt(point.clientX, point.clientY);
+          if (target) markDrop(target.el, target.after);
+        };
+        window.addEventListener("pointermove", move, { passive: true });
+        window.addEventListener("pointerup", finish);
+        window.addEventListener("pointercancel", cancel, true);
       });
-      // Coarse pointers cannot start a native drag: give touch an explicit control.
-      const moves = document.createElement("span");
-      moves.className = "room-move";
-      for (const step of [-1, 1]) {
-        const move = document.createElement("button");
-        move.type = "button";
-        move.className = "room-move-btn";
-        move.setAttribute("aria-label", app.t(step < 0 ? "roomMoveUp" : "roomMoveDown", { name: room.name }));
-        move.append(iconNode(step < 0 ? "chevron_up" : "chevron_down"));
-        const peers = joined ? joinedGroup : otherGroup;
-        const index = peers.findIndex((item) => item.id === room.id);
-        move.disabled = index < 0 || index + step < 0 || index + step >= peers.length;
-        move.addEventListener("click", () => stepRoom(app, room.id, joined, step));
-        moves.append(move);
-      }
-      row.append(button, moves);
+      button.append(grip);
+      row.append(button);
       list.append(row);
     }
     list.scrollTop = scrollTop;

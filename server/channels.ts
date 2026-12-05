@@ -171,6 +171,23 @@ export function createInboundRelay(config: ChannelConfig): {
           ).run(event.eventId, route.to.room, Date.now());
           if (Number(inserted.changes) === 0) return;
           svc.addEvent(route.to.room, body);
+          // Remember where this room's inbound came from so a reply can return
+          // to the same chat without a per-chat rule.
+          db.exec(
+            `CREATE TABLE IF NOT EXISTS channel_inbound_sources (
+               room_id TEXT NOT NULL,
+               platform TEXT NOT NULL,
+               account TEXT NOT NULL,
+               chat_id TEXT NOT NULL,
+               last_at INTEGER NOT NULL,
+               PRIMARY KEY (room_id, platform, account, chat_id)
+             )`,
+          );
+          db.query(
+            `INSERT INTO channel_inbound_sources (room_id, platform, account, chat_id, last_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(room_id, platform, account, chat_id) DO UPDATE SET last_at = excluded.last_at`,
+          ).run(route.to.room, event.source.platform, event.source.accountId, route.from.room, Date.now());
         });
       }
     },
@@ -465,7 +482,7 @@ async function isRoomMember(roomId: string, sessionID: string): Promise<boolean>
 }
 
 /** Targets of rules whose source is this room's forward requests and whose account is ready. */
-function forwardTargets(runtime: ChannelsRuntime, roomId: string): RuleTarget[] {
+async function forwardTargets(runtime: ChannelsRuntime, roomId: string): Promise<RuleTarget[]> {
   const probe: IngestEvent = {
     schemaVersion: EVENT_SCHEMA_VERSION,
     eventId: "forward-targets",
@@ -480,11 +497,30 @@ function forwardTargets(runtime: ChannelsRuntime, roomId: string): RuleTarget[] 
   const targets: RuleTarget[] = [];
   for (const rule of matchRules(config, probe)) {
     for (const target of rule.to) {
+      if (target.room === "*") continue;
       if (runtime.host.targetStatus(target.platform, target.account) !== "ready") continue;
       const key = `${target.platform}/${target.account}/${target.room}`;
       if (seen.has(key)) continue;
       seen.add(key);
       targets.push(target);
+    }
+  }
+  // Dynamic targets: only rooms whose rules declare a wildcard target may send
+  // a reply back to a chat that wrote to them; the server records the chat.
+  const wildcards = matchRules(config, probe)
+    .flatMap((rule) => rule.to)
+    .filter((target) => target.room === "*");
+  if (wildcards.length) {
+    const db = await openStateDatabase(databasePath());
+    const rows = db.query(
+      "SELECT platform, account, chat_id FROM channel_inbound_sources WHERE room_id = ? ORDER BY last_at DESC LIMIT 20",
+    ).all(roomId) as Array<{ platform: string; account: "string"; chat_id: string }>;
+    for (const row of rows) {
+      const matched = wildcards.find((target) => target.platform === row.platform && target.account === row.account);
+      if (!matched || seen.has(`${row.platform}/${row.account}/${row.chat_id}`)) continue;
+      if (runtime.host.targetStatus(row.platform, row.account) !== "ready") continue;
+      seen.add(`${row.platform}/${row.account}/${row.chat_id}`);
+      targets.push({ platform: row.platform, account: row.account, room: row.chat_id });
     }
   }
   return targets;
@@ -539,7 +575,7 @@ export async function channelRoutes(
 
     const message = await readForwardableMessage(roomId, messageId, sessionID);
     if (!message) return json({ error: "message not found" }, 404);
-    if (!forwardTargets(runtime, roomId).some((candidate) =>
+    if (!(await forwardTargets(runtime, roomId)).some((candidate) =>
       candidate.platform === target.platform && candidate.account === target.account && candidate.room === target.room)) {
       return json({ error: "forward target is unavailable" }, 409);
     }
@@ -581,5 +617,5 @@ export async function channelRoutes(
   const sessionID = (url.searchParams.get("sessionID") ?? "").trim();
   if (!sessionID || sessionID.length > MAX_SESSION) return json({ error: "sessionID is required" }, 400);
   if (!await isRoomMember(roomId, sessionID)) return json({ error: "room not found" }, 404);
-  return json({ targets: forwardTargets(runtime, roomId) });
+  return json({ targets: await forwardTargets(runtime, roomId) });
 }

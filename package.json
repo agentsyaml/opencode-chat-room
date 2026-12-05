@@ -1,6 +1,6 @@
 {
   "name": "@alexsun-top/opencode-chat-room",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "description": "A chat-room server, web client, terminal client, and OpenCode/Codex/dsh plugins.",
   "license": "MIT",
   "repository": {

@@ -243,7 +243,9 @@ export function parseInboundEvent(payload: string, options: InboundOptions): Par
     : undefined;
   const eventRef: MessageRef = { endpoint: source, nativeMessageId: messageId, ...(text ? { text } : {}) };
   const providerEventId = stringValue(header.event_id) ?? messageId;
-  const eventId = `feishu-${options.accountId}-${providerEventId}`;
+  // Dedupe on the message id so a replayed event and history backfill of the
+  // same message collapse to one relay.
+  const eventId = `feishu-${options.accountId}-${messageId}`;
   const createTime = occurredAt(message.create_time);
 
   return {
@@ -258,8 +260,8 @@ export function parseInboundEvent(payload: string, options: InboundOptions): Par
         nativeUserId,
       },
       providerEventId,
-      // Feishu event ids are stable across retries; fall back to the message id.
-      sourceDedupKey: `feishu:${options.accountId}:${providerEventId}`,
+      // Message ids are stable across event retries and history backfill.
+      sourceDedupKey: `feishu:${options.accountId}:${messageId}`,
       message: eventRef,
       ...(parent ? { parent } : {}),
       ...(createTime ? { occurredAt: createTime } : {}),

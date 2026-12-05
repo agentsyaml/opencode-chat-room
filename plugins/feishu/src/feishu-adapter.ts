@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { cardVersionFromEnv, type CardVersion } from "./feishu-card.ts";
 import { parseInboundEvent } from "./feishu-inbound.ts";
+import { listChatIds, startInboundSweep } from "./feishu-backfill.ts";
 import { FeishuLiveConnection } from "./feishu-live.ts";
 import { runOp } from "./feishu-ops.ts";
 import {
@@ -45,6 +46,7 @@ interface AdapterState extends TokenState {
   config?: FeishuConfig;
   started: boolean;
   inbound?: FeishuLiveConnection;
+  stopSweep?: () => void;
   pending: Map<string, (result: { duplicate?: boolean; error?: string }) => void>;
   sequence: number;
 }
@@ -96,7 +98,8 @@ function configFromEnv(env: NodeJS.ProcessEnv): FeishuConfig | { error: string }
     };
   }
   const inboundDm = dmChat ? { chatId: dmChat, openId: dmOpenId } : undefined;
-  return { appId, appSecret, baseUrl, timeoutMs, cardVersion, inbound, inboundChats, inboundDm };
+  const cursorFile = (env.FEISHU_CURSOR_FILE ?? "").trim() || undefined;
+  return { appId, appSecret, baseUrl, timeoutMs, cardVersion, inbound, inboundChats, inboundDm, ...(cursorFile ? { cursorFile } : {}) };
 }
 
 
@@ -202,6 +205,25 @@ function emitIngest(state: AdapterState, event: IngestEvent): Promise<boolean> {
   });
 }
 
+async function handleInbound(config: FeishuConfig, state: AdapterState, payload: string): Promise<boolean> {
+  const parsed = parseInboundEvent(payload, {
+    accountId: state.accountId,
+    appId: config.appId,
+    chats: config.inboundChats,
+    ...(config.inboundDm ? { dm: config.inboundDm } : {}),
+  });
+  if (!parsed.event) {
+    if (parsed.ignored) logLine(state.accountId, `inbound ignored: ${parsed.ignored}${inboundIdentity(payload)}`);
+    return true;
+  }
+  const prepared = await downloadAttachments(config, state, parsed.event);
+  try {
+    return await emitIngest(state, prepared.event);
+  } finally {
+    await prepared.cleanup().catch(() => undefined);
+  }
+}
+
 async function startInbound(config: FeishuConfig, state: AdapterState): Promise<void> {
   const live = new FeishuLiveConnection({
     appId: config.appId,
@@ -209,28 +231,32 @@ async function startInbound(config: FeishuConfig, state: AdapterState): Promise<
     baseUrl: config.baseUrl,
     timeoutMs: config.timeoutMs,
     log: (message) => logLine(state.accountId, message),
-    onEvent: async (payload) => {
-      const parsed = parseInboundEvent(payload, {
-        accountId: state.accountId,
-        appId: config.appId,
-        chats: config.inboundChats,
-        ...(config.inboundDm ? { dm: config.inboundDm } : {}),
-      });
-      if (!parsed.event) {
-        if (parsed.ignored) logLine(state.accountId, `inbound ignored: ${parsed.ignored}${inboundIdentity(payload)}`);
-        return true;
-      }
-      const prepared = await downloadAttachments(config, state, parsed.event);
-      try {
-        return await emitIngest(state, prepared.event);
-      } finally {
-        await prepared.cleanup().catch(() => undefined);
-      }
-    },
+    onEvent: (payload) => handleInbound(config, state, payload),
   });
   await live.start();
   state.inbound = live;
   await notifyInbound(state, "ready");
+  logLine(state.accountId, `restart backfill ${config.cursorFile ? "enabled" : "disabled"}`);
+  if (config.cursorFile) {
+    const chats = await listChatIds(
+      config, state, [...config.inboundChats], config.inboundDm?.chatId, (message) => logLine(state.accountId, message),
+    );
+    logLine(state.accountId, `restart backfill chats=${chats.length}`);
+    state.stopSweep = startInboundSweep({
+      config,
+      state,
+      file: config.cursorFile,
+      chats,
+      options: {
+        accountId: state.accountId,
+        appId: config.appId,
+        chats: config.inboundChats,
+        ...(config.inboundDm ? { dm: config.inboundDm } : {}),
+      },
+      handle: (payload) => handleInbound(config, state, payload),
+      log: (message) => logLine(state.accountId, message),
+    });
+  }
 }
 
 /** Report inbound health without blocking the adapter's outbound path. */
@@ -268,6 +294,13 @@ const ACCOUNT_ENV = [
     type: "boolean",
     default: "0",
     description: "Relay allowlisted group or configured direct messages into the room.",
+  },
+  {
+    key: "FEISHU_CURSOR_FILE",
+    label: "Backfill cursor file",
+    type: "string",
+    required: false,
+    description: "Enables restart backfill: per-chat cursors live in this file and a 5-minute sweep replays missed messages once.",
   },
   {
     key: "FEISHU_INBOUND_CHATS",
@@ -463,6 +496,7 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
   }
 
   if (method === "shutdown") {
+    state.stopSweep?.();
     await state.inbound?.stop();
     await writeFrame(process.stdout, rpcResult(id, {}));
     process.exit(0);

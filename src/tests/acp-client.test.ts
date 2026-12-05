@@ -44,7 +44,7 @@ const AGENT = [
   '    lines.push(await request("server/discover", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } }));',
   '    lines.push(await request("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fake", version: "1" } }));',
   '    lines.push(await request("tools/list", {}));',
-  '    lines.push(await request("tools/call", { name: "room", arguments: { action: "list" } }));',
+  '    lines.push(await request("tools/call", { name: "room_list", arguments: { action: "list" } }));',
   '  } catch (error) { lines.push({ error: String(error) }); }',
   '  child.stdin.end();',
   '  child.kill("SIGKILL");',
@@ -206,7 +206,9 @@ test("run registers the exact stdio MCP server and completes one turn", async ()
   }>;
   expect(mcp[0]?.error).toMatchObject({ code: -32601 });
   expect(mcp[1]?.result?.protocolVersion).toBe("2025-11-25");
-  expect(mcp[2]?.result?.tools?.[0]?.name).toBe("room");
+  expect(mcp[2]?.result?.tools?.map((tool) => tool.name)).toEqual([
+    "room_list", "room_join", "room_read", "room_send", "room_forward",
+  ]);
   expect(mcp[3]?.result?.content?.[0]?.text).toContain("r1 (dev): 2 members");
   expect(mcp[3]?.result?.isError).toBe(false);
   expect(calls).toEqual([{ path: "/rooms?sessionID=ses-acp-test", auth: "Bearer acp-test-token" }]);

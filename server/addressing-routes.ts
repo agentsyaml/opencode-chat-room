@@ -30,9 +30,13 @@ async function memberContext(roomID: string, sessionID: string): Promise<MemberC
     const entry = sessionID && sessionID.length <= MAX_SESSION ? registry[roomID]?.[sessionID] : undefined;
     // Pending and kicked sessions have no registry entry; a stale entry without
     // a participant is not a membership either.
+    // Registry entries carry only the display name, while participants are keyed
+    // by id; a client may join with an id that differs from its name.
+    const participants = [...room?.participants.values() ?? []];
+    const joined = Boolean(entry) && participants.some((participant) => participant.id === entry!.name || participant.name === entry!.name);
     const allowed = Boolean(room && entry) && (room!.kind === "direct"
       ? Boolean(room!.directSessionIDs?.includes(sessionID))
-      : service.containsParticipant(roomID, entry!.name));
+      : joined);
     return {
       allowed,
       name: entry?.name ?? "",

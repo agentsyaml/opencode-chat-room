@@ -166,16 +166,17 @@ test("group list and detail expose only the allowed fields", async () => {
   expect(list.status).toBe(200);
   const listBody = await list.json() as { rooms: Array<{ id: string; name: string; ownerId: string }> };
   expect(listBody.rooms.map((room) => room.id)).toEqual([G1, G2, G3]);
-  expect(Object.keys(listBody.rooms[0]!).sort()).toEqual(["id", "name", "ownerId"]);
+  expect(Object.keys(listBody.rooms[0]!).sort()).toEqual(["agentCount", "id", "kind", "lastActiveAt", "memberCount", "name", "ownerId"]);
 
   const detail = await call("GET", `/system/rooms/${G1}`, undefined, op);
   expect(detail.status).toBe(200);
   const body = await detail.json() as {
-    room: { id: string; name: string; ownerId: string; ownerMembershipID: string | null };
+    room: { id: string; name: string; ownerId: string; ownerMembershipID: string | null; kind: string; members: unknown[] };
     candidates: Array<{ name: string; membershipID: string }>;
     audit: unknown[];
   };
-  expect(body.room).toEqual({ id: G1, name: "__Test_operator", ownerId: "Alice", ownerMembershipID: "mem-alice" });
+  expect(body.room).toMatchObject({ id: G1, name: "__Test_operator", ownerId: "Alice", ownerMembershipID: "mem-alice", kind: "group" });
+  expect(Array.isArray(body.room.members)).toBe(true);
   expect(body.candidates).toEqual([
     { name: "Alice", membershipID: "mem-alice" },
     { name: "Bob", membershipID: "mem-bob" },
@@ -187,10 +188,10 @@ test("group list and detail expose only the allowed fields", async () => {
   const ownerless = await call("GET", `/system/rooms/${G3}`, undefined, op);
   expect(ownerless.status).toBe(200);
   const ownerlessBody = await ownerless.json() as {
-    room: { id: string; name: string; ownerId: string; ownerMembershipID: string | null };
+    room: { id: string; name: string; ownerId: string; ownerMembershipID: string | null; kind: string };
     candidates: Array<{ name: string; membershipID: string }>;
   };
-  expect(ownerlessBody.room).toEqual({ id: G3, name: "__Test_ownerless", ownerId: "", ownerMembershipID: null });
+  expect(ownerlessBody.room).toMatchObject({ id: G3, name: "__Test_ownerless", ownerId: "", ownerMembershipID: null, kind: "group" });
   expect(ownerlessBody.candidates).toEqual([{ name: "Eve", membershipID: "mem-eve" }]);
 
   expect((await call("GET", `/system/rooms/${DIRECT}`, undefined, op)).status).toBe(404);

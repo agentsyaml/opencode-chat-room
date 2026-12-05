@@ -344,7 +344,9 @@ async function stopChatServer(started: ReturnType<typeof startChatServer>): Prom
       await api(secondBase, token, `/rooms/${room.id}/leave`, "POST", { sessionID: "human-Departing" });
       expect((await transfer(base, "Departing")).status).toBe(409);
       const afterDeparture = await api(base, operatorToken, systemRoom) as typeof detail;
-      expect(afterDeparture.room).toEqual(detail.room);
+      // Member counts and last activity legitimately change; only ownership must hold steady.
+      expect(afterDeparture.room.ownerId).toBe(detail.room.ownerId);
+      expect(afterDeparture.room.ownerMembershipID).toBe(detail.room.ownerMembershipID);
       expect(afterDeparture.audit).toEqual(detail.audit);
       expect(afterDeparture.candidates.map(({ name }) => name)).not.toContain("Departing");
 

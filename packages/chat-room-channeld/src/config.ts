@@ -101,7 +101,10 @@ function parseTarget(value: unknown, where: string): RuleTarget {
   return {
     platform: identifierValue(raw.platform, `${where}.platform`),
     account: identifierValue(raw.account, `${where}.account`),
-    room: identifierValue(raw.room, `${where}.room`),
+    // A wildcard room marks a rule that delivers to the requested target on
+    // this platform and account instead of one fixed chat. Inbound routes never
+    // use parseTarget, so "*" stays limited to outbound rules.
+    room: raw.room === "*" ? "*" : identifierValue(raw.room, `${where}.room`),
   };
 }
 

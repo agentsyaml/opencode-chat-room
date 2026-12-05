@@ -402,6 +402,11 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
         displayName: "Email",
         attachments: { kinds: ["image", "file"], imageMaxBytes: MAX_IMAGE_BYTES, fileMaxBytes: MAX_FILE_BYTES },
         send: { text: true, format: ["text"], reply: "none" },
+        features: {
+          "message.text": [{ version: "v1", direction: "both" }],
+          "message.image": [{ version: "v1", direction: "send", limits: { maxBytes: MAX_IMAGE_BYTES } }],
+          "message.file": [{ version: "v1", direction: "send", limits: { maxBytes: MAX_FILE_BYTES } }],
+        },
       } },
     }));
     return;

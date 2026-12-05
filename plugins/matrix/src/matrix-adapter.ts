@@ -348,6 +348,9 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
       accounts: { [state.accountId]: {
         displayName: "Matrix",
         send: { text: true, format: ["text"], reply: "none" },
+        features: {
+          "message.text": [{ version: "v1", direction: "both" }],
+        },
       } },
     }));
     return;

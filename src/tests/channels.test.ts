@@ -1903,3 +1903,40 @@ inbound:
     await stopChannels(runtime);
   }
 });
+
+test("a wildcard rule forwards a reply to the chat that wrote to the room", async () => {
+  const { roomId, directory } = await makeRoom("wildcard-source");
+  const messageId = await sendMessage(roomId, "reply to the source chat");
+  const configPath = path.join(directory, "channeld.yml");
+  writeFileSync(configPath, `stateFile: ignored.sqlite
+accounts:
+  - id: test
+    platform: telegram
+    adapter: { command: ["unused"] }
+rules:
+  - id: source
+    version: 1
+    from: { platform: chatroom, account: center, room: ${roomId}, event: message.forward_requested }
+    to: [ { platform: telegram, account: test, room: "*" } ]
+`);
+  const db = new DatabaseSync(path.join(directory, "chat-room.sqlite"));
+  db.exec(`CREATE TABLE IF NOT EXISTS channel_inbound_sources (
+    room_id TEXT NOT NULL, platform TEXT NOT NULL, account TEXT NOT NULL, chat_id TEXT NOT NULL,
+    last_at INTEGER NOT NULL, PRIMARY KEY (room_id, platform, account, chat_id))`);
+  db.prepare("INSERT INTO channel_inbound_sources VALUES (?, 'telegram', 'test', 'chat-9', ?)").run(roomId, Date.now());
+  db.close();
+
+  const { sends, spawnAdapter } = fakeAdapter("sent");
+  const runtime = await startChannels(settings(configPath), { spawnAdapter, deliveryIntervalMs: 10 });
+  try {
+    const targetsUrl = new URL(`http://center.test/rooms/${roomId}/forward-targets?sessionID=session-alice`);
+    const response = await channelRoutes(new Request(targetsUrl), targetsUrl, runtime);
+    expect(await response?.json()).toEqual({ targets: [{ platform: "telegram", account: "test", room: "chat-9" }] });
+    const forwarded = await forwardMessage(runtime, roomId, messageId, { platform: "telegram", account: `test`, room: "chat-9" });
+    expect(forwarded).toBe(202);
+    await waitFor(() => sends.length === 1);
+    expect(sends[0]?.target).toEqual({ platform: "telegram", accountId: "test", roomId: "chat-9" });
+  } finally {
+    await stopChannels(runtime);
+  }
+});

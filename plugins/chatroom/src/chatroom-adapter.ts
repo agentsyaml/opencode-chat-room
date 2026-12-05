@@ -347,6 +347,20 @@ const ACCOUNT_ENV = [
   { key: "CHATROOM_TIMEOUT_MS", label: "Request timeout (ms)", type: "number", default: "15000" },
 ];
 
+async function runOp(config: ChatroomConfig, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (params.op !== "chat.list") return { ok: false, code: "unsupported", detail: `unsupported op: ${String(params.op)}` };
+  try {
+    const response = await api(config, "/rooms/summary");
+    if (!response.ok) return { ok: false, code: `http_${response.status}`, detail: await errorDetail(response) };
+    const body = await response.json() as Array<{ id?: unknown; name?: unknown; kind?: unknown }>;
+    const rooms = body.filter((room) => typeof room.id === "string" && typeof room.name === "string")
+      .map((room) => ({ id: room.id, name: room.name, kind: room.kind ?? "group" }));
+    return { ok: true, data: { rooms } };
+  } catch (cause) {
+    return { ok: false, code: "request_failed", detail: cause instanceof Error ? cause.message : "request failed" };
+  }
+}
+
 async function handleRequest(message: Record<string, unknown>, state: AdapterState): Promise<void> {
   const rawId = message.id;
   if (rawId === undefined) return;
@@ -424,6 +438,18 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
       ? await sendMessage(isRecord(message.params) ? message.params : {}, state)
       : { state: "unknown" as const, detail: "adapter is not started" };
     await writeFrame(process.stdout, rpcResult(id, receipt));
+    return;
+  }
+
+  if (method === "op") {
+    const params = isRecord(message.params) ? message.params : {};
+    const config = state.config ?? configFromEnv(process.env);
+    if ("error" in config) {
+      await writeFrame(process.stdout, rpcResult(id, { ok: false, detail: config.error }));
+      return;
+    }
+    const result = await runOp(config, params);
+    await writeFrame(process.stdout, rpcResult(id, result));
     return;
   }
 

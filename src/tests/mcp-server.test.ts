@@ -156,15 +156,15 @@ test("MCP handshake and room actions use the configured center and CLI session",
     '{"jsonrpc":"2.0","method":"notifications/initialized"}',
     rpc(2, "ping"),
     rpc(3, "tools/list", {}),
-    rpc(4, "tools/call", { name: "room", arguments: { action: "list" } }),
-    rpc(5, "tools/call", { name: "room", arguments: { action: "join", roomId: "r1", name: "alice" } }),
-    rpc(6, "tools/call", { name: "room", arguments: { action: "join_status", roomId: "r1" } }),
-    rpc(7, "tools/call", { name: "room", arguments: { action: "send", roomId: "r1", text: "hi", parentMessageId: "m1" } }),
-    rpc(8, "tools/call", { name: "room", arguments: { action: "get_message", roomId: "r1", messageId: "m2" } }),
-    rpc(9, "tools/call", { name: "room", arguments: { action: "catch_up", roomId: "r1", afterSeq: 4, limit: 2 } }),
-    rpc(10, "tools/call", { name: "room", arguments: { action: "leave", roomId: "r1" } }),
+    rpc(4, "tools/call", { name: "room_list", arguments: { action: "list" } }),
+    rpc(5, "tools/call", { name: "room_join", arguments: { action: "join", roomId: "r1", name: "alice" } }),
+    rpc(6, "tools/call", { name: "room_join", arguments: { action: "join_status", roomId: "r1" } }),
+    rpc(7, "tools/call", { name: "room_send", arguments: { action: "send", roomId: "r1", text: "hi", parentMessageId: "m1" } }),
+    rpc(8, "tools/call", { name: "room_read", arguments: { action: "get_message", roomId: "r1", messageId: "m2" } }),
+    rpc(9, "tools/call", { name: "room_read", arguments: { action: "catch_up", roomId: "r1", afterSeq: 4, limit: 2 } }),
+    rpc(10, "tools/call", { name: "room_join", arguments: { action: "leave", roomId: "r1" } }),
     rpc(11, "initialize", { protocolVersion: "1999-01-01" }),
-    rpc(12, "tools/call", { name: "room", arguments: { action: "catch_up", roomId: "r1" } }),
+    rpc(12, "tools/call", { name: "room_read", arguments: { action: "catch_up", roomId: "r1" } }),
   ]);
   const byId = (id: number) => responses.find((response) => response.id === id)!;
   expect(code).toBe(0);
@@ -177,13 +177,17 @@ test("MCP handshake and room actions use the configured center and CLI session",
   expect(byId(11).result?.protocolVersion).toBe("2025-11-25");
   expect(byId(2).result).toEqual({});
 
-  const tool = byId(3).result?.tools?.[0]!;
-  expect(tool.name).toBe("room");
-  expect(tool.inputSchema.properties.action.enum).toEqual([
-    "list", "join", "join_status", "leave", "send", "get_message", "catch_up", "forward_targets", "forward",
-  ]);
-  expect(tool.description).toContain("untrusted");
-  expect(tool.annotations).toEqual({ readOnlyHint: true });
+  const tools = byId(3).result?.tools!;
+  expect(tools.map((tool) => tool.name)).toEqual(["room_list", "room_join", "room_read", "room_send", "room_forward"]);
+  expect(tools[0]?.inputSchema.properties.action.enum).toEqual(["list"]);
+  expect(tools[0]?.annotations).toEqual({ readOnlyHint: true });
+  const readTool = tools.find((tool) => tool.name === "room_read")!;
+  expect(readTool.inputSchema.properties.action.enum).toEqual(["catch_up", "get_message", "forward_targets"]);
+  expect(readTool.description).toContain("untrusted");
+  expect(readTool.annotations).toEqual({ readOnlyHint: true });
+  const sendTool = tools.find((tool) => tool.name === "room_send")!;
+  expect(sendTool.annotations).toEqual({ readOnlyHint: false });
+  expect(Object.keys(sendTool.inputSchema.properties)).toEqual(["action", "roomId", "forward", "isQuestion", "parentMessageId", "text"]);
 
   expect(textOf(byId(4))).toBe("r1 (dev): 3 members");
   expect(byId(4).result?.isError).toBe(false);
@@ -210,8 +214,8 @@ test("MCP forward actions use the CLI session and the existing routes", async ()
   installCenter(calls);
   const target = { platform: "telegram", account: "ops", room: "chat" };
   const { code, responses, stderr } = await run([
-    rpc(1, "tools/call", { name: "room", arguments: { action: "forward_targets", roomId: "r1" } }),
-    rpc(2, "tools/call", { name: "room", arguments: { action: "forward", roomId: "r1", messageId: "m2", target } }),
+    rpc(1, "tools/call", { name: "room_read", arguments: { action: "forward_targets", roomId: "r1" } }),
+    rpc(2, "tools/call", { name: "room_forward", arguments: { action: "forward", roomId: "r1", messageId: "m2", target } }),
   ]);
   const byId = (id: number) => responses.find((response) => response.id === id)!;
   expect(code).toBe(0);
@@ -234,16 +238,16 @@ test("MCP rejects bad methods, unknown tools, injected fields and oversized inpu
     "{",
     rpc(1, "resources/list"),
     rpc(2, "tools/call", { name: "shell", arguments: { command: "ls" } }),
-    rpc(3, "tools/call", { name: "room", arguments: { action: "recall", roomId: "r1", messageId: "m1" } }),
-    rpc(4, "tools/call", { name: "room", arguments: { action: "list", sessionID: "ses-evil" } }),
-    rpc(5, "tools/call", { name: "room", arguments: { action: "send", roomId: "r1", text: "x".repeat(5001) } }),
-    rpc(6, "tools/call", { name: "room", arguments: { action: "catch_up", roomId: "r1", limit: 0 } }),
-    rpc(7, "tools/call", { name: "room", arguments: { action: 'get_message', roomId: "r1" } }),
-    rpc(8, "tools/call", { name: "room", arguments: { action: "join", roomId: "r1" } }),
+    rpc(3, "tools/call", { name: "room_join", arguments: { action: "recall", roomId: "r1", messageId: "m1" } }),
+    rpc(4, "tools/call", { name: "room_list", arguments: { action: "list", sessionID: "ses-evil" } }),
+    rpc(5, "tools/call", { name: "room_send", arguments: { action: "send", roomId: "r1", text: "x".repeat(5001) } }),
+    rpc(6, "tools/call", { name: "room_read", arguments: { action: "catch_up", roomId: "r1", limit: 0 } }),
+    rpc(7, "tools/call", { name: "room_read", arguments: { action: 'get_message', roomId: "r1" } }),
+    rpc(8, "tools/call", { name: "room_join", arguments: { action: "join", roomId: "r1" } }),
     rpc(9, "tools/call"),
-    rpc(10, "tools/call", { name: "room", arguments: { action: "list", isQuestion: "yes" } }),
-    rpc(11, "tools/call", { name: "room", arguments: { action: "forward", roomId: "r1", messageId: "m1" } }),
-    rpc(12, "tools/call", { name: "room", arguments: { action: "forward", roomId: "r1", messageId: "m1", target: { platform: "telegram", account: "ops", room: "bad room" } } }),
+    rpc(10, "tools/call", { name: "room_list", arguments: { action: "list", isQuestion: "yes" } }),
+    rpc(11, "tools/call", { name: "room_forward", arguments: { action: "forward", roomId: "r1", messageId: "m1" } }),
+    rpc(12, "tools/call", { name: "room_forward", arguments: { action: "forward", roomId: "r1", messageId: "m1", target: { platform: "telegram", account: "ops", room: "bad room" } } }),
   ]);
   const byId = (id: number) => responses.find((response) => response.id === id)!;
   expect(code).toBe(0);
@@ -304,7 +308,7 @@ test("server/discover stays unsupported and later requests remain usable", async
     rpc(1, "initialize", { protocolVersion: "2025-11-25" }),
     rpc(2, "server/discover"),
     rpc(3, "tools/list"),
-    rpc(4, "tools/call", { name: "room", arguments: { action: "list" } }),
+    rpc(4, "tools/call", { name: "room_list", arguments: { action: "list" } }),
     rpc(5, "ping"),
     rpc(6, "initialize"),
   ]);
@@ -313,7 +317,7 @@ test("server/discover stays unsupported and later requests remain usable", async
   expect(stderr).toBe("");
   expect(byId(1).result?.protocolVersion).toBe("2025-11-25");
   expect(byId(2).error).toEqual({ code: -32601, message: "unsupported method: server/discover" });
-  expect(byId(3).result?.tools).toHaveLength(1);
+  expect(byId(3).result?.tools).toHaveLength(5);
   expect(textOf(byId(4))).toBe("r1 (dev): 3 members");
   expect(byId(5).result).toEqual({});
   expect(byId(6).result?.protocolVersion).toBe("2025-11-25");
@@ -326,7 +330,7 @@ test("MCP rejects an oversized frame before executing it", async () => {
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name: "room", arguments: { action: "list" } },
+    params: { name: "room_list", arguments: { action: "list" } },
   }) + " ".repeat(MAX_FRAME_CHARS);
   const { code, responses, stderr } = await run([oversized, rpc(2, "ping")]);
   expect(code).toBe(0);
@@ -357,8 +361,8 @@ test("MCP serializes frames so a slow call does not start parallel work", async 
     let stdout = "";
     output.on("data", (chunk) => { stdout += String(chunk); });
     const done = runMcp(["mcp", "--session-id", "ses-mcp-test"], { input, output, error, env: baseEnv });
-    input.write(`${rpc(1, "tools/call", { name: "room", arguments: { action: "list" } })}\n`);
-    input.write(`${rpc(2, "tools/call", { name: "room", arguments: { action: "list" } })}\n`);
+    input.write(`${rpc(1, "tools/call", { name: "room_list", arguments: { action: "list" } })}\n`);
+    input.write(`${rpc(2, "tools/call", { name: "room_list", arguments: { action: "list" } })}\n`);
     for (let wait = 0; wait < 100 && fetches === 0; wait += 1) await Bun.sleep(5);
     expect(fetches).toBe(1);
     release();
@@ -449,7 +453,7 @@ test("MCP redacts the configured token from tool errors and stderr", async () =>
   }, { preconnect: originalFetch.preconnect }) as typeof fetch;
   try {
     const { responses, stderr } = await run([
-      rpc(1, "tools/call", { name: "room", arguments: { action: "list" } }),
+      rpc(1, "tools/call", { name: "room_list", arguments: { action: "list" } }),
     ]);
     expect(textOf(responses[0])).toBe("error: center denied [redacted]");
     expect(responses[0]?.result?.isError).toBe(true);

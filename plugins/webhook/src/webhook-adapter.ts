@@ -197,6 +197,10 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
         displayName: profile ? PROFILES[profile].displayName : "Webhook",
         attachments: { kinds: [] },
         send: { text: true, format: ["text", "markdown"], reply: "none" },
+        features: {
+          "message.text": [{ version: "v1", direction: "both" }],
+          "message.markdown": [{ version: "v1", direction: "send" }],
+        },
       } },
     }));
     return;

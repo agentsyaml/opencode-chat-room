@@ -46,7 +46,7 @@ test("initialize answers with a session header and the room tool", async () => {
   const tools = await (await call("/mcp", list, token)).json() as {
     result: { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }> };
   };
-  expect(tools.result.tools[0]?.name).toBe("room");
+  expect(tools.result.tools.map((tool) => tool.name)).toEqual(["room_list", "room_join", "room_read", "room_send", "room_forward"]);
   expect(tools.result.tools[0]?.annotations).toEqual({ readOnlyHint: true });
 });
 
@@ -67,7 +67,7 @@ test("tool calls run against the configured center", async () => {
   expect(response.status).toBe(202);
 
   const result = await call("/mcp", {
-    jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "room", arguments: { action: "list" } },
+    jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "room_list", arguments: { action: "list" } },
   }, token);
   const body = await result.json() as { result: { content: Array<{ text: string }>; isError: boolean } };
   expect(body.result.isError).toBe(false);

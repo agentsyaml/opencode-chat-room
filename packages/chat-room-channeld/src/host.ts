@@ -341,7 +341,14 @@ export class ChannelHost {
     const planned: PlannedDelivery[] = [];
     for (const rule of matchRules(this.#config, event)) {
       for (const target of rule.to) {
-        const endpoint = toEndpoint(this.#config, rule.id, target);
+        let endpoint = toEndpoint(this.#config, rule.id, target);
+        if (target.room === "*") {
+          // A wildcard rule delivers to the requested chat on the same platform
+          // and account; without a requested target it has nowhere to go.
+          if (!requestedTarget) continue;
+          if (requestedTarget.platform !== endpoint.platform || requestedTarget.accountId !== endpoint.accountId) continue;
+          endpoint = requestedTarget;
+        }
         if (requestedTarget && !sameEndpoint(endpoint, requestedTarget)) continue;
         const plan = planPayload(rule, event, endpoint);
         if ("dropped" in plan) {

@@ -75,6 +75,8 @@ function harness() {
       if (url.pathname === "/system") return html();
       if (url.pathname === "/system/operator.css") return asset(cssPath, "text/css");
       if (url.pathname === "/system/operator.js") return asset(jsPath, "text/javascript");
+      const operatorModule = url.pathname.match(/^\/system\/(operator-[a-z0-9-]+\.js)$/);
+      if (operatorModule) return asset(path.join(root, "server/assets/chat", operatorModule[1]!), "text/javascript");
       if (!url.pathname.startsWith("/system/rooms")) return new Response("Not found", { status: 404 });
       if (state.noOptIn) return json({ error: "not found" }, 404);
       const authorization = request.headers.get("authorization");
@@ -82,6 +84,8 @@ function harness() {
       if (authorization !== `Bearer ${token}`) return json({ error: "unauthorized" }, 401);
       const detailMatch = url.pathname.match(/^\/system\/rooms\/([^/]+)$/);
       const ownerMatch = url.pathname.match(/^\/system\/rooms\/([^/]+)\/owner$/);
+      const joinMatch = url.pathname.match(/^\/system\/rooms\/([^/]+)\/join-requests$/);
+      if (joinMatch && request.method === "GET") return json({ requests: [] });
       if (url.pathname === "/system/rooms" && request.method === "GET") {
         state.requests.push({ method: "GET", path: url.pathname, authorization, body: null });
         const reject = state.rejectList;

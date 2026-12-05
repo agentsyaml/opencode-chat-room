@@ -1,19 +1,7 @@
-// Server-operator ownership console. The access token lives in this module only.
-type RoomSummary = { id: string; name: string; ownerId: string };
-type Candidate = { name: string; membershipID: string };
-type AuditEntry = { createdAt: number; previousOwner: string; targetName: string; reason: string };
-type RoomDetail = {
-  room: { id: string; name: string; ownerId: string; ownerMembershipID: string | null };
-  candidates: Candidate[];
-  audit: AuditEntry[];
-};
-type Pending = {
-  roomId: string;
-  membershipID: string;
-  expectedOwnerId: string;
-  expectedOwnerMembershipID: string | null;
-  reason: string;
-};
+// Server-operator console. The access token lives in this module only.
+import { applyStatic, getLang, setLang, t, type Lang } from "./operator-i18n.js";
+import { initManage } from "./operator-manage.js";
+import { createApi, parseDetail, parseRooms, type Pending, type RoomDetail, type RoomSummary } from "./operator-api.js";
 
 const byId = <T extends HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -28,9 +16,14 @@ const btnRefresh = byId<HTMLButtonElement>("btnRefresh"), btnLock = byId<HTMLBut
 const detailMeta = byId<HTMLElement>("detailMeta"), detailStatus = byId<HTMLElement>("detailStatus"), detailError = byId<HTMLElement>("detailError"), btnBack = byId<HTMLButtonElement>("btnBack");
 const recoverForm = byId<HTMLFormElement>("recoverForm"), candidateList = byId<HTMLElement>("candidateList"), candidateEmpty = byId<HTMLElement>("candidateEmpty"), reasonInput = byId<HTMLTextAreaElement>("reasonInput");
 const reasonCount = byId<HTMLElement>("reasonCount"), recoverError = byId<HTMLElement>("recoverError"), btnReview = byId<HTMLButtonElement>("btnReview"), auditList = byId<HTMLUListElement>("auditList");
+const roomSearch = byId<HTMLInputElement>("roomSearch"), btnLang = byId<HTMLButtonElement>("btnLang");
 const auditEmpty = byId<HTMLElement>("auditEmpty"), confirmDialog = byId<HTMLDialogElement>("confirmDialog"), confirmRoom = byId<HTMLElement>("confirmRoom"), confirmFrom = byId<HTMLElement>("confirmFrom");
 const confirmTo = byId<HTMLElement>("confirmTo"), confirmReason = byId<HTMLElement>("confirmReason"), btnCancelConfirm = byId<HTMLButtonElement>("btnCancelConfirm"), btnConfirm = byId<HTMLButtonElement>("btnConfirm");
 let token = "";
+const api = createApi(() => token);
+const request = api.request;
+const readJson = api.readJson;
+let searchTerm = "";
 let rooms: RoomSummary[] = [];
 let detail: RoomDetail | null = null;
 let selectedRoomId = "";
@@ -52,83 +45,9 @@ const setText = (node: HTMLElement, value: string) => { node.textContent = value
 const setError = (node: HTMLElement, message: string) => { setText(node, message); node.hidden = !message; };
 const setStatus = (node: HTMLElement, message: string) => { setText(node, message); node.hidden = !message; };
 
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (init.body) headers.set("Content-Type", "application/json");
-  return fetch(path, {
-    ...init,
-    headers,
-    cache: "no-store",
-    credentials: "omit",
-    redirect: "error",
-    referrerPolicy: "no-referrer",
-  });
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  try { return await response.json(); } catch { return null; }
-}
-
-function parseRooms(value: unknown): RoomSummary[] | null {
-  if (!value || typeof value !== "object") return null;
-  const list = (value as { rooms?: unknown }).rooms;
-  if (!Array.isArray(list)) return null;
-  const result: RoomSummary[] = [];
-  for (const item of list) {
-    if (!item || typeof item !== "object") continue;
-    const room = item as Record<string, unknown>;
-    if (typeof room.id !== "string" || typeof room.name !== "string") continue;
-    result.push({
-      id: room.id,
-      name: room.name,
-      ownerId: typeof room.ownerId === "string" ? room.ownerId : "",
-    });
-  }
-  return result;
-}
-
-function parseDetail(value: unknown, roomId: string): RoomDetail | null {
-  if (!value || typeof value !== "object") return null;
-  const root = value as Record<string, unknown>;
-  const raw = root.room;
-  if (!raw || typeof raw !== "object") return null;
-  const room = raw as Record<string, unknown>;
-  if (typeof room.id !== "string" || typeof room.name !== "string" || room.id !== roomId) return null;
-  const candidates: Candidate[] = [];
-  if (Array.isArray(root.candidates)) for (const item of root.candidates) {
-    if (!item || typeof item !== "object") continue;
-    const candidate = item as Record<string, unknown>;
-    if (typeof candidate.name === "string" && typeof candidate.membershipID === "string" && candidate.membershipID) {
-      candidates.push({ name: candidate.name, membershipID: candidate.membershipID });
-    }
-  }
-  const audit: AuditEntry[] = [];
-  if (Array.isArray(root.audit)) for (const item of root.audit) {
-    if (!item || typeof item !== "object") continue;
-    const entry = item as Record<string, unknown>;
-    audit.push({
-      createdAt: typeof entry.createdAt === "number" ? entry.createdAt : 0,
-      previousOwner: typeof entry.previousOwner === "string" ? entry.previousOwner : "",
-      targetName: typeof entry.targetName === "string" ? entry.targetName : "",
-      reason: typeof entry.reason === "string" ? entry.reason : "",
-    });
-  }
-  return {
-    room: {
-      id: room.id,
-      name: room.name,
-      ownerId: typeof room.ownerId === "string" ? room.ownerId : "",
-      ownerMembershipID: typeof room.ownerMembershipID === "string" ? room.ownerMembershipID : null,
-    },
-    candidates,
-    audit,
-  };
-}
-
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 function formatTime(value: number): string {
-  return Number.isFinite(value) && value > 0 ? timeFormat.format(new Date(value)) : "Unknown time";
+  return Number.isFinite(value) && value > 0 ? timeFormat.format(new Date(value)) : t("unknownTime");
 }
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => {
   const node = document.createElement(tag);
@@ -137,7 +56,18 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text 
   return node;
 };
 
+const manage = initManage({
+  request,
+  readJson,
+  detail: () => detail,
+  reload: reloadDetail,
+  deleted: () => { back(); void refreshRooms(); },
+  setError: (message) => setError(detailError, message),
+  formatTime,
+});
+
 function clearDetail() {
+  manage.reset();
   setText(detailHeading, "");
   setText(detailMeta, "");
   candidateList.replaceChildren();
@@ -165,8 +95,8 @@ function invalidateDetail(failure: string) {
   detail = null;
   clearDetail();
   setText(detailHeading, roomName);
-  setText(detailMeta, roomId ? `Room ${roomId}` : "");
-  failDetail(`${failure} Back to rooms and open this room again to review the latest owner.`);
+  setText(detailMeta, roomId ? t("roomLine", { id: roomId }) : "");
+  failDetail(`${failure} ${t("invalidateSuffix")}`);
 }
 
 function closeConfirm(focusReview: boolean) {
@@ -203,17 +133,28 @@ function lock(message = "", focus = true) {
 
 function renderRooms() {
   roomList.replaceChildren();
-  for (const room of rooms) {
+  const term = searchTerm.trim().toLowerCase();
+  const visible = term ? rooms.filter((room) => room.name.toLowerCase().includes(term) || room.ownerId.toLowerCase().includes(term)) : rooms;
+  for (const room of visible) {
     const button = el("button", "room-row");
     button.type = "button";
     button.dataset.roomId = room.id;
-    button.append(el("span", "room-name", room.name), el("span", "room-owner", room.ownerId ? `Owner: ${room.ownerId}` : "No owner"));
+    const main = el("span", "room-main");
+    const owner = el("span", "room-owner", room.ownerId ? t("ownerLine", { owner: room.ownerId }) : t("noOwner"));
+    const meta = el("span", "room-meta");
+    const counts = [t("countMembers", { n: room.memberCount })];
+    if (room.agentCount > 0) counts.push(t("countAgents", { n: room.agentCount }));
+    if (room.lastActiveAt > 0) counts.push(t("lastActive", { time: formatTime(room.lastActiveAt) }));
+    meta.textContent = counts.join(" · ");
+    main.append(el("span", "room-name", room.name), owner);
+    button.append(main, meta);
     button.addEventListener("click", () => void openRoom(room.id));
     const item = el("li");
     item.append(button);
     roomList.append(item);
   }
-  show(roomsEmpty, rooms.length === 0);
+  roomsEmpty.textContent = rooms.length === 0 ? t("noRooms") : t("searchEmpty");
+  show(roomsEmpty, visible.length === 0);
 }
 
 function renderAudit() {
@@ -238,8 +179,8 @@ function renderDetail() {
   if (!detail) return;
   detailHeading.textContent = detail.room.name;
   detailMeta.textContent = detail.room.ownerId
-    ? `Room ${detail.room.id} · Owner: ${detail.room.ownerId}`
-    : `Room ${detail.room.id} · No owner`;
+    ? t("roomOwnerLine", { id: detail.room.id, owner: detail.room.ownerId })
+    : t("roomNoOwnerLine", { id: detail.room.id });
   // The current owner is not a recovery target; membership ID guards name reuse.
   const ownerMembershipID = detail.room.ownerMembershipID;
   const candidates = ownerMembershipID
@@ -262,6 +203,7 @@ function renderDetail() {
   btnReview.disabled = candidates.length === 0;
   recoverForm.hidden = false;
   renderAudit();
+  manage.render(detail);
 }
 
 const roomRow = (id: string) => [...roomList.querySelectorAll<HTMLButtonElement>(".room-row")].find((button) => button.dataset.roomId === id);
@@ -276,21 +218,21 @@ async function refreshRooms() {
   roomList.setAttribute("aria-busy", "true");
   statusSlot.dataset.busy = "true";
   setError(roomsError, "");
-  setStatus(roomsStatus, "Refreshing rooms…");
+  setStatus(roomsStatus, t("refreshing"));
   const settle = async () => {
     const remaining = REFRESH_MIN_MS - (performance.now() - started);
     if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
   };
   try {
     const response = await request("/system/rooms");
-    if (response.status === 401) { if (authGen === authGeneration) lock("The server key was rejected. Enter it again."); return; }
-    if (response.status === 404) { if (authGen === authGeneration) lock("Operator access is not enabled on this server."); return; }
+    if (response.status === 401) { if (authGen === authGeneration) lock(t("keyRejected")); return; }
+    if (response.status === 404) { if (authGen === authGeneration) lock(t("disabled")); return; }
     const data = response.ok ? await readJson(response) : null;
     await settle();
     if (gen !== generation || authGen !== authGeneration) return;
-    if (!response.ok) { setStatus(roomsStatus, ""); setError(roomsError, "The server did not answer as expected. Try again."); return; }
+    if (!response.ok) { setStatus(roomsStatus, ""); setError(roomsError, t("listUnexpected")); return; }
     const next = parseRooms(data);
-    if (!next) { setStatus(roomsStatus, ""); setError(roomsError, "The server returned an unexpected room list."); return; }
+    if (!next) { setStatus(roomsStatus, ""); setError(roomsError, t("listInvalid")); return; }
     const focused = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>(".room-row")?.dataset.roomId : undefined;
     rooms = next;
     renderRooms();
@@ -298,7 +240,7 @@ async function refreshRooms() {
     setStatus(roomsStatus, "");
   } catch {
     await settle();
-    if (gen === generation && authGen === authGeneration) { setStatus(roomsStatus, ""); setError(roomsError, "The server did not answer. Check the address and try again."); }
+    if (gen === generation && authGen === authGeneration) { setStatus(roomsStatus, ""); setError(roomsError, t("offline")); }
   } finally {
     endBusy(busyId);
     if (gen === generation && authGen === authGeneration) { btnRefresh.removeAttribute("aria-disabled"); roomList.setAttribute("aria-busy", "false"); delete statusSlot.dataset.busy; }
@@ -309,7 +251,7 @@ async function unlock() {
   if (busy) return;
   const candidateToken = tokenInput.value;
   if (!candidateToken.trim()) {
-    setError(gateError, "Enter the server access key.");
+    setError(gateError, t("keyMissing"));
     tokenInput.focus();
     return;
   }
@@ -320,17 +262,17 @@ async function unlock() {
   const busyId = beginBusy();
   btnUnlock.disabled = true;
   setError(gateError, "");
-  setStatus(gateStatus, "Checking access…");
+  setStatus(gateStatus, t("checking"));
   try {
     const response = await request("/system/rooms");
     if (gen !== generation) return;
-    if (response.status === 404) { token = ""; setError(gateError, "Operator access is not enabled on this server."); return; }
-    if (response.status === 401) { token = ""; setError(gateError, "That key was not accepted. Check it and try again."); tokenInput.focus(); return; }
-    if (!response.ok) { token = ""; setError(gateError, "The server did not answer as expected. Try again."); return; }
+    if (response.status === 404) { token = ""; setError(gateError, t("disabled")); return; }
+    if (response.status === 401) { token = ""; setError(gateError, t("keyRefused")); tokenInput.focus(); return; }
+    if (!response.ok) { token = ""; setError(gateError, t("listUnexpected")); return; }
     const data = await readJson(response);
     if (gen !== generation) return;
     const next = parseRooms(data);
-    if (!next) { token = ""; setError(gateError, "The server returned an unexpected room list."); return; }
+    if (!next) { token = ""; setError(gateError, t("listInvalid")); return; }
     rooms = next;
     renderRooms();
     setStatus(gateStatus, "");
@@ -339,7 +281,7 @@ async function unlock() {
     show(btnLock, true);
     roomsHeading.focus();
   } catch {
-    if (gen === generation) { token = ""; setError(gateError, "The server did not answer. Check the address and try again."); }
+    if (gen === generation) { token = ""; setError(gateError, t("offline")); }
   } finally {
     if (gen === generation) { endBusy(busyId); btnUnlock.disabled = false; }
     setStatus(gateStatus, "");
@@ -358,26 +300,26 @@ async function openRoom(roomId: string) {
   const gen = ++generation;
   clearDetail();
   setText(detailHeading, room.name);
-  setText(detailMeta, `Room ${room.id}`);
+  setText(detailMeta, t("roomLine", { id: room.id }));
   show(roomsView, false);
   show(detailView, true);
-  setStatus(detailStatus, "Loading room…");
+  setStatus(detailStatus, t("loading"));
   try {
     const response = await request(`/system/rooms/${encodeURIComponent(roomId)}`);
-    if (response.status === 401) { if (authGen === authGeneration) lock("The server key was rejected. Enter it again."); return; }
+    if (response.status === 401) { if (authGen === authGeneration) lock(t("keyRejected")); return; }
     if (gen !== generation || selectedRoomId !== roomId) return;
-    if (response.status === 404) { failDetail("This room is no longer available. Back to rooms and refresh the list."); return; }
-    if (!response.ok) { failDetail("The server did not answer as expected. Back to rooms and try again."); return; }
+    if (response.status === 404) { failDetail(t("goneRoom")); return; }
+    if (!response.ok) { failDetail(t("detailUnexpected")); return; }
     const data = await readJson(response);
     if (gen !== generation || selectedRoomId !== roomId) return;
     const next = parseDetail(data, roomId);
-    if (!next) { failDetail("The server returned an invalid or different room detail. Back to rooms and open this room again."); return; }
+    if (!next) { failDetail(t("invalidateDetail")); return; }
     detail = next;
     renderDetail();
     setStatus(detailStatus, "");
     detailHeading.focus();
   } catch {
-    if (gen === generation && selectedRoomId === roomId) failDetail("The server did not answer. Check the address and try again, or go back to rooms.");
+    if (gen === generation && selectedRoomId === roomId) failDetail(t("detailOffline"));
   }
 }
 
@@ -387,10 +329,10 @@ async function reloadDetail(notice: string, failure: string) {
   const authGen = authGeneration;
   const gen = ++generation;
   setError(detailError, "");
-  setStatus(detailStatus, "Refreshing room…");
+  setStatus(detailStatus, t("refreshingRoom"));
   try {
     const response = await request(`/system/rooms/${encodeURIComponent(roomId)}`);
-    if (response.status === 401) { if (authGen === authGeneration) lock("The server key was rejected. Enter it again."); return; }
+    if (response.status === 401) { if (authGen === authGeneration) lock(t("keyRejected")); return; }
     if (gen !== generation || selectedRoomId !== roomId) return;
     const data = response.ok ? await readJson(response) : null;
     if (gen !== generation || selectedRoomId !== roomId) return;
@@ -409,16 +351,16 @@ function review(event: Event) {
   event.preventDefault();
   if (!detail || busy) return;
   const checked = candidateList.querySelector<HTMLInputElement>('input[name="candidate"]:checked');
-  if (!checked) { setError(recoverError, "Choose who should own this room."); candidateList.querySelector<HTMLInputElement>("input")?.focus(); return; }
+  if (!checked) { setError(recoverError, t("chooseOwner")); candidateList.querySelector<HTMLInputElement>("input")?.focus(); return; }
   const reason = reasonInput.value.trim();
-  if (!reason) { setError(recoverError, "Enter a reason for the recovery."); reasonInput.focus(); return; }
-  if (reason.length > 200) { setError(recoverError, "Keep the reason under 200 characters."); reasonInput.focus(); return; }
+  if (!reason) { setError(recoverError, t("reasonMissing")); reasonInput.focus(); return; }
+  if (reason.length > 200) { setError(recoverError, t("reasonLong")); reasonInput.focus(); return; }
   const candidate = detail.candidates.find((item) => item.membershipID === checked.value);
-  if (!candidate) { setError(recoverError, "Choose who should own this room."); return; }
+  if (!candidate) { setError(recoverError, t("chooseOwner")); return; }
   setError(recoverError, "");
   pending = { roomId: detail.room.id, membershipID: candidate.membershipID, expectedOwnerId: detail.room.ownerId, expectedOwnerMembershipID: detail.room.ownerMembershipID, reason };
   setText(confirmRoom, detail.room.name);
-  setText(confirmFrom, detail.room.ownerId || "No owner");
+  setText(confirmFrom, detail.room.ownerId || t("noOwner"));
   setText(confirmTo, candidate.name);
   setText(confirmReason, reason);
   btnConfirm.disabled = false;
@@ -441,19 +383,19 @@ async function confirmRecovery() {
       method: "POST",
       body: JSON.stringify({ membershipID: job.membershipID, expectedOwnerId: job.expectedOwnerId, expectedOwnerMembershipID: job.expectedOwnerMembershipID, reason: job.reason }),
     });
-    if (response.status === 401) { if (authGen === authGeneration) { closeConfirm(false); lock("The server key was rejected. Enter it again."); } return; }
+    if (response.status === 401) { if (authGen === authGeneration) { closeConfirm(false); lock(t("keyRejected")); } return; }
     if (gen !== generation) return;
     closeConfirm(false);
     pending = null;
-    if (response.status === 409) { await reloadDetail("The room or its members changed while you were reviewing it. The latest details are shown below; review them and confirm again.", "The room or its members changed while you were reviewing it. The latest details could not be loaded."); return; }
+    if (response.status === 409) { await reloadDetail(t("conflict"), t("conflictFail")); return; }
     const data = response.ok ? await readJson(response) : null;
     if (gen !== generation) return;
     const changed = data && typeof data === "object" && typeof (data as { changed?: unknown }).changed === "boolean" ? (data as { changed: boolean }).changed : null;
-    if (changed === true) await reloadDetail("Ownership recovered.", "Ownership was reported as recovered, but the latest details could not be loaded.");
-    else if (changed === false) await reloadDetail("No change was needed; that person already owned the room.", "No change was reported, but the latest details could not be loaded.");
-    else await reloadDetail("The server did not confirm the change. The latest owner is shown below; review it before trying again.", "The server did not confirm the change, and the latest details could not be loaded.");
+    if (changed === true) await reloadDetail(t("recovered"), t("recoveredFail"));
+    else if (changed === false) await reloadDetail(t("noChange"), t("noChangeFail"));
+    else await reloadDetail(t("unconfirmed"), t("unconfirmedFail"));
   } catch {
-    if (gen === generation) { closeConfirm(false); pending = null; await reloadDetail("The server did not confirm the change. The latest owner is shown below; review it before trying again.", "The server did not confirm the change, and the latest details could not be loaded."); }
+    if (gen === generation) { closeConfirm(false); pending = null; await reloadDetail(t("unconfirmed"), t("unconfirmedFail")); }
   } finally { endBusy(busyId); }
 }
 
@@ -475,6 +417,15 @@ function back() {
 }
 
 gateForm.addEventListener("submit", (event) => { event.preventDefault(); void unlock(); });
+roomSearch.addEventListener("input", () => { searchTerm = roomSearch.value; renderRooms(); });
+btnLang.addEventListener("click", () => {
+  const next: Lang = getLang() === "en" ? "zh" : "en";
+  setLang(next);
+  applyStatic();
+  btnLang.textContent = t("langLabel");
+  if (!detailView.hidden && detail) renderDetail();
+  else if (!roomsView.hidden) renderRooms();
+});
 btnLock.addEventListener("click", () => lock());
 btnRefresh.addEventListener("click", () => void refreshRooms());
 btnBack.addEventListener("click", back);
@@ -489,6 +440,8 @@ confirmDialog.addEventListener("close", () => {
   focusReviewOnClose = true;
   if (shouldFocus && !detailView.hidden) btnReview.focus();
 });
+applyStatic();
+btnLang.textContent = t("langLabel");
 window.addEventListener("pageshow", (event) => { if (event.persisted) lock(); });
 window.addEventListener("pagehide", () => lock("", false));
 lock("", false);

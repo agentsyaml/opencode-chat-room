@@ -406,7 +406,7 @@ describe("feishu inbound long connection", () => {
       source: { platform: "feishu", accountId: "main", roomId: "oc_allowed" },
       actor: { platform: "feishu", identityNamespace: "open_id", nativeUserId: "ou_alice" },
       providerEventId: "evt-1",
-      sourceDedupKey: "feishu:main:evt-1",
+      sourceDedupKey: "feishu:main:om_1",
       content: { text: "hello from feishu" },
       message: { nativeMessageId: "om_1" },
       parent: { nativeMessageId: "om_parent" },

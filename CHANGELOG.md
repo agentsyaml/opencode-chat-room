@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.8 — 2026-12-05
+
+- Operator panel: room search, member and agent counts, last activity, EN/ZH switch, member promote/demote and removal, join-request approval, room rename, and typed-name room deletion with an action log.
+- Dynamic Channel outbound: a wildcard target forwards a reply back to the chat that wrote to the room, so fallback rooms answer their source instead of one fixed group.
+- Feishu inbound backfill: per-chat cursors resume the history missed while the adapter was down, deduplicated by message id, with timeouts and a first-run guard that does not replay a week of history.
+- Touch reordering uses a grip with an insertion line; the chevron move buttons are gone.
+- Remote MCP splits the single `room` tool into `room_list`, `room_join`, `room_send`, `room_read` and `room_forward` with per-tool read-only hints.
+- Feishu, ChatRoom, Discord, Matrix, Slack, Webhook, Telegram and Email adapters declare per-feature capability versions.
+
 ## 0.8.7 — 2026-12-04
 
 - Declare Channel adapter capabilities per feature with exact versions, multiple versions per feature, status exposure, and one admin operation route (`POST /channeld/op`).
