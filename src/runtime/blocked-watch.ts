@@ -1,19 +1,15 @@
-// A steer that is still queued 30 s later means the turn is blocked (a long
-// tool, a stalled command). Move that work to the background so the session can
-// answer the waiting message. Best effort: an idle or unsupported host is fine.
+// A message that is still queued after two minutes means the turn is blocked (a
+// hung tool or command). Move that work to the background so the waiting message
+// can be answered. Best effort: an idle or unsupported host is fine.
 import { backgroundOwnSession, sessionInboxIDs } from "./background.ts";
 
-export const BLOCKED_AFTER_MS = 30_000;
-// One backgrounding per session per window: a long legitimate tool run must not
-// detach the same session for every message that arrives while it works.
-export const BACKGROUND_COOLDOWN_MS = 5 * 60_000;
+export const BLOCKED_AFTER_MS = 2 * 60_000;
 const MAX_WATCHED = 100;
 const watched = new Map<string, ReturnType<typeof setTimeout>>();
-const backgroundedAt = new Map<string, number>();
 
 export type WatchDeps = {
   inbox: (sessionID: string, version: string) => Promise<Set<string> | undefined>;
-  background: (sessionID: string, version: string) => Promise<unknown>;
+  background: (sessionID: string, version: string) => Promise<{ status: string } | undefined>;
 };
 
 /** Background the session only when that admission is still queued. */
@@ -25,8 +21,10 @@ export async function backgroundIfStillQueued(
 ): Promise<boolean> {
   const pending = await deps.inbox(sessionID, version);
   if (!pending?.has(admissionID)) return false;
-  await deps.background(sessionID, version);
-  return true;
+  // A host that refused the call did not background anything; report that so
+  // the caller does not treat a no-op as success.
+  const result = await deps.background(sessionID, version);
+  return result?.status === "done";
 }
 
 function forget(key: string): void {
@@ -50,16 +48,7 @@ export function watchBlockedSession(
   }
   const timer = setTimeout(() => {
     watched.delete(key);
-    const last = backgroundedAt.get(sessionID) ?? 0;
-    if (Date.now() - last < BACKGROUND_COOLDOWN_MS) return;
-    void backgroundIfStillQueued(sessionID, admissionID, version, deps).then((done) => {
-      if (!done) return;
-      if (backgroundedAt.size >= 200) {
-        const oldest = backgroundedAt.keys().next();
-        if (!oldest.done) backgroundedAt.delete(oldest.value);
-      }
-      backgroundedAt.set(sessionID, Date.now());
-    }).catch(() => {});
+    void backgroundIfStillQueued(sessionID, admissionID, version, deps).catch(() => {});
   }, BLOCKED_AFTER_MS);
   timer.unref?.();
   watched.set(key, timer);

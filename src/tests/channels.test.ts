@@ -1976,6 +1976,57 @@ rules:
   }
 });
 
+test("a reply that names the relayed message id returns to that chat", async () => {
+  const { roomId, directory } = await makeRoom("origin-forward");
+  const messageId = await sendMessage(roomId, "reply to the relayed message");
+  const configPath = path.join(directory, "channeld.yml");
+  writeFileSync(configPath, `stateFile: ignored.sqlite
+accounts:
+  - id: test
+    platform: telegram
+    adapter: { command: ["unused"] }
+rules:
+  - id: source
+    version: 1
+    from: { platform: chatroom, account: center, room: ${roomId}, event: message.forward_requested }
+    to: [ { platform: telegram, account: test, room: "*" } ]
+`);
+  const db = new DatabaseSync(path.join(directory, "chat-room.sqlite"));
+  db.exec(`CREATE TABLE IF NOT EXISTS channel_inbound_sources (
+    room_id TEXT NOT NULL, platform TEXT NOT NULL, account TEXT NOT NULL, chat_id TEXT NOT NULL,
+    last_at INTEGER NOT NULL, PRIMARY KEY (room_id, platform, account, chat_id))`);
+  db.prepare("INSERT INTO channel_inbound_sources VALUES (?, 'telegram', 'test', 'chat-9', ?)").run(roomId, Date.now());
+  db.exec(`CREATE TABLE IF NOT EXISTS channel_inbound_messages (
+    room_id TEXT NOT NULL, message_id TEXT NOT NULL, platform TEXT NOT NULL,
+    account TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY (room_id, message_id))`);
+  db.prepare("INSERT INTO channel_inbound_messages VALUES (?, 'relayed-1', 'telegram', 'test', 'chat-9')").run(roomId);
+  db.close();
+
+  const { sends, spawnAdapter } = fakeAdapter("sent");
+  const runtime = await startChannels(settings(configPath), { spawnAdapter, deliveryIntervalMs: 10 });
+  try {
+    const url = new URL(`http://center.test/rooms/${roomId}/forward`);
+    const response = await channelRoutes(new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionID: "session-alice", messageId, origin: "relayed-1" }),
+    }), url, runtime);
+    expect(response?.status).toBe(202);
+    await waitFor(() => sends.length === 1);
+    expect(sends[0]?.target).toEqual({ platform: "telegram", accountId: "test", roomId: "chat-9" });
+
+    // An id the room never relayed resolves to nothing instead of guessing.
+    const unknown = await channelRoutes(new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionID: "session-alice", messageId, origin: "not-relayed" }),
+    }), url, runtime);
+    expect(unknown?.status).toBe(409);
+  } finally {
+    await stopChannels(runtime);
+  }
+});
+
 test("an explicit autoForward entry publishes the inbound message to its target", async () => {
   const { roomId } = await makeRoom("auto-forward");
   const config = parseConfig({

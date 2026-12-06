@@ -614,8 +614,8 @@ describe.serial("local V2 notification admission", () => {
     const room = `room-${crypto.randomUUID()}`;
     const ownerID = "123e4567-e89b-42d3-a456-426614174005";
     let notification = "";
-    const previous = process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS;
-    process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "30000";
+    const previous = process.env.CHAT_ROOM_NOTIFICATION_DELAY_MS;
+    process.env.CHAT_ROOM_NOTIFICATION_DELAY_MS = "30000";
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request) => String(input).includes("/registry")
       ? Response.json({ [sessionID]: { protocol: "v2", receiverOwnerID: ownerID, name: "bob" }, peer: { protocol: "v2", name: "alice" } })
@@ -638,8 +638,8 @@ describe.serial("local V2 notification admission", () => {
       expect(notification).toBe("");
     } finally {
       globalThis.fetch = originalFetch;
-      if (previous === undefined) delete process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS;
-      else process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = previous;
+      if (previous === undefined) delete process.env.CHAT_ROOM_NOTIFICATION_DELAY_MS;
+      else process.env.CHAT_ROOM_NOTIFICATION_DELAY_MS = previous;
     }
   });
 
@@ -665,6 +665,58 @@ describe.serial("local V2 notification admission", () => {
     prompts.length = 0;
     await target.notifyTarget(sessionID, { roomId: room, roomName: "dev", messages: [{ ...ordinary, id: "local-desk-2" }] }, transport);
     expect(prompts).toEqual([]);
+  });
+
+  test("a reception agent is not woken by another agent's ordinary message", async () => {
+    const ownerID = "123e4567-e89b-42d3-a456-426614174007";
+    const room = roomID;
+    await setRegistry({ [room]: {
+      [sessionID]: { serverUrl: "", apiPrefix: "/api", protocol: "v2", name: "bob", lastReadTs: 0, receiverOwnerID: ownerID },
+      peer: { serverUrl: "", apiPrefix: "/api", protocol: "v2", name: "alice", lastReadTs: 0, receiverOwnerID: "123e4567-e89b-42d3-a456-426614174008" },
+    } });
+    const prompts: string[] = [];
+    const transport: QueueTransport = { protocol: "v2", receiverOwnerID: ownerID, mentionOnlySessions: new Set([sessionID]),
+      backgroundSession: async () => true,
+      promptQueue: async (sid, id, text, delivery) => { prompts.push(text); return { id, sessionID: sid, delivery }; },
+    };
+    const target = notifier(transport, async () => true);
+    await store.writeState((service) => { service.getRoom(room).receptionAgent = "bob"; });
+    const fromAgent = { ...msg, id: "agent-chatter", roomId: room, senderId: "alice", senderSessionID: "peer", text: "plain agent update", createdAt: 700 };
+    await target.notifyTarget(sessionID, { roomId: room, roomName: "dev", messages: [fromAgent] }, transport);
+    expect(prompts).toEqual([]);
+    // A server-written notice has no agent session, so it still reaches the desk.
+    const notice = { ...msg, id: "system-notice", roomId: room, senderId: "system", senderSessionID: undefined, text: "Alex joined the room", createdAt: 701 };
+    await target.notifyTarget(sessionID, { roomId: room, roomName: "dev", messages: [notice] }, transport);
+    expect(prompts.some((text) => text.includes("Alex joined the room"))).toBe(true);
+    await store.writeState((service) => { delete service.getRoom(room).receptionAgent; });
+  });
+
+  test("a center delivery gates another agent's message for the reception agent", async () => {
+    const room = `room-${crypto.randomUUID()}`;
+    const ownerID = "123e4567-e89b-42d3-a456-426614174009";
+    let notification = "";
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => String(input).includes("/registry")
+      ? Response.json({ [sessionID]: { protocol: "v2", receiverOwnerID: ownerID, name: "bob" }, peer: { protocol: "v2", receiverOwnerID: ownerID, name: "alice" } })
+      : Response.json({ ok: true })) as unknown as typeof fetch;
+    const transport = {
+      protocol: "v2" as const, receiverOwnerID: ownerID, mentionOnlySessions: new Set([sessionID]),
+      backgroundSession: async () => true,
+      promptQueue: async (sid: string, id: string, text: string, delivery: "queue" | "steer") => { notification = text; return { id, sessionID: sid, delivery }; },
+    };
+    try {
+      const fromAgent = { ...msg, id: "center-agent", roomId: room, roomName: "desk", senderId: "alice", senderSessionID: "peer", text: "agent note", createdAt: 800, receptionAgent: "bob" };
+      await inbox.pushItemsToSession({ center: "http://center.invalid", token: "test" }, sessionID, [fromAgent], transport);
+      expect(notification).toBe("");
+      // A person's message in the same room still reaches it immediately.
+      const fromPerson = { ...msg, id: "center-person", roomId: room, roomName: "desk", senderId: "alice", senderSessionID: "human-session", text: "a person asks", createdAt: 801, receptionAgent: "bob" };
+      await inbox.pushItemsToSession({ center: "http://center.invalid", token: "test" }, sessionID, [fromPerson], transport);
+      expect(notification).toContain("a person asks");
+      notification = "";
+      const notice = { ...msg, id: "center-notice", roomId: room, roomName: "desk", senderId: "system", senderSessionID: undefined, text: "Room renamed", createdAt: 801, receptionAgent: "bob" };
+      await inbox.pushItemsToSession({ center: "http://center.invalid", token: "test" }, sessionID, [notice], transport);
+      expect(notification).toContain("Room renamed");
+    } finally { globalThis.fetch = originalFetch; }
   });
 
   test("a restored session still gates messages older than the catch-up window", async () => {

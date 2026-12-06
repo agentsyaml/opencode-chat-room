@@ -9,7 +9,8 @@ export type QueueItem = {
   text: string;
   createdAt: number;
   roomKind?: "group" | "direct";
-  // The room's designated reception agent; such a session is never mention-gated.
+  // The room's designated reception agent; it is not mention-gated for
+  // messages that did not come from another agent.
   receptionAgent?: string;
   answerQuestionExcerpt?: string;
   recalledAt?: number;

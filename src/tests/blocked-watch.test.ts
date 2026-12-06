@@ -30,3 +30,13 @@ test("an unreachable host is left alone", async () => {
   expect(done).toBe(false);
   expect(calls).toEqual(["inbox"]);
 });
+
+test("a refused background call is not reported as backgrounded", async () => {
+  const calls: string[] = [];
+  const done = await backgroundIfStillQueued("ses_4", "adm_4", "2.0.0", {
+    inbox: async () => new Set(["adm_4"]),
+    background: async () => { calls.push("background"); return { status: "skip", reason: "version-mismatch" }; },
+  });
+  expect(done).toBe(false);
+  expect(calls).toEqual(["background"]);
+});

@@ -194,6 +194,21 @@ export function createInboundRelay(config: ChannelConfig, auto?: {
             host: "channeld",
           });
           const message = svc.addEvent(route.to.room, body);
+          // The room message id is the only handle a reply needs: it resolves
+          // back to the exact chat this message came from.
+          db.exec(
+            `CREATE TABLE IF NOT EXISTS channel_inbound_messages (
+               room_id TEXT NOT NULL,
+               message_id TEXT NOT NULL,
+               platform TEXT NOT NULL,
+               account TEXT NOT NULL,
+               chat_id TEXT NOT NULL,
+               PRIMARY KEY (room_id, message_id)
+             )`,
+          );
+          db.query(
+            "INSERT OR REPLACE INTO channel_inbound_messages (room_id, message_id, platform, account, chat_id) VALUES (?, ?, ?, ?, ?)",
+          ).run(route.to.room, message.id, route.from.platform, route.from.account, route.from.room);
           created.push({
             roomId: route.to.room,
             origin: { platform: route.from.platform, account: route.from.account, room: route.from.room },
@@ -537,6 +552,16 @@ async function memberName(roomId: string, sessionID: string): Promise<string | u
 }
 
 /** Member + live message check; undefined covers missing, recalled, and non-member. */
+/** The chat a relayed room message came from, recorded at relay time. */
+async function readInboundOrigin(roomId: string, messageId: string): Promise<{ platform: string; account: string; chatId: string } | undefined> {
+  const db = await openStateDatabase(databasePath());
+  const exists = db.query("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='channel_inbound_messages'").get();
+  if (!exists) return undefined;
+  const row = db.query("SELECT platform, account, chat_id FROM channel_inbound_messages WHERE room_id = ? AND message_id = ?")
+    .get(roomId, messageId) as { platform: string; account: string; chat_id: string } | null;
+  return row ? { platform: row.platform, account: row.account, chatId: row.chat_id } : undefined;
+}
+
 async function readForwardableMessage(
   roomId: string,
   messageId: string,
@@ -682,8 +707,10 @@ export async function channelRoutes(
     if (!sessionID || sessionID.length > MAX_SESSION || !messageId || messageId.length > MAX_SESSION) {
       return json({ error: "sessionID and messageId are required" }, 400);
     }
-    const target = parseTarget(body.target);
-    if (!target) return json({ error: "target must contain platform, account, and room identifiers" }, 400);
+    const requested = parseTarget(body.target);
+    const originMessageId = typeof body.origin === "string" ? body.origin.trim() : "";
+    if (!requested && !originMessageId) return json({ error: "target or origin is required" }, 400);
+    if (!requested && originMessageId.length > MAX_SESSION) return json({ error: "origin is not a message id" }, 400);
     const requestId = body.requestId === undefined
       ? undefined
       : typeof body.requestId === "string" && body.requestId.trim() && body.requestId.trim().length <= MAX_REQUEST_ID
@@ -693,6 +720,17 @@ export async function channelRoutes(
 
     const message = await readForwardableMessage(roomId, messageId, sessionID);
     if (!message) return json({ error: "message not found" }, 404);
+    // A reply names the relayed message it answers; its recorded origin picks
+    // the destination, so the caller never assembles platform, account and room.
+    let target = requested;
+    if (!target) {
+      const origin = await readInboundOrigin(roomId, originMessageId);
+      if (!origin) return json({ error: "origin is not a relayed message" }, 409);
+      const match = (await forwardTargets(runtime, roomId)).find((candidate) =>
+        candidate.platform === origin.platform && candidate.account === origin.account && candidate.room === origin.chatId);
+      if (!match) return json({ error: "forward target is unavailable" }, 409);
+      target = { platform: match.platform, account: match.account, room: match.room };
+    }
     // The live card already reached this chat; forwarding again would duplicate it.
     // Other targets that never received a card may still be forwarded.
     if (streamed.has(streamedKey(roomId, messageId, target))) {

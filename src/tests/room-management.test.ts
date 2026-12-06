@@ -448,6 +448,9 @@ describe.serial("room ownership follows the people in it", () => {
     expect(items.find((item) => item.text === "hello desk")?.receptionAgent).toBe("Desk");
     expect((await call(`/rooms/${id}`, "PATCH", { sessionID: "alice", receptionAgent: "Nobody" })).status).toBe(409);
     expect((await call(`/rooms/${id}`, "PATCH", { sessionID: "desk", receptionAgent: null })).status).toBe(403);
+    // The change is announced as a room system message, not only stored.
+    const history = await (await call(`/rooms/${id}/history?limit=200`)).json() as { messages: Array<{ text: string; senderId: string }> };
+    expect(history.messages.some((message) => message.senderId === "system" && message.text.includes("set the reception agent to Desk"))).toBe(true);
     const cleared = await call(`/rooms/${id}`, "PATCH", { sessionID: "alice", receptionAgent: null });
     expect((await cleared.json() as { receptionAgent?: string | null }).receptionAgent).toBeNull();
     // A reception agent that leaves does not leave a stale setting behind.

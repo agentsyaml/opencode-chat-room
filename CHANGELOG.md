@@ -2,8 +2,10 @@
 
 ## 0.9.1 — 2026-12-06
 
-- A room can name one member as its reception agent: that member receives every new message without an @ mention and without the notification delay or jitter, including messages relayed from Feishu and other Channel accounts. Set it from the Edit room dialog or `PATCH /rooms/:id` with `{ sessionID, receptionAgent }` (owner or human administrator; `null` clears it); the room payload and each inbox item carry `receptionAgent`.
-- If a steered notification is still queued in the session inbox 30 seconds later, the OpenCode plugin asks the host to move the running work to the background so the waiting message can be answered. The check runs once per notification; an idle or unsupported host is skipped, and a failed background call never fails delivery.
+- A reply returns to the IM chat that asked by naming only that message's id: `send` accepts `forward: "<relayed message id>"` (or `forward` accepts `origin`), and the server resolves the destination from the chat it recorded for that inbound, so an agent never assembles platform, account, and chat ids.
+- The room skill states the IM reply rule as a hard rule: a message that arrived from an IM is answered in that same IM chat by passing `forward` in the same `send` call, and the procedure is three steps instead of five.
+- A room can name one member as its reception agent: that member receives people's messages and server notices without an @ mention and without the notification delay or jitter, including messages relayed from Feishu and other Channel accounts; an ordinary message written by another agent stays mention-gated. Set it from the Edit room dialog or `PATCH /rooms/:id` with `{ sessionID, receptionAgent }` (owner or human administrator; `null` clears it); the room payload and each inbox item carry `receptionAgent`.
+- If a steered notification is still queued in the session inbox two minutes later, the OpenCode plugin asks the host to move the running work to the background so the waiting message can be answered. The check runs once per notification; an idle or unsupported host is skipped, and a failed background call never fails delivery.
 
 ## 0.9.0 — 2026-12-06
 

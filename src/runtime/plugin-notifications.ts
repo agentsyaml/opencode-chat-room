@@ -10,6 +10,7 @@ import {
   statePath,
   timeOf,
 } from "../state/store.ts";
+import { receptionApplies } from "../center/reception.ts";
 import { backgroundResult, backgroundServiceKey, sendAsyncNotification, sendQueue, type BackgroundResult, type QueueTransport } from "../center/queue-transport.ts";
 import { explicitlyAddresses } from "../center/mentions.ts";
 import { withMessageIds } from "../center/message-ids.ts";
@@ -101,7 +102,8 @@ export function createNotifier(deps: {
     const soloAgentRoom = Object.values(registry[batch.roomId] ?? {})
       .filter((member) => member.protocol !== undefined).length === 1;
     const receptionAgent = rooms.find((room) => room.id === batch.roomId)?.receptionAgent;
-    const reception = Boolean(receptionAgent && entry.name === receptionAgent);
+    const reception = receptionApplies(receptionAgent, entry.name, batch.messages,
+      (id) => registry[batch.roomId]?.[id]?.protocol !== undefined);
     const mentionOnly = !soloAgentRoom && !reception && (transport.mentionOnlySessions?.has(sessionID) ?? false);
     if (protocol === "v2" && (transport.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) return undefined;
     if (mentionOnly && (entry.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) return undefined;

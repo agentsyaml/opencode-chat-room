@@ -293,11 +293,15 @@ export const roomArgs = z.object({
     account: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target account identifier from forward_targets."),
     room: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target room identifier from forward_targets."),
   }).optional().describe("For forward and send: one exact ready target from forward_targets; tool arguments cannot choose credentials."),
-  forward: z.object({
-    platform: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target platform identifier from forward_targets."),
-    account: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target account identifier from forward_targets."),
-    room: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target room identifier from forward_targets."),
-  }).optional().describe("For send: queue the new reply to this exact target in the same call; sent first, then forwarded. Use forward_targets to read valid values."),
+  forward: z.union([
+    z.string().min(1).max(128).describe("The full ID of the relayed message you are answering; the server sends the reply back to that message's chat."),
+    z.object({
+      platform: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target platform identifier from forward_targets."),
+      account: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target account identifier from forward_targets."),
+      room: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Target room identifier from forward_targets."),
+    }),
+  ]).optional().describe("For send: queue the new reply back to the IM message it answers, by passing that message's id; sent first, then forwarded."),
+  origin: z.string().min(1).max(128).optional().describe("For forward: the relayed message id whose chat the reply returns to; alternative to an explicit target."),
   resourceId: z.string().optional().describe("Resource UUID returned by upload_resource. read_resource and delete_resource also require roomId."),
   filePath: z.string().optional().describe("Absolute path to a regular local file to upload; central mode only; requires host read permission."),
   isQuestion: z.boolean().optional().describe("For send: mark the message as a question awaiting an answer."),

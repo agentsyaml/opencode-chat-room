@@ -75,6 +75,7 @@ test.skipIf(!browserModule)("a browser joins a protected room only after approva
     // feedback without leaving the room the browser is already in.
     // Create the second room through the API: the rail creation dialog has its
     // own test, and toggling its switch raced the submit on CI.
+    // The owner session is intentionally synthetic: this test only drives the applicant.
     const secondCreated = await fetch(`${origin}/rooms`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -82,6 +83,9 @@ test.skipIf(!browserModule)("a browser joins a protected room only after approva
     });
     expect(secondCreated.status).toBe(201);
     const secondRoomId = (await secondCreated.json() as { id: string }).id;
+    const secondRoom = await fetch(`${origin}/rooms/${secondRoomId}`, { headers: { Authorization: `Bearer ${token}` } });
+    expect(secondRoom.status).toBe(200);
+    expect((await secondRoom.json() as { joinPolicy: string }).joinPolicy).toBe("approval");
     await applicant.evaluate(async (url: string) => { await (await import(url)).app.refreshRoomList(); }, "/assets/chat/state.js");
     const secondRow = applicant.locator("#roomListChat button").filter({ hasText: "Second protected" });
     await secondRow.click();

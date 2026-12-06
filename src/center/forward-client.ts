@@ -18,7 +18,7 @@ export function isForwardTarget(value: unknown): value is ForwardTarget {
 
 export async function runForwardAction(
   opts: CenterOpts,
-  args: { action: string; roomId?: string; messageId?: string; target?: unknown },
+  args: { action: string; roomId?: string; messageId?: string; target?: unknown; origin?: unknown },
   sessionID: string,
 ): Promise<string> {
   if (!args.roomId) {
@@ -32,13 +32,16 @@ export async function runForwardAction(
   if (!args.messageId) {
     return "error: messageId is required; use the full message ID returned by send or poll";
   }
-  if (!isForwardTarget(args.target)) {
-    return "error: target must contain platform, account, and room identifiers";
+  // An origin is the id of the relayed message being answered: the server finds
+  // the chat from its own record, so the caller never names platform/account/room.
+  const origin = typeof args.origin === "string" && args.origin.trim() ? args.origin.trim() : undefined;
+  if (!origin && !isForwardTarget(args.target)) {
+    return "error: pass origin (the relayed message id) or one target from forward_targets";
   }
   const result = await request(opts, `${root}/forward`, "POST", {
     sessionID,
     messageId: args.messageId,
-    target: args.target,
+    ...(origin ? { origin } : { target: args.target }),
   });
   // 2xx means queued only; a missing eventId is not a confirmed queue.
   if (typeof result.eventId !== "string" || !result.eventId) {

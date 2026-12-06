@@ -148,7 +148,7 @@ test("send rejects a malformed forward target before calling the center", async 
     action: "send", roomId: "r1", text: "answer",
     forward: { platform: "telegram", account: "ops" },
   }, "s1");
-  expect(output).toContain("error: forward must be one exact target");
+  expect(output).toContain("error: forward must be the relayed message id being answered, or one target from forward_targets");
   expect(calls).toHaveLength(1);
 });
 
@@ -218,7 +218,7 @@ test("forward preserves 404/409 and never upgrades a queue response", async () =
   expect(await centerAction(opts, {
     action: "forward", roomId: "r1", messageId: "m1",
     target: { platform: "telegram", account: "ops" },
-  }, "s1")).toBe("error: target must contain platform, account, and room identifiers");
+  }, "s1")).toBe("error: pass origin (the relayed message id) or one target from forward_targets");
   expect(calls).toHaveLength(0);
 });
 

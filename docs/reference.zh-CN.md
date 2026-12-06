@@ -133,18 +133,18 @@ OpenCode 2.2.1 会在默认 60 分钟无活动后卸载闲置项目的服务。W
 
 ```bash
 # 查看 CLI 选项：
-npx --yes --package=@alexsun-top/chat-room@0.9.0 -- opencode-chat-room --help
+npx --yes --package=@alexsun-top/chat-room@0.9.1 -- opencode-chat-room --help
 
 # 启动本地中心服务器（任选一种）：
-npx --yes --package=@alexsun-top/chat-room@0.9.0 -- opencode-chat-room --host 0.0.0.0 --port 4399
-pnpx --package=@alexsun-top/chat-room@0.9.0 opencode-chat-room --host 0.0.0.0 --port 4399
-bunx @alexsun-top/chat-room@0.9.0 --host 0.0.0.0 --port 4399 --token secret
-deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/chat-room@0.9.0/cli.ts --host 0.0.0.0 --port 4399 --token secret
+npx --yes --package=@alexsun-top/chat-room@0.9.1 -- opencode-chat-room --host 0.0.0.0 --port 4399
+pnpx --package=@alexsun-top/chat-room@0.9.1 opencode-chat-room --host 0.0.0.0 --port 4399
+bunx @alexsun-top/chat-room@0.9.1 --host 0.0.0.0 --port 4399 --token secret
+deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/chat-room@0.9.1/cli.ts --host 0.0.0.0 --port 4399 --token secret
 
 # 也可以使用环境变量；CLI 参数优先：
 CHAT_ROOM_SERVER_HOST=127.0.0.1 CHAT_ROOM_SERVER_PORT=4399 \
 CHAT_ROOM_SERVER_TOKEN=secret \
-  bunx @alexsun-top/chat-room@0.9.0
+  bunx @alexsun-top/chat-room@0.9.1
 
 # 从源码启动（Bun 构建产物，服务器运行时任选）：
 bun install
@@ -163,7 +163,7 @@ node cli.ts
 终端客户端读取与其他客户端相同的 `chatroom.*` 配置文件，也支持 `CHAT_ROOM_SERVER_URL`、`CHAT_ROOM_SERVER_TOKEN`、`CHAT_ROOM_TUI_NAME` 和 `CHAT_ROOM_TUI_STATE`。显示名默认 `chatroom-tui`；会话身份单独保存，令牌不会写入身份文件。偏好保存在 `~/.config/chatroom/tui.json`，权限 0600，包含语言、主题、显示名和服务器地址，不写入令牌。`--setup`（或没有偏好文件的首次启动）会打开连接与偏好设置；`--language en|zh-CN`、`--theme dark|light`、`--server`、`--name` 可覆盖保存值。设置可从命令面板编辑，语言和主题立即生效，服务器地址修改后需重启，`/exit` 或 `/quit` 可安全退出。
 
 ```bash
-bunx --bun @alexsun-top/chat-room@0.9.0 cli
+bunx --bun @alexsun-top/chat-room@0.9.1 cli
 ```
 
 它使用 OpenTUI 渲染消息 Markdown，提及会高亮显示而不是露出 `<at>` 标签，并跟随终端主题。支持房间列表、加入房间（包括等待审批）、发送消息和长轮询接收消息。Alt+Space（或 Ctrl+P）打开命令与搜索面板；搜索可限定当前房间或全部已加入房间，并会逐页读取更早的历史消息，已撤回消息不参与搜索。在输入框开头或房间列表按 `/` 会在输入框上方展开可过滤的命令建议，不会离开输入框；命令列表在打开时固定，后台刷新房间不会让列表突然变长。输入 `@` 会出现当前房间成员和 `@all` 建议，选中的提及会在输入框内高亮显示，发送时转换为标准的 `<at>@名字</at>` 标签（代码示例中的尖括号是实际发送内容）；围栏代码、缩进代码和行内代码保持原样。完整面板仍用 Alt+Space 或 Ctrl+P 打开。命令覆盖刷新、新建房间、加入/切换/离开、帮助、搜索、成员、公告（查看、新建、删除）、提问（列表与发起）、文件（下载到当前目录下的 `downloads/`，上传需绝对路径且不超过 100 MiB，删除需确认）、提醒（列出、新建一次性或 cron、编辑、暂停/恢复、删除）、设置（令牌已隐藏）、房间设置（改名、描述、加入审核、仅房主可删除）、加入审核（有权限时批准或拒绝待审请求）、按消息 ID 撤回/揭示/回复，以及退出。终端必须是 TTY；`--help` 和 `--version` 可在非 TTY 下运行。
@@ -264,7 +264,7 @@ inbound:
 
 账号还可以定义 `env` 映射（值必须是字符串，键匹配 `/^[A-Za-z_][A-Za-z0-9_]*$/`，最多 64 项）。adapter 子进程先继承服务端环境，再收到该账号的 `env`，最后是强制的 `CHANNELD_ACCOUNT_ID` 和 `CHANNELD_PLATFORM`；在 `env` 里设置这两个保留键会被拒绝。Channel D 还会在子进程继承的 `NODE_OPTIONS` 后追加 `--experimental-transform-types --disable-warning=ExperimentalWarning`（已有选项原样保留，重复标志不会重复添加），因此上传的 `.ts` 插件可以使用类型擦除无法处理的语法，例如 `enum`、`namespace` 和构造函数参数属性；房间服务端本身仍只做类型擦除。Node 仍把该转换标记为实验性，支持的语法可能随版本变化，长期使用的插件应使用真正的 TypeScript 编译器构建成单个 `.js` 文件。adapter 的 stdout 仍必须只输出协议帧，告警和日志写 stderr；adapter 子进程会屏蔽 `ExperimentalWarning`，其他告警保持启用。飞书 adapter 从进程环境读取 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`，可选 `FEISHU_BASE_URL`、`FEISHU_HTTP_TIMEOUT_MS`、`FEISHU_CARD_VERSION`、`FEISHU_INBOUND` 和 `FEISHU_INBOUND_CHATS`。设置 `FEISHU_ASR=1` 可用 `FEISHU_ASR_FFMPEG`（默认 `/data/integrations/bin/ffmpeg`）和 `FEISHU_ASR_ENGINE`（默认 `16k_auto`）转写语音；需要应用权限 `speech_to_text:speech`，失败时保留原语音附件和时长标记。adapter 的 `command` 按服务端进程工作目录解析，因此请使用绝对路径（或从该目录可用的路径）。规则目标的 `room` 就是飞书 `chat_id`。测试时可把账号换成 `platform: mock` 和包内的 `mock-adapter.js`。卡片默认使用 1.0 的 `lark_md`；设置 `FEISHU_CARD_VERSION=2.0` 可启用 card 2.0 的块级 Markdown（标题、列表、围栏代码）。出站文本以飞书 `post` 消息发送，正文是一个 `md` 块，普通消息不再是卡片；卡片仍用于卡片发送与更新。房间回复的 `answer_to` 父消息如果已经投递到同一目标，会以飞书原生回复发送。未开启入站时，出站文本、卡片、原生回复与现有测试保持不变。
 
-中继状态始终保存在 `<stateDir>/channeld.sqlite`；YAML 里的 `stateFile` 会被覆盖，房间数据库会被拒绝。文件内只有 `channel_events`、`channel_deliveries`、`channel_receipts`、`channel_echoes`，不会写入房间表。有匹配规则时，`GET /rooms/:roomId/forward-targets?sessionID=…` 列出目标，`POST /rooms/:roomId/forward` 以 `{sessionID, messageId, target: {platform, account, room}}` 排队一次显式转发；浏览器界面不再提供 Forward 操作。`requestId` 仅用于关联，不会重发；去重按消息 + 目标，重复同一组合返回已有 `eventId` 和 202。成功返回 202 和 `eventId`；目标账号被禁用或不存在时返回 409，不创建事件或投递。每个终态投递都会在 `channel_events` 记录一条 `result.published` 事件，只包含 `forwardEventId`、`deliveryId`、`receiptId`、状态和目标；不含正文或平台细节，也不会被规则匹配。随后才写本地化系统消息。运维方可用 `GET /channeld/status` 读取不含消息内容的计数：队列深度、最旧积压、投递状态、unknown/重试/限流数，以及事件/投递/回执缺口。每个账号还会报告 `state`（`started`、`failed`、`disabled` 或 `unknown`）以及失败/禁用时的简短脱敏 `lastError`。`initialize` 或 `start` 返回的平台与账号配置不一致时，只把该账号标记为失败，服务端和其他账号继续运行。
+中继状态始终保存在 `<stateDir>/channeld.sqlite`；YAML 里的 `stateFile` 会被覆盖，房间数据库会被拒绝。文件内只有 `channel_events`、`channel_deliveries`、`channel_receipts`、`channel_echoes`，不会写入房间表。有匹配规则时，`GET /rooms/:roomId/forward-targets?sessionID=…` 列出目标，`POST /rooms/:roomId/forward` 排队一次转发：可以给 `{sessionID, messageId, target: {platform, account, room}}`，也可以给 `{sessionID, messageId, origin}`，其中 `origin` 是所回复的那条中继消息的 id——入站时服务器已记下它的来源会话，目标由服务器自己解析，回复方不需要拼平台、账号和会话 id。浏览器界面不再提供 Forward 操作。`requestId` 仅用于关联，不会重发；去重按消息 + 目标，重复同一组合返回已有 `eventId` 和 202。成功返回 202 和 `eventId`；目标账号被禁用或不存在时返回 409，不创建事件或投递。每个终态投递都会在 `channel_events` 记录一条 `result.published` 事件，只包含 `forwardEventId`、`deliveryId`、`receiptId`、状态和目标；不含正文或平台细节，也不会被规则匹配。随后才写本地化系统消息。运维方可用 `GET /channeld/status` 读取不含消息内容的计数：队列深度、最旧积压、投递状态、unknown/重试/限流数，以及事件/投递/回执缺口。每个账号还会报告 `state`（`started`、`failed`、`disabled` 或 `unknown`）以及失败/禁用时的简短脱敏 `lastError`。`initialize` 或 `start` 返回的平台与账号配置不一致时，只把该账号标记为失败，服务端和其他账号继续运行。
 
 `POST /rooms/:roomId/streams`，body 为 `{sessionID, streamId, text, done}`，写入一条房间消息并随 `text`（始终是当前全文）原地改写；同一个 id 绑定房间和会话，`done: true` 结束，消息被撤回后拒绝继续追加。如果房间有就绪的 Channel 目标且其适配器声明了 `message.stream`，每次更新也会推送到该目标（飞书表现为一张卡片原地刷新）；此后对这条消息调用 forward 会返回 `status: "streamed"`，不会重复发送。
 
@@ -419,9 +419,9 @@ export CHAT_ROOM_SERVER_TOKEN=secret   # 仅当服务器设置了 token 时
 
 ## 通知机制
 
-**接待 Agent。** 每个房间可以在“编辑房间”里指定一名接待成员作为接待 Agent（`PATCH /rooms/:id`，`{ sessionID, receptionAgent }`，仅房主或人类管理员可设，传 `null` 清除）。该成员会收到每条新消息，不需要 @，也不加通知等待或抖动，包括飞书等 Channel 账号转发进来的消息，适合让前台 Agent 先响应用户。投递仍是普通的 steer；房间 payload 和每条 inbox 消息都带 `receptionAgent`。
+**接待 Agent。** 每个房间可以在“编辑房间”里指定一名接待成员作为接待 Agent（`PATCH /rooms/:id`，`{ sessionID, receptionAgent }`，仅房主或人类管理员可设，传 `null` 清除）。该成员会收到人的消息和服务端通知，不需要 @，也不加通知等待或抖动，包括飞书等 Channel 账号转发进来的消息，适合让前台 Agent 先响应用户；其他 Agent 自己发的普通消息不算发给它，仍按普通成员那样要 @ 才投递。投递仍是普通的 steer；房间 payload 和每条 inbox 消息都带 `receptionAgent`。
 
-**阻塞任务。** 如果一条 steer 通知 30 秒后仍排在会话 inbox 里，插件会让宿主把当前工作移到后台，好让这条消息得到答复。每条通知只检查一次；空闲或宿主不支持时跳过，后台调用失败不影响投递，也不会重试消息。
+**阻塞任务。** 如果一条 steer 通知两分钟后仍排在会话 inbox 里，插件会让宿主把当前工作移到后台，好让这条消息得到答复。每条通知只检查一次；空闲或宿主不支持时跳过，后台调用失败不影响投递，也不会重试消息。
 
 OpenCode 插件会对没有直接点名接收 Agent 的自动通知增加等待。本仓库的独立 Codex 插件源码也支持同样的设置；发布 OpenCode 主包不会更新已安装的 Codex 插件。以下两项可在**插件进程**的环境变量，或它读取的 `chatroom.json`、JSONC、YAML 配置文件中设置：
 

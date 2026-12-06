@@ -10,6 +10,7 @@ import {
 } from "./queue.ts";
 import { request, markQueued, type CenterOpts } from "./center-client.ts";
 import { explicitlyAddresses } from "./mentions.ts";
+import { receptionApplies } from "./reception.ts";
 import { withMessageIds } from "./message-ids.ts";
 import { notificationPrefix } from "./notification-budget.ts";
 import { claimBackgroundAttempt } from "../state/receiver-state.ts";
@@ -183,8 +184,10 @@ export async function pushItemsToSession(
       // A room with one agent is bot-manned: mention-gating it leaves the only
       // agent asleep until someone @-mentions it.
       if (roomMentionOnly && Object.values(registry).filter((member) => member.protocol !== undefined).length === 1) roomMentionOnly = false;
-      // The room's reception agent answers everyone without an @ mention.
-      if (roomMentionOnly && recipient?.name && recipient.name === batch[0]?.receptionAgent) roomMentionOnly = false;
+      // The room's reception agent answers people, relays and system notices
+      // without an @ mention; another agent's message is not addressed to it.
+      if (roomMentionOnly && receptionApplies(batch[0]?.receptionAgent, recipient?.name, batch,
+        (id) => registry[id]?.protocol !== undefined)) roomMentionOnly = false;
     } catch { continue; }
     if (!recipient || (recipient.protocol ?? "v1") !== (transport.protocol ?? "v1")) continue;
     if (transport.protocol === "v2" && transport.receiverOwnerID && recipient.receiverOwnerID !== transport.receiverOwnerID) continue;
@@ -243,9 +246,10 @@ export async function pushItemsToSession(
         .reduce((max, item) => Math.max(max, item.createdAt), 0)
       : 0;
     let current: Recipient | undefined;
+    let currentRegistry: Record<string, Recipient> = {};
     try {
-      const registry = await request(opts, `/rooms/${encodeURIComponent(roomId)}/registry`, "GET") as Record<string, Recipient>;
-      current = registry[sessionID];
+      currentRegistry = await request(opts, `/rooms/${encodeURIComponent(roomId)}/registry`, "GET") as Record<string, Recipient>;
+      current = currentRegistry[sessionID];
     } catch { current = undefined; }
     if (!current || (current.protocol ?? "v1") !== (recipient.protocol ?? "v1") ||
       (transport.protocol === "v2" && transport.receiverOwnerID && current.receiverOwnerID !== transport.receiverOwnerID) ||
@@ -262,8 +266,9 @@ export async function pushItemsToSession(
     if (!currentAdmission || currentAdmission.id !== admission.id) {
       continue;
     }
-    // The reception agent is never paced: user messages reach it immediately.
-    const reception = Boolean(batch[0]?.receptionAgent && (current.name ?? recipient.name) === batch[0]!.receptionAgent);
+    // The reception agent is never paced: a person's message reaches it at once.
+    const reception = receptionApplies(batch[0]?.receptionAgent, current.name ?? recipient.name, deliverable,
+      (id) => currentRegistry[id]?.protocol !== undefined);
     const deferred = reception ? undefined : notificationPacing(currentAdmission, delta, current.name ?? recipient.name, sessionID);
     if (deferred && "deferAt" in deferred) {
       // A busy check coalesces this timer into its after-sweep drain; otherwise

@@ -223,6 +223,7 @@ export async function centerAction(
     joinPolicy?: "open" | "approval";
     target?: unknown;
     forward?: unknown;
+    origin?: unknown;
   streamId?: string;
   done?: boolean;
   },
@@ -402,8 +403,9 @@ export async function centerAction(
       return JSON.stringify(page);
     }
     case "forward_targets":
-    case "forward":
       return runForwardAction(opts, args, sessionID);
+    case "forward":
+      return runForwardAction(opts, { ...args, origin: typeof args.origin === "string" ? args.origin : typeof args.forward === "string" ? args.forward : undefined }, sessionID);
     case "stream": {
       if (!args.roomId) return "error: roomId is required; use a room UUID from the room list, not the room name";
       if (!args.streamId?.trim()) return "error: streamId is required; reuse the same id for every chunk";
@@ -453,13 +455,16 @@ export async function centerAction(
         return `${sent}\nerror: use forward (not target) to queue this reply in the same call`;
       }
       if (args.forward === undefined) return sent;
-      if (!isForwardTarget(args.forward)) {
-        return `${sent}\nerror: forward must be one exact target {platform, account, room} from forward_targets`;
+      // A string is the relayed message being answered: the server resolves the
+      // destination chat from its own record of that message.
+      const forwardOrigin = typeof args.forward === "string" ? args.forward.trim() : "";
+      if (!forwardOrigin && !isForwardTarget(args.forward)) {
+        return `${sent}\nerror: forward must be the relayed message id being answered, or one target from forward_targets`;
       }
       if (!sentID) return `${sent}\nerror: forward skipped because the sent message id is unknown`;
       const forwarded = await runForwardAction(
         opts,
-        { action: "forward", roomId: args.roomId, messageId: sentID, target: args.forward },
+        { action: "forward", roomId: args.roomId, messageId: sentID, ...(forwardOrigin ? { origin: forwardOrigin } : { target: args.forward }) },
         sessionID,
       );
       return `${sent}\n${forwarded}`;
