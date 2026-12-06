@@ -14,7 +14,7 @@ test.skipIf(!browserModule)("network recovery clears the connection bar and stal
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-reconnect-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any;
   try {
     await waitForServer(origin);
@@ -67,7 +67,7 @@ test.skipIf(!browserModule)("a hung long poll clears as soon as the recovery pro
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-reconnect-hang-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any;
   try {
     await waitForServer(origin);

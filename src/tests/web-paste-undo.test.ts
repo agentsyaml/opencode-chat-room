@@ -14,7 +14,7 @@ test.skipIf(!browserModule)("native undo reverts clipboard pastes in the compose
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-paste-undo-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: Browser | undefined;
   try {
     await waitForServer(origin);

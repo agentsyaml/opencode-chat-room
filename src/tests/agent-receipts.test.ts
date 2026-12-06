@@ -60,7 +60,7 @@ test("context annotations do not hide a complete notification or prove a pruned 
 test("serve wake content stays compact and retains the room and unread text", async () => {
   const { formatServeWakePrompt } = await import("../state/store.ts");
   const prompt = formatServeWakePrompt("dev", "room-123", ["- [12:00] alice: please review"]);
-  expect(prompt).toContain("room dev (room-123)");
+  expect(prompt).toContain("room dev (chat_room_id=room-123)");
   expect(prompt).toContain("alice: please review");
   expect(prompt).not.toContain("follow this reply rule");
 });
@@ -495,7 +495,7 @@ test("ownerless V2 central polls advance through the real inbox and read routes"
   const store = await import("../state/store.ts"), { centerAction } = await import("../center/center-client.ts");
   const token = "isolated-poll-token", previousToken = process.env.CHAT_ROOM_SERVER_TOKEN;
   process.env.CHAT_ROOM_SERVER_TOKEN = token;
-  const server = (await import("../../server/chat-server")).default, originalFetch = globalThis.fetch;
+  const server = (await import("../../src/server/chat-server")).default, originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input, init) => server.fetch(new Request(input, init))) as typeof fetch;
   try {
     const fixture = await store.writeState((service, registry) => {
@@ -526,7 +526,7 @@ test("owned V2 reads require the owner and current join generation", async () =>
   const previousToken = process.env.CHAT_ROOM_SERVER_TOKEN;
   process.env.CHAT_ROOM_SERVER_TOKEN = "isolated-poll-token";
   try {
-  const server = (await import("../../server/chat-server")).default;
+  const server = (await import("../../src/server/chat-server")).default;
   const fixture = await store.writeState((service, registry) => {
     const room = service.createRoom("owned-poll", "sender");
     service.joinRoom(room.id, { id: "Reader", name: "Reader" });

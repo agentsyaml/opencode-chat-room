@@ -1,4 +1,4 @@
-// Builds the lazy Office preview bundles under server/assets/office.
+// Builds the lazy Office preview bundles under src/server/assets/office.
 // Run with: bun scripts/build-office.ts [--quiet]
 import { build } from "bun";
 import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -6,7 +6,7 @@ import path from "node:path";
 import { assertEchartsLicense, packageFromInput, resolveOfficeLicenses } from "./office-licenses.ts";
 
 const root = path.resolve(import.meta.dir, "..");
-const out = path.join(root, "server/assets/office");
+const out = path.join(root, "src/server/assets/office");
 const viewer = path.join(root, "src/web/office-viewer.ts");
 const cache = path.join(root, "node_modules/.cache/office-build");
 const quiet = process.argv.includes("--quiet");

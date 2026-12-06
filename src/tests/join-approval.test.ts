@@ -42,7 +42,7 @@ if (process.env.CHAT_ROOM_JOIN_APPROVAL_CHILD !== "1") {
     }
   }, 60_000);
 } else {
-  const { default: server } = await import("../../server/chat-server");
+  const { default: server } = await import("../../src/server/chat-server");
   const store = await import("../state/store.ts");
   const token = "join-approval-token";
 

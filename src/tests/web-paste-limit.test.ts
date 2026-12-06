@@ -15,7 +15,7 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 test.skipIf(!browserModule)("composer limits text to 5000 and pastes larger text as a file", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href), stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-paste-limit-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any;
   try {
     await waitForServer(origin);
@@ -222,7 +222,7 @@ test.skipIf(!browserModule)("composer limits text to 5000 and pastes larger text
 test.skipIf(!browserModule)("oversized paste warns before unload when durable storage is unavailable", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href), stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-paste-quota-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any;
   try {
     await waitForServer(origin);

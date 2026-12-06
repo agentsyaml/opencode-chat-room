@@ -177,8 +177,8 @@ describe("notification pacing", () => {
 
     // The unattempted held prefix is replaced by one merged, ordered batch.
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain(`(id: ${messages[0]!.id}) routine update`);
-    expect(sent[0]).toContain(`(id: ${mention.id}) <at>@agent</at> please check`);
+    expect(sent[0]).toContain(`(chat_message_id=${messages[0]!.id}) routine update`);
+    expect(sent[0]).toContain(`(chat_message_id=${mention.id}) <at>@agent</at> please check`);
     expect(sent[0]!.indexOf(messages[0]!.id)).toBeLessThan(sent[0]!.indexOf(mention.id));
     expect(Date.now() - started).toBeLessThan(5_000);
   });
@@ -195,8 +195,8 @@ describe("notification pacing", () => {
     await store.writeState((service) => { service.getRoom(roomID).messages.push(mention); });
     await notifier().notifyTarget(sessionID, batch(roomID, [...messages, mention]), transport(sent));
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain(`(id: ${messages[0]!.id}) direct note`);
-    expect(sent[0]).toContain(`(id: ${mention.id}) <at>@agent</at> ping`);
+    expect(sent[0]).toContain(`(chat_message_id=${messages[0]!.id}) direct note`);
+    expect(sent[0]).toContain(`(chat_message_id=${mention.id}) <at>@agent</at> ping`);
   });
 
   test("an attempted admission keeps its ID and retry prompt before a later named @", async () => {
@@ -223,13 +223,13 @@ describe("notification pacing", () => {
     await store.writeState((service) => { service.getRoom(roomID).messages.push(mention); });
     await target.notifyTarget(sessionID, batch(roomID, [...messages, mention]), flaky);
 
-    expect(sent[0]).toContain(`(id: ${messages[0]!.id}) routine update`);
+    expect(sent[0]).toContain(`(chat_message_id=${messages[0]!.id}) routine update`);
     expect(sent[0]).not.toContain("check");
     expect(ids[0]).toBe(pending.id);
     for (let attempt = 0; attempt < 100 && sent.length < 2; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    expect(sent[1]).toContain(`(id: ${mention.id}) <at>@agent</at> check`);
+    expect(sent[1]).toContain(`(chat_message_id=${mention.id}) <at>@agent</at> check`);
     expect(ids[1]).not.toBe(ids[0]);
   });
 
@@ -267,8 +267,8 @@ describe("notification pacing", () => {
       release();
       await fresh;
       expect(sent).toHaveLength(1);
-      expect(sent[0]).toContain(`(id: ${messages[0]!.id}) routine update`);
-      expect(sent[0]).toContain(`(id: ${mention.id}) <at>@agent</at> check`);
+      expect(sent[0]).toContain(`(chat_message_id=${messages[0]!.id}) routine update`);
+      expect(sent[0]).toContain(`(chat_message_id=${mention.id}) <at>@agent</at> check`);
     } finally {
       globalThis.fetch = oldFetch;
     }
@@ -400,7 +400,7 @@ describe("notification pacing", () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
       await inbox.pushItemsToSession(opts, sessionID, [item], target);
       expect(prompts).toHaveLength(1);
-      expect(prompts[0]).toContain(`(id: ${item.id}) routine note`);
+      expect(prompts[0]).toContain(`(chat_message_id=${item.id}) routine note`);
     } finally {
       globalThis.fetch = oldFetch;
     }
@@ -454,7 +454,7 @@ describe("notification pacing", () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
       expect(prompts).toHaveLength(1);
-      expect(prompts[0]).toContain(`(id: ${item.id}) routine note`);
+      expect(prompts[0]).toContain(`(chat_message_id=${item.id}) routine note`);
       expect(inboxCalls).toBeGreaterThanOrEqual(3);
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(prompts).toHaveLength(1);

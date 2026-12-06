@@ -57,8 +57,7 @@ export function markdownStyle(ui: MessageUi): SyntaxStyle {
   return style;
 }
 
-function messageChunks(ui: MessageUi, message: ChatMessage, info: FormattedMessage): TextChunk[] {
-  const { theme } = ui;
+function messageChunks(ui: MessageUi, message: ChatMessage, info: FormattedMessage): TextChunk[] {  const { theme } = ui;
   const chunks: TextChunk[] = [];
   const highlighted = message.id === ui.app.state.highlight;
   if (highlighted) chunks.push(bold(fg(theme.accent)("▸ ")));
@@ -67,6 +66,76 @@ function messageChunks(ui: MessageUi, message: ChatMessage, info: FormattedMessa
   const own = message.senderId === ui.app.state.participant;
   chunks.push(bold(fg(own ? theme.accent : theme.text)(info.sender)));
   return chunks;
+}
+
+// UI documents are data, not markdown: render the fields we know and never
+// execute model-supplied markup.
+interface TuiUiDoc {
+  title?: string;
+  body: string;
+  actions: Array<{ id: string; label: string }>;
+}
+
+function parseUiDocument(value: unknown): TuiUiDoc | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const doc = value as { component?: unknown; props?: unknown; fallbackText?: unknown; actions?: unknown };
+  if (typeof doc.component !== "string" || !doc.props || typeof doc.props !== "object") return undefined;
+  const props = doc.props as { title?: unknown; body?: unknown };
+  const body = typeof props.body === "string" && props.body.trim()
+    ? props.body
+    : typeof doc.fallbackText === "string" ? doc.fallbackText : "";
+  if (!body) return undefined;
+  const actions = Array.isArray(doc.actions)
+    ? doc.actions.flatMap((entry) => {
+      if (!entry || typeof entry !== "object") return [];
+      const action = entry as { id?: unknown; label?: unknown };
+      return typeof action.id === "string" && typeof action.label === "string"
+        ? [{ id: action.id, label: action.label }]
+        : [];
+    })
+    : [];
+  return {
+    ...(typeof props.title === "string" && props.title.trim() ? { title: props.title } : {}),
+    body,
+    actions,
+  };
+}
+
+function uiBody(ui: MessageUi, message: ChatMessage, doc: TuiUiDoc): BoxRenderable {
+  const body = new BoxRenderable(ui.renderer, {
+    id: `message-ui-${message.id}`,
+    width: "100%",
+    flexDirection: "column",
+    flexShrink: 0,
+    border: ["left"],
+    borderColor: ui.theme.accent,
+    paddingLeft: 1,
+  });
+  if (doc.title) {
+    body.add(new TextRenderable(ui.renderer, {
+      id: `message-ui-title-${message.id}`,
+      width: "100%",
+      wrapMode: "word",
+      content: new StyledText([bold(fg(ui.theme.accent)(doc.title))]),
+    }));
+  }
+  body.add(new TextRenderable(ui.renderer, {
+    id: `message-ui-body-${message.id}`,
+    width: "100%",
+    wrapMode: "word",
+    content: new StyledText([fg(ui.theme.text)(doc.body)]),
+  }));
+  if (doc.actions.length) {
+    body.add(new TextRenderable(ui.renderer, {
+      id: `message-ui-actions-${message.id}`,
+      width: "100%",
+      wrapMode: "word",
+      content: new StyledText([
+        dim(`${doc.actions.map((action) => `[${action.label}]`).join(" ")}`),
+      ]),
+    }));
+  }
+  return body;
 }
 
 function messageBody(ui: MessageUi, message: ChatMessage, info: FormattedMessage, highlighted: boolean): BoxRenderable {
@@ -86,6 +155,11 @@ function messageBody(ui: MessageUi, message: ChatMessage, info: FormattedMessage
       wrapMode: "word",
       content: new StyledText([dim(italic(t("chat.recalled")))]),
     }));
+    return body;
+  }
+  const doc = parseUiDocument(message.ui);
+  if (doc) {
+    body.add(uiBody(ui, message, doc));
     return body;
   }
   const markdown = prepareMarkdown(formatAttachments(info.body));

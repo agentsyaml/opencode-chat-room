@@ -125,7 +125,7 @@ function startChat(port: number, stateDir: string, root: string, overrides: Node
     HOME: path.join(root, "home"), XDG_STATE_HOME: path.join(root, "state-home"), XDG_CONFIG_HOME: path.join(root, "config"),
     CHAT_ROOM_SERVER_HOST: "127.0.0.1", CHAT_ROOM_SERVER_PORT: String(port), CHAT_ROOM_SERVER_TOKEN: token, CHAT_ROOM_STATE_DIR: stateDir,
   };
-  const child = spawn(process.execPath, ["server/chat-server.ts"], { cwd: process.cwd(), env, stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn(process.execPath, ["src/server/chat-server.ts"], { cwd: process.cwd(), env, stdio: ["ignore", "ignore", "pipe"] });
   child.stderr?.on("data", (data) => onStderr(String(data)));
   return child;
 }

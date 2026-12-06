@@ -32,9 +32,11 @@ const inboxChecks = new Set<string>();
 // A timer that fired during an in-flight check: run once after that check ends.
 const inboxRetries = new Set<string>();
 const restoreScans = new Map<string, { beforeSeq?: number; untilTs?: number }>();
-// Mention gating exists for backlog a restarted process finds unread. A message
-// that arrives while this process runs must reach the session without an @.
-const processStartedAt = Date.now();
+// A restarted process delivers the messages a session missed while it was down.
+// ponytail: only the newest day of backlog catches up; a longer outage still
+// waits for an @ so idle sessions are not woken with ancient history.
+export const RESTORE_CATCH_UP_MS = 24 * 60 * 60 * 1000;
+const catchUpSince = Date.now() - RESTORE_CATCH_UP_MS;
 const restoreKey = (sessionID: string, roomID: string) => JSON.stringify([sessionID, roomID]);
 
 function scheduleInboxRetry(opts: CenterOpts, sessionID: string, transport: QueueTransport): void {
@@ -47,7 +49,7 @@ function scheduleInboxRetry(opts: CenterOpts, sessionID: string, transport: Queu
 
 function render(roomName: string, roomId: string, roomKind: "group" | "direct", name: string, items: QueueItem[]) {
   const { lines, capped } = formatNotificationLines(items);
-  const context = roomKind === "direct" ? `Direct conversation with ${name} in room ${roomName} (${roomId})` : `New messages in room ${roomName} (${roomId})`;
+  const context = roomKind === "direct" ? `Direct conversation with ${name} in room ${roomName} (chat_room_id=${roomId})` : `New messages in room ${roomName} (chat_room_id=${roomId})`;
   return { prompt: `<notification>\n${context}:\n${lines.join("\n")}\n</notification>`, capped };
 }
 
@@ -170,9 +172,9 @@ export async function pushItemsToSession(
   let worst: PushResult = "delivered";
   for (const [roomId, batch] of rooms) {
     let roomMentionOnly = mentionOnly && !qualifiedRooms.has(roomId);
-    // A message that arrived after this process started is not backlog: deliver
-    // it now instead of waiting for an @ that may come minutes later.
-    if (roomMentionOnly && batch.some((item) => item.createdAt >= processStartedAt)) roomMentionOnly = false;
+    // Unread messages from the outage window are catch-up, not archive: deliver
+    // them without an @ mention.
+    if (roomMentionOnly && batch.some((item) => item.createdAt >= catchUpSince)) roomMentionOnly = false;
     type Recipient = { name?: string; protocol?: "v1" | "v2"; receiverOwnerID?: string; membershipID?: string; lastReadTs?: number; lastQueuedTs?: number; roomKind?: "group" | "direct"; host?: string; directory?: string };
     let recipient: Recipient | undefined;
     try {

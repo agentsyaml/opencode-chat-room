@@ -16,7 +16,7 @@ test.skipIf(!browserModule)("message composer grows to five wrapped lines before
   const artifacts = process.env.CHAT_UI_SCREENSHOT_DIR || dir;
   await mkdir(artifacts, { recursive: true });
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
   let browser: any;
   try {
     await waitForServer(origin);

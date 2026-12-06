@@ -9,7 +9,7 @@ test("read_resource returns uploaded local-server image bytes through V2", async
     process.env.CHAT_ROOM_STATE_DIR = ${JSON.stringify(dir)};
     process.env.CHAT_ROOM_SERVER_TOKEN = "isolated-resource-test-token";
     process.env.CHAT_ROOM_MAX_FILE_SIZE_MB = "2";
-    const { default: config } = await import(${JSON.stringify(path.resolve("server/chat-server.ts"))});
+    const { default: config } = await import(${JSON.stringify(path.resolve("src/server/chat-server.ts"))});
     const server = Bun.serve({ ...config, hostname: "127.0.0.1", port: 0 });
     const origin = "http://127.0.0.1:" + server.port, token = "isolated-resource-test-token";
     const fs = await import("node:fs/promises"), path = await import("node:path");

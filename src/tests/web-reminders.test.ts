@@ -12,7 +12,7 @@ const token = "chat-reminders-local-token";
 test.skipIf(!browserModule)("reminders use the room API and preserve drafts on errors", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const directory = await mkdtemp(path.join(os.tmpdir(), "chat-reminders-")), port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(directory, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(directory, port), stdio: "ignore" });
   let browser: any, failCreate = true;
   const reminders = new Map<string, any[]>(), calls: any[] = [];
   let nextGetGate: { started: () => void; startedPromise: Promise<void>; release: () => void; blocked: Promise<void> } | null = null;

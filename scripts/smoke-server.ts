@@ -13,7 +13,7 @@ process.env.CHAT_ROOM_SERVER_HOST = "127.0.0.1";
 process.env.CHAT_ROOM_SERVER_PORT = "4399";
 process.env.CHAT_ROOM_WAKE_SERVE_URL = "";
 
-const { default: config } = await import("../server/chat-server.ts");
+const { default: config } = await import("../src/server/chat-server.ts");
 const server = await startServer({ ...config, hostname: "127.0.0.1", port: 0, idleTimeout: 5, maxRequestBodySize: 1024 });
 const origin = `http://127.0.0.1:${server.port}`;
 const auth = { Authorization: "Bearer smoke-token" };

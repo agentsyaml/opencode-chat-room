@@ -89,3 +89,35 @@ describe("inbound routes", () => {
       .toThrow(/to.room/);
   });
 });
+
+describe("automatic forwarding", () => {
+  const base = {
+    stateFile: "state.sqlite",
+    accounts: [{ id: "feishu-main", platform: "feishu", adapter: { command: ["unused"] } }],
+  };
+
+  test("an entry names one source and concrete target chats", () => {
+    const parsed = parseConfig({
+      ...base,
+      autoForward: [{
+        from: { platform: "feishu", account: "feishu-main", room: "oc_a" },
+        to: [{ platform: "feishu", account: "feishu-main", room: "oc_b" }],
+      }],
+    });
+    expect(parsed.autoForward).toEqual([{
+      from: { platform: "feishu", account: "feishu-main", room: "oc_a" },
+      to: [{ platform: "feishu", account: "feishu-main", room: "oc_b" }],
+    }]);
+    expect(parseConfig(base).autoForward).toEqual([]);
+  });
+
+  test("a wildcard target is rejected", () => {
+    expect(() => parseConfig({
+      ...base,
+      autoForward: [{
+        from: { platform: "feishu", account: "feishu-main", room: "oc_a" },
+        to: [{ platform: "feishu", account: "feishu-main", room: "*" }],
+      }],
+    })).toThrow(/must name one chat/);
+  });
+});

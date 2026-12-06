@@ -27,12 +27,12 @@ process.env.CHAT_ROOM_SERVER_TOKEN = "receiver-test-token";
 const stateDir = mkdtempSync(path.join(tmpdir(), "chat-room-center-owner-"));
 process.env.CHAT_ROOM_STATE_DIR = stateDir;
 process.env.XDG_STATE_HOME = path.join(stateDir, "xdg-state");
-const { default: server } = await import("../../server/chat-server");
+const { default: server } = await import("../../src/server/chat-server");
 const store = await import("../state/store.ts");
 const { centerAction } = await import("../center/center-client.ts");
 const { closeReceiverState } = await import("../state/receiver-state.ts");
 const { checkCenterInbox } = await import("../center/center-inbox.ts");
-const { wakeMentionedSessions } = await import("../../server/wake");
+const { wakeMentionedSessions } = await import("../../src/server/wake");
 const queue = await import("../center/queue.ts");
 const ownerID = "123e4567-e89b-42d3-a456-426614174000";
 
@@ -155,7 +155,7 @@ describe.serial("central receiver membership scope", () => {
     } finally { globalThis.fetch = previousFetch; }
     expect(url).toBe(`http://serve.invalid/session/${sessionID}/prompt_async`);
     const text = (body.parts as Array<{ text: string }>)[0]!.text;
-    expect(text).toContain(`room wake (${roomID})`);
+    expect(text).toContain(`room wake (chat_room_id=${roomID})`);
     expect(text).toContain("@bob please handle this");
     expect(text).not.toContain("acknowledge it once per distinct request");
   });

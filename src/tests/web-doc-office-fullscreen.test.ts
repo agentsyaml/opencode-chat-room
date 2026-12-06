@@ -49,7 +49,7 @@ test.skipIf(!browserModule)("Office previews and full screen work for every read
   const artifacts = process.env.CHAT_UI_SCREENSHOT_DIR || dir;
   await mkdir(artifacts, { recursive: true });
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
   let browser: any, roomID = "", sessionID = "";
   try {
     await waitForServer(origin);
@@ -370,13 +370,13 @@ test.skipIf(!browserModule)("Office previews and full screen work for every read
 }, 120000);
 
 // Runs once the parallel lane lands its engine bundle; skipped while it is absent.
-test.skipIf(!browserModule || !existsSync(path.join(process.cwd(), "server/assets/chat/office-preview.js")))("a real xlsx renders through the bundled Office engine", async () => {
+test.skipIf(!browserModule || !existsSync(path.join(process.cwd(), "src/server/assets/chat/office-preview.js")))("a real xlsx renders through the bundled Office engine", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const dir = await mkdtemp(path.join(os.tmpdir(), "chat-office-real-"));
   const artifacts = process.env.CHAT_UI_SCREENSHOT_DIR || dir;
   await mkdir(artifacts, { recursive: true });
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
   let browser: any, roomID = "", sessionID = "";
   try {
     await waitForServer(origin);

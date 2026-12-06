@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { createAuth } from "../../server/assets/chat/state.js";
+import { createAuth } from "../../src/server/assets/chat/state.js";
 // The browser suite uses a temporary Playwright install passed through CHAT_UI_BROWSER_MODULE.
 export const GFM_FIXTURE = [
   "| Topic | Status |", "| :-- | --: |", "| Markdown | ~~rough~~ polished |", "",
@@ -58,7 +58,7 @@ test.skipIf(!browserModule)("local browser covers room, GFM, and moderation flow
   await import("node:fs/promises").then(({ mkdir }) => mkdir(screenshotDir, { recursive: true }));
   const port = await unusedPort();
   const origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], {
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], {
     cwd: process.cwd(),
     env: isolatedServerEnv(stateDir, port),
     stdio: "ignore",

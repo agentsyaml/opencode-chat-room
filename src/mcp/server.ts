@@ -9,8 +9,8 @@ import { loadRoomConfig, resolveClientSettings } from "../config/file-config.ts"
 
 const PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"] as const;
 const LATEST_PROTOCOL = "2025-11-25";
-const ROOM_ACTIONS = ["list", "join", "join_status", "leave", "send", "get_message", "catch_up", "forward_targets", "forward"] as const;
-const ARGUMENT_KEYS = new Set(["action", "name", "roomId", "messageId", "target", "forward", "text", "isQuestion", "parentMessageId", "afterSeq", "limit"]);
+const ROOM_ACTIONS = ["list", "join", "join_status", "leave", "send", "stream", "get_message", "catch_up", "forward_targets", "forward"] as const;
+const ARGUMENT_KEYS = new Set(["action", "name", "roomId", "messageId", "target", "forward", "streamId", "done", "text", "isQuestion", "parentMessageId", "afterSeq", "limit"]);
 const IDENTITY_KEYS = new Set(["sessionID", "sessionId", "owner", "ownerId", "receiverOwnerID", "protocol", "center", "url", "token"]);
 // One raw NDJSON frame may not grow the process without bound. Characters, not
 // bytes, so the in-memory limit is at most twice this for non-ASCII input.
@@ -96,10 +96,12 @@ const ROOM_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["send"] },
+        action: { type: "string", enum: ["send", "stream"] },
         roomId: ROOM_ID,
         forward: { ...TARGET, description: "Queue the new reply to this exact ready target in the same call." },
         isQuestion: { type: "boolean", description: "Send as a question message." },
+        streamId: { type: "string", minLength: 1, maxLength: 100, description: "Stable id for a growing reply; reuse it on every call." },
+        done: { type: "boolean", description: "Final stream call; the message stops being rewritten." },
         parentMessageId: { type: "string", minLength: 1, maxLength: 200, description: "The message this replies to." },
         text: { type: "string", minLength: 1, description: "Message body; the center enforces its own length limit." },
       },
@@ -205,6 +207,15 @@ function readArguments(value: unknown): RoomArgs | string {
   }
   if (action === "send" && !sizedString(input.text, 5000)) {
     return invalid("text is required; pass a non-empty message body (max 5000 characters)");
+  }
+  if (action === "stream" && !sizedString(input.streamId, 100)) {
+    return invalid("streamId is required; reuse the same id on every call");
+  }
+  if (action === "stream" && !sizedString(input.text, 5000)) {
+    return invalid("text is required; send the full text so far (max 5000 characters)");
+  }
+  if (input.done !== undefined && typeof input.done !== "boolean") {
+    return invalid("done must be a boolean");
   }
   if ((action === "get_message" || action === "forward") && !sizedString(input.messageId, 200)) {
     return invalid(action === "get_message"

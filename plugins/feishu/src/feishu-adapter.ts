@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { cardVersionFromEnv, type CardVersion } from "./feishu-card.ts";
 import { parseInboundEvent } from "./feishu-inbound.ts";
+import { transcribeAudio } from "./feishu-asr.ts";
 import { listChatIds, startInboundSweep } from "./feishu-backfill.ts";
 import { FeishuLiveConnection } from "./feishu-live.ts";
 import { runOp } from "./feishu-ops.ts";
@@ -99,7 +100,10 @@ function configFromEnv(env: NodeJS.ProcessEnv): FeishuConfig | { error: string }
   }
   const inboundDm = dmChat ? { chatId: dmChat, openId: dmOpenId } : undefined;
   const cursorFile = (env.FEISHU_CURSOR_FILE ?? "").trim() || undefined;
-  return { appId, appSecret, baseUrl, timeoutMs, cardVersion, inbound, inboundChats, inboundDm, ...(cursorFile ? { cursorFile } : {}) };
+  const asr = env.FEISHU_ASR === "1"
+    ? { ffmpeg: (env.FEISHU_ASR_FFMPEG ?? "/data/integrations/bin/ffmpeg").trim(), engine: (env.FEISHU_ASR_ENGINE ?? "16k_auto").trim() }
+    : undefined;
+  return { appId, appSecret, baseUrl, timeoutMs, cardVersion, inbound, inboundChats, inboundDm, ...(cursorFile ? { cursorFile } : {}), ...(asr ? { asr } : {}) };
 }
 
 
@@ -217,11 +221,27 @@ async function handleInbound(config: FeishuConfig, state: AdapterState, payload:
     return true;
   }
   const prepared = await downloadAttachments(config, state, parsed.event);
+  const event = config.asr ? await withTranscript(config, state, prepared.event) : prepared.event;
   try {
-    return await emitIngest(state, prepared.event);
+    return await emitIngest(state, event);
   } finally {
     await prepared.cleanup().catch(() => undefined);
   }
+}
+
+/** Append a best-effort transcript to a voice message; failures keep the audio file only. */
+async function withTranscript(config: FeishuConfig, state: AdapterState, event: IngestEvent): Promise<IngestEvent> {
+  const asr = config.asr;
+  if (!asr) return event;
+  const voice = event.content?.attachments?.find((item) => item.path && item.name?.startsWith("voice-"));
+  if (!voice?.path) return event;
+  const result = await transcribeAudio(config, state, voice.path, asr);
+  if (!result.ok) {
+    logLine(state.accountId, `asr failed: ${result.error}`);
+    return event;
+  }
+  const text = `${event.content?.text ?? ""}\n[transcript] ${result.text}`.trim();
+  return { ...event, content: { ...event.content, text } };
 }
 
 async function startInbound(config: FeishuConfig, state: AdapterState): Promise<void> {
@@ -294,6 +314,27 @@ const ACCOUNT_ENV = [
     type: "boolean",
     default: "0",
     description: "Relay allowlisted group or configured direct messages into the room.",
+  },
+  {
+    key: "FEISHU_ASR",
+    label: "Transcribe voice messages",
+    kind: "boolean",
+    required: false,
+    help: "1 = convert voice notes with ffmpeg and call Feishu speech_to_text; audio is kept when it fails.",
+  },
+  {
+    key: "FEISHU_ASR_FFMPEG",
+    label: "ffmpeg path",
+    kind: "string",
+    required: false,
+    help: "Static ffmpeg binary visible to the adapter; defaults to /data/integrations/bin/ffmpeg.",
+  },
+  {
+    key: "FEISHU_ASR_ENGINE",
+    label: "ASR engine",
+    kind: "string",
+    required: false,
+    help: "Feishu recognizer engine; 16k_auto by default.",
   },
   {
     key: "FEISHU_CURSOR_FILE",
@@ -402,6 +443,7 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
               "message.mention": [{ version: "v1", direction: "both", limits: { send: true, receive: true } }],
               "message.markdown": [{ version: "v1", direction: "send", limits: { via: "card" } }],
               "message.card": [{ version: "v1", direction: "send", limits: { update: true } }],
+              "message.stream": [{ version: "v1", direction: "send", limits: { updateWindowSeconds: 600 } }],
               "message.image": [{ version: "v1", direction: "both" }],
               "message.file": [{ version: "v1", direction: "both" }],
               "message.audio": [{ version: "v1", direction: "receive" }],

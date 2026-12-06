@@ -1,4 +1,4 @@
-// Browser entry for server/assets/shiki.bundle.js. scripts/build-shiki.ts bundles
+// Browser entry for src/server/assets/shiki.bundle.js. scripts/build-shiki.ts bundles
 // this file with Bun; keeping the language list here means one source of truth.
 import { createCssVariablesTheme, createHighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";

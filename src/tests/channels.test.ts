@@ -11,11 +11,13 @@ import {
   channelRoutes,
   createChannelController,
   createDeliveryResultHandler,
+  createInboundRelay,
   startChannels,
   stopChannels,
   type ChannelController,
   type ChannelsRuntime,
-} from "../../server/channels.ts";
+} from "../../src/server/channels.ts";
+import { parseConfig } from "../../packages/chat-room-channeld/src/config.ts";
 import type { SpawnAdapter } from "../../packages/chat-room-channeld/src/host.ts";
 import type { IngestEvent } from "../../packages/chat-room-channeld/src/protocol.ts";
 import type { DeliveryRow } from "../../packages/chat-room-channeld/src/state.ts";
@@ -227,6 +229,7 @@ function fakeAdapter(state: "sent" | "permanent" | "unknown" = "sent") {
   const sends: Array<{ target: unknown; payload: unknown }> = [];
   const ops: Array<{ op: string; params: Record<string, unknown> }> = [];
   const spawnAdapter: SpawnAdapter = () => ({
+    capabilities: { features: { "message.history": [{ version: "v1", direction: "both" }] } },
     start: async () => {},
     send: async (_deliveryId, _attemptId, _idempotencyKey, target, payload) => {
       sends.push({ target, payload });
@@ -524,12 +527,37 @@ test("a long failure detail is truncated below the message limit", async () => {
   });
   await waitFor(async () => {
     const texts = await readState((svc) => svc.getRoom(roomId).messages.map((message) => message.text));
-    return texts.includes(`Forward to telegram/test/chat failed: ${"x".repeat(500)}`);
+    return texts.includes(`Forward to telegram/test/chat failed: ${"x".repeat(200)}`);
   });
   const texts = await readState((svc) => svc.getRoom(roomId).messages.map((message) => message.text));
   const failure = texts.find((text) => text.startsWith("Forward to "));
-  expect(failure).toBe(`Forward to telegram/test/chat failed: ${"x".repeat(500)}`);
+  expect(failure).toBe(`Forward to telegram/test/chat failed: ${"x".repeat(200)}`);
   expect(failure!.length).toBeLessThan(5000);
+});
+
+test("a provider detail with a token and newlines reaches the room redacted", async () => {
+  const { roomId } = await makeRoom("redacted-detail");
+  const handler = createDeliveryResultHandler();
+  const delivery = deliveryFor("dlv-leak", "permanent", "short");
+  handler(eventFor(roomId), delivery, {
+    receiptId: "receipt-leak",
+    deliveryId: "dlv-leak",
+    attemptId: "att-1",
+    state: "permanent",
+    providerMessage: null,
+    detail: "rejected\nAuthorization: Bearer sk-live-supersecret\napi_key=abc123",
+    observedAt: 1,
+  });
+  await waitFor(async () => {
+    const texts = await readState((svc) => svc.getRoom(roomId).messages.map((message) => message.text));
+    return texts.some((text) => text.startsWith("Forward to "));
+  });
+  const texts = await readState((svc) => svc.getRoom(roomId).messages.map((message) => message.text));
+  const failure = texts.find((text) => text.startsWith("Forward to "))!;
+  expect(failure).not.toContain("sk-live-supersecret");
+  expect(failure).not.toContain("abc123");
+  expect(failure).not.toContain("\n");
+  expect(failure).toContain("[redacted]");
 });
 
 test("the flag off creates no database, routes, or messages", async () => {
@@ -786,6 +814,13 @@ test("admin op route runs one adapter operation", async () => {
     expect(response?.status).toBe(200);
     expect(await response?.json()).toEqual({ ok: true, result: { ok: true, data: { op: "message.history" } } });
     expect(ops).toEqual([{ op: "message.history", params: { chatId: "chat" } }]);
+    const refused = await controller.handle(adminRequest(url, {
+      account: "test",
+      op: "message.undeclared",
+    }), url);
+    expect(refused?.status).toBe(502);
+    expect(JSON.stringify(await refused?.json())).toContain("did not declare");
+    expect(ops).toHaveLength(1);
   } finally {
     await controller.stop();
   }
@@ -1939,4 +1974,34 @@ rules:
   } finally {
     await stopChannels(runtime);
   }
+});
+
+test("an explicit autoForward entry publishes the inbound message to its target", async () => {
+  const { roomId } = await makeRoom("auto-forward");
+  const config = parseConfig({
+    stateFile: path.join(roomId, "ignored.sqlite"),
+    accounts: [{ id: "test", platform: "telegram", adapter: { command: ["unused"] } }],
+    inbound: [{ from: { platform: "telegram", account: "test", room: "-100" }, to: { room: roomId } }],
+    autoForward: [{
+      from: { platform: "telegram", account: "test", room: "-100" },
+      to: [{ platform: "telegram", account: "test", room: "-200" }],
+    }],
+  });
+  const published: unknown[][] = [];
+  const relay = createInboundRelay(config, { publish: async (...args) => { published.push(args); } });
+  await relay.onIngestCommitted({
+    schemaVersion: 1,
+    eventId: "auto-evt-1",
+    kind: "message.created",
+    source: { platform: "telegram", accountId: "test", roomId: "-100" },
+    actor: { platform: "telegram", identityNamespace: "telegram", nativeUserId: "7" },
+    providerEventId: "auto-evt-1",
+    sourceDedupKey: "auto:test:auto-evt-1",
+    receivedAt: new Date().toISOString(),
+    content: { text: "ping" },
+  });
+  expect(published).toHaveLength(1);
+  expect(published[0]![0]).toEqual({ platform: "telegram", account: "test", room: "-100" });
+  expect(published[0]![1]).toBe(roomId);
+  expect(published[0]![3]).toEqual([{ platform: "telegram", account: "test", room: "-200" }]);
 });

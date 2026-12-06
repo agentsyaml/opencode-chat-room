@@ -433,7 +433,7 @@ test("messages that arrive during a turn wait without overlapping, including wit
     const prompts = events.filter((event) => event.type === "prompt");
     expect(prompts).toHaveLength(2);
     expect(prompts.every((event) => event.sessionId === "acp-busy")).toBe(true);
-    expect(prompts.map((event) => (event.text as string).includes("(id: m1)"))).toEqual([true, false]);
+    expect(prompts.map((event) => (event.text as string).includes("(chat_message_id=m1)"))).toEqual([true, false]);
     expect(events.filter((event) => event.type === "overlap")).toHaveLength(0);
     expect(center.state.lastQueued).toBe(1100);
   } finally {

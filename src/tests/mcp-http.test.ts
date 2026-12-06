@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 
-import { mcpHttpRoutes } from "../../server/mcp-http.ts";
+import { mcpHttpRoutes } from "../../src/server/mcp-http.ts";
 
 const originalFetch = globalThis.fetch;
 const center = "http://center.invalid/api";

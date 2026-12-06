@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { formatRoomPreview, formatSystemMessage, systemMessageKind } from "../../server/assets/chat/system-messages.js";
-import { app } from "../../server/assets/chat/state.js";
+import { formatRoomPreview, formatSystemMessage, systemMessageKind } from "../../src/server/assets/chat/system-messages.js";
+import { app } from "../../src/server/assets/chat/state.js";
 
 const say = (text: string) => formatSystemMessage({ senderId: "system", text }, app);
 const t = (app as unknown as { t: (key: string, values?: Record<string, string>) => string }).t;
@@ -64,7 +64,7 @@ test("room previews do not expose resource markers", () => {
 });
 
 test("every pattern key has an EN and ZH translation", () => {
-  const source = readFileSync(path.join(import.meta.dir, "../../server/assets/chat/system-messages.js"), "utf8");
+  const source = readFileSync(path.join(import.meta.dir, "../../src/server/assets/chat/system-messages.js"), "utf8");
   const keys = [...source.matchAll(/, "(system[A-Za-z]+)", \(m\) =>/g)].map((match) => match[1]!);
   expect(keys.length).toBe(samples.length - 1);
   for (const key of keys) {

@@ -16,7 +16,7 @@ test.skipIf(!browserModule)("installs as an app and starts from the shell while 
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-pwa-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
   const assetHits: string[] = [];
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: ["ignore", "pipe", "ignore"] });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: ["ignore", "pipe", "ignore"] });
   let serverOut = "";
   server.stdout!.setEncoding("utf8");
   server.stdout!.on("data", (chunk: string) => {

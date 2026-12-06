@@ -147,6 +147,7 @@ export async function sweep(deps: BackfillDeps): Promise<number> {
     const start = Math.max(Math.floor(cursor / 1000), Math.floor(floor / 1000));
     let pageToken: string | undefined;
     let newest = cursor;
+    let stop = false;
     try {
       for (let page = 0; page < MAX_PAGES; page += 1) {
         const query = new URLSearchParams({
@@ -172,7 +173,8 @@ export async function sweep(deps: BackfillDeps): Promise<number> {
         for (const item of items) {
           const raw = Number(item.create_time);
           const ms = raw < 1e12 ? raw * 1000 : raw;
-          if (!Number.isFinite(ms) || ms <= cursor) continue;
+          // Same-millisecond messages must still be read; the relay dedupes replays.
+          if (!Number.isFinite(ms) || ms < cursor) continue;
           const payload = historyPayload(deps.config.appId, chat, direct, item);
           if (!payload) continue;
           const parsed = parseInboundEvent(payload, deps.options);
@@ -182,8 +184,15 @@ export async function sweep(deps: BackfillDeps): Promise<number> {
             }
             continue;
           }
-          if (await deps.handle(payload)) newest = Math.max(newest, ms);
+          // A failed write must not let the cursor skip it: stop so the next
+          // sweep retries this message (dedupe makes the earlier ones replay-safe).
+          if (!(await deps.handle(payload))) {
+            stop = true;
+            break;
+          }
+          newest = Math.max(newest, ms);
         }
+        if (stop) break;
         pageToken = typeof data?.page_token === "string" ? data.page_token : undefined;
         if (data?.has_more !== true || !pageToken) break;
       }

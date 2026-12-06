@@ -9,7 +9,7 @@ const previousDirectory = process.env.CHAT_ROOM_STATE_DIR;
 process.env.CHAT_ROOM_STATE_DIR = path.join(root, "initial");
 const store = await import("../state/store.ts");
 const { openStateDatabase } = await import("../state/sqlite-state.ts");
-const { messageRecallRoutes } = await import("../../server/message-recall-routes");
+const { messageRecallRoutes } = await import("../../src/server/message-recall-routes");
 
 afterAll(() => {
   if (previousDirectory === undefined) delete process.env.CHAT_ROOM_STATE_DIR;

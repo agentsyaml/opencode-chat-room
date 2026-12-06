@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-const chatDir = path.join(import.meta.dir, "../../server/assets/chat");
+const chatDir = path.join(import.meta.dir, "../../src/server/assets/chat");
 
 test("chat assets never call native confirm, alert, or prompt", () => {
   const offenders: string[] = [];

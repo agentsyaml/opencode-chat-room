@@ -2,16 +2,46 @@ import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 
-test("every server module is listed in the published files", async () => {
+// npm files semantics: a "!pattern" entry removes matching paths from the tarball.
+function filesGlob(pattern: string): RegExp {
+  let re = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern.charAt(i);
+    if (c === "*") {
+      if (pattern[i + 1] === "*") {
+        i++;
+        if (pattern[i + 1] === "/") {
+          i++;
+          re += "(?:.*/)?";
+        } else {
+          re += ".*";
+        }
+      } else {
+        re += "[^/]*";
+      }
+    } else if (c === "?") {
+      re += "[^/]";
+    } else {
+      re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  // A bare directory pattern also removes everything under it.
+  return new RegExp(`^${re}(?:/.*)?$`);
+}
+
+test("no files exclusion removes a required server module", async () => {
   const root = path.resolve(import.meta.dir, "../..");
   const files: string[] = JSON.parse(await Bun.file(path.join(root, "package.json")).text()).files;
-  const shipped = (await readdir(path.join(root, "server"), { withFileTypes: true }))
+  const required = (await readdir(path.join(root, "src/server"), { withFileTypes: true }))
     // sw.ts is source; build:web emits the shipped sw.js.
     .filter((entry) => entry.isFile() && entry.name !== "sw.ts" && /\.(?:ts|js|html|css|webmanifest)$/.test(entry.name) && !entry.name.endsWith(".test.ts"))
-    .map((entry) => `server/${entry.name}`);
-  // A missing import here makes the published server fail to start, which no test loads.
-  const missing = shipped.filter((file) => !files.some((entry) => entry === file || file.startsWith(`${entry}/`)));
-  expect(missing).toEqual([]);
+    .map((entry) => `src/server/${entry.name}`);
+  // "src" in files makes inclusion unconditional, so only a "!" entry can drop a module.
+  const exclusions = files.filter((entry) => entry.startsWith("!")).map((entry) => filesGlob(entry.slice(1)));
+  const excluded = required.filter((file) => exclusions.some((re) => re.test(file)));
+  expect(excluded).toEqual([]);
+  // Sanity: an exclusion pattern must actually match its target, or the guard is dead.
+  expect(filesGlob("src/tests").test("src/tests/package-files.test.ts")).toBe(true);
 });
 
 test("the Monaco editor assets ship with their license", async () => {
@@ -20,12 +50,12 @@ test("the Monaco editor assets ship with their license", async () => {
     files: string[];
     scripts?: Record<string, string>;
   };
-  expect(manifest.files).toContain("server/assets");
+  expect(manifest.files).toContain("src/server/assets");
   expect(manifest.scripts?.prepack).toContain("scripts/build-monaco.ts --quiet");
   for (const file of ["integration-rules.js", "integration-rules.css", "editor.worker.js", "json.worker.js", "LICENSE", "ThirdPartyNotices.txt"]) {
-    expect(await Bun.file(path.join(root, "server/assets/monaco", file)).exists()).toBe(true);
+    expect(await Bun.file(path.join(root, "src/server/assets/monaco", file)).exists()).toBe(true);
   }
-  expect(await Bun.file(path.join(root, "server/assets/monaco/LICENSE")).text()).toContain("MIT License");
+  expect(await Bun.file(path.join(root, "src/server/assets/monaco/LICENSE")).text()).toContain("MIT License");
 });
 
 test("the server package lists channel runtime modules", async () => {
@@ -35,12 +65,12 @@ test("the server package lists channel runtime modules", async () => {
     scripts?: Record<string, string>;
     dependencies?: Record<string, string>;
   };
-  expect(manifest.files).toContain("server/channels.ts");
-  expect(manifest.files).toContain("server/assets");
+  expect(manifest.files).toContain("src/server/channels.ts");
+  expect(manifest.files).toContain("src/server/assets");
   // Frontend sources build to runtime JS; only the generated JS ships.
-  expect(manifest.files).not.toContain("server/sw.ts");
-  expect(manifest.files).toContain("!server/assets/chat/**/*.ts");
-  expect(manifest.files).toContain("!server/chat-src");
+  expect(manifest.files).not.toContain("src/server/sw.ts");
+  expect(manifest.files).toContain("!src/server/assets/chat/**/*.ts");
+  expect(manifest.files).toContain("!src/server/chat-src");
   expect(manifest.scripts?.prepack).toContain("scripts/build-monaco.ts --quiet");
   expect(manifest.files).toContain("packages/chat-room-channeld/src");
   expect(manifest.files).toContain("packages/chat-room-channeld/dist/mock-adapter.js");
@@ -56,9 +86,9 @@ test("the server package lists channel runtime modules", async () => {
   expect(manifest.dependencies ?? {}).not.toHaveProperty("@alexsun-top/chat-room-channeld");
   expect(manifest.files.some((file) => file.includes("@alexsun-top/chat-room-adapter-feishu"))).toBe(false);
   expect(manifest.dependencies ?? {}).not.toHaveProperty("@alexsun-top/chat-room-adapter-feishu");
-  const source = await Bun.file(path.join(root, "server/channels.ts")).text();
+  const source = await Bun.file(path.join(root, "src/server/channels.ts")).text();
   // A bare specifier would become an undeclared runtime dependency.
-  expect(source).toContain('from "../packages/chat-room-channeld/src/host.ts"');
+  expect(source).toContain('from "../../packages/chat-room-channeld/src/host.ts"');
   expect(source).not.toContain('from "@alexsun-top/chat-room-channeld');
 });
 

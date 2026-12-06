@@ -169,7 +169,7 @@ export function createV2Setup(deps: {
 
 export function roomSchema() {
   return z.object({
-    action: z.enum(["create", "join", "join_status", "leave", "list", "send", "poll", "get_message", "catch_up", "members", "forward_targets", "forward", "upload_resource", "read_resource", "delete_resource", "announcement_list", "announcement_read", "announcement_write", "announcement_delete", "reminder_list", "reminder_create", "reminder_update", "reminder_delete", "task_list", "task_create", "task_update", "task_delete"]),
+    action: z.enum(["create", "join", "join_status", "leave", "list", "send", "stream", "poll", "get_message", "catch_up", "members", "forward_targets", "forward", "upload_resource", "read_resource", "delete_resource", "announcement_list", "announcement_read", "announcement_write", "announcement_delete", "reminder_list", "reminder_create", "reminder_update", "reminder_delete", "task_list", "task_create", "task_update", "task_delete"]),
     name: z.string().max(64).optional().describe("For join: your own participant display name, NOT the room name (required). For create: the new room name."),
     roomId: z.string().optional(),
     messageId: z.string().optional().describe("For get_message and forward: the full message ID returned by send, poll, or catch_up."),
@@ -204,6 +204,8 @@ export function roomSchema() {
     steps: z.array(z.union([z.string(), z.object({ text: z.string(), done: z.boolean().optional() })])).optional().describe("Task checklist, at most 30 steps; each is text of 1 to 300 characters or {text, done}; empty clears them."),
     reminderId: z.string().optional(),
     schedule: z.discriminatedUnion("type", [z.object({ type: z.literal("once"), at: z.string(), timezone: z.string().refine((value) => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "timezone must be an IANA timezone").optional() }), z.object({ type: z.literal("cron"), expression: z.string().regex(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/), timezone: z.string().refine((value) => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "timezone must be an IANA timezone").optional() })]).optional(),
+    streamId: z.string().max(100).optional().describe("For stream: a stable id for one growing reply; reuse it on every call."),
+    done: z.boolean().optional().describe("For stream: true on the final call; the message stops being rewritten."),
     paused: z.boolean().optional(),
     text: z.string().max(5000).optional(),
   }).superRefine((args, ctx) => {

@@ -13,7 +13,7 @@ const MESSAGE_FIELDS = MESSAGE_COLUMNS.split(",");
 const MESSAGE_INSERT = `INSERT INTO messages(${MESSAGE_COLUMNS}) VALUES(${MESSAGE_FIELDS.map(() => "?").join(",")})`;
 const MESSAGE_UPSERT = `${MESSAGE_INSERT} ON CONFLICT(id) DO UPDATE SET is_question=excluded.is_question,answer_to=excluded.answer_to,answered_by=excluded.answered_by,recalled_at=excluded.recalled_at,recalled_by=excluded.recalled_by`;
 const MESSAGE_MUTABLE_FIELDS = ["is_question", "answer_to", "answered_by", "recalled_at", "recalled_by"];
-const REGISTRY_COLUMNS = "server_url,api_prefix,protocol,name,last_read_ts,last_queued_ts,directory,host,receiver_owner_id,membership_id,work_state,last_seen_at";
+const REGISTRY_COLUMNS = "server_url,api_prefix,protocol,name,last_read_ts,last_queued_ts,directory,host,receiver_owner_id,membership_id,identity_id,work_state,last_seen_at";
 const REGISTRY_FIELDS = REGISTRY_COLUMNS.split(",");
 const REGISTRY_INSERT = `INSERT INTO registry(room_id,session_id,${REGISTRY_COLUMNS}) VALUES(?,?,${REGISTRY_FIELDS.map(() => "?").join(",")})`;
 
@@ -44,7 +44,7 @@ function mutableMessageValues(message: Message): SQLQueryBindings[] {
 function registryValues(entry: RegistryEntry): SQLQueryBindings[] {
   return [entry.serverUrl, entry.apiPrefix, entry.protocol ?? null, entry.name,
     entry.lastReadTs ?? null, entry.lastQueuedTs ?? null, entry.directory ?? null, entry.host ?? null,
-    entry.receiverOwnerID ?? null, entry.membershipID ?? null, entry.workState ?? null, entry.lastSeenAt ?? null];
+    entry.receiverOwnerID ?? null, entry.membershipID ?? null, entry.identityID ?? null, entry.workState ?? null, entry.lastSeenAt ?? null];
 }
 
 export function insertRoom(db: StateDatabase, room: Room): void {
@@ -187,6 +187,7 @@ export function readState(db: StateDatabase): State {
     ...(r.directory !== null ? { directory: String(r.directory) } : {}), ...(r.host !== null ? { host: String(r.host) } : {}),
     ...(r.receiver_owner_id !== null ? { receiverOwnerID: String(r.receiver_owner_id) } : {}),
     ...(r.membership_id !== null ? { membershipID: String(r.membership_id) } : {}),
+    ...(r.identity_id !== null ? { identityID: String(r.identity_id) } : {}),
     ...(r.work_state !== null ? { workState: String(r.work_state) as RegistryEntry["workState"] } : {}),
     ...(r.last_seen_at !== null ? { lastSeenAt: Number(r.last_seen_at) } : {}),
   };

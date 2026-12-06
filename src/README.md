@@ -15,10 +15,10 @@ takes through the plugin.
 | `tests/` | Every `*.test.ts` under `src/`. Run one with `bun test src/tests/<name>.test.ts`; TUI tests run with `bun test src/tui/test` | You changed behaviour and need the proof |
 
 The entry points that the host and the CLI load stay at the repository root:
-`plugin.ts`, `cli.ts`, `index.ts`, with the HTTP server in `server/`. Join
-admission lives in `server/room-join.ts` and the approval routes in
-`server/join-requests.ts`; room task routes live in `server/task-routes.ts`.
+`plugin.ts`, `cli.ts`, `index.ts`, with the HTTP server in `src/server/`. Join
+admission lives in `src/server/room-join.ts` and the approval routes in
+`src/server/join-requests.ts`; room task routes live in `src/server/task-routes.ts`.
 
 Tests in `src/tests/` reach the repository root with two levels up; a test that
-spawns `server/chat-server.ts` or reads `package.json` assumes the repository
+spawns `src/server/chat-server.ts` or reads `package.json` assumes the repository
 root is the working directory, which `bun run test` guarantees.

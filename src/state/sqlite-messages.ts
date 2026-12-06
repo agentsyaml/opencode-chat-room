@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "../rooms/room-service.ts";
+import type { UiDocument } from "../protocol/ui.ts";
 import { isRoomAdmin } from "./roles.ts";
 import { type StateDatabase } from "./sqlite.ts";
 import { openStateDatabase } from "./sqlite-database.ts";
@@ -52,7 +53,7 @@ function markQuestionAnswered(db: StateDatabase, roomID: string, questionID: str
   return db.query("UPDATE messages SET answered_by=? WHERE room_id=? AND id=? AND is_question=1 AND answered_by IS NULL").run(answerID, roomID, questionID).changes;
 }
 
-export async function appendRoomMessage(file: string, roomID: string, sessionID: string, text: string, isQuestion: boolean, clientMessageID?: string): Promise<{ status: "ok"; message: Message; duplicate?: true } | { status: "missing" | "member" }> {
+export async function appendRoomMessage(file: string, roomID: string, sessionID: string, text: string, isQuestion: boolean, clientMessageID?: string, ui?: UiDocument): Promise<{ status: "ok"; message: Message; duplicate?: true } | { status: "missing" | "member" }> {
   const db = await openStateDatabase(file);
   return immediate(db, () => {
     if (!db.query("SELECT 1 FROM rooms WHERE id=?").get(roomID)) return { status: "missing" };
@@ -67,9 +68,10 @@ export async function appendRoomMessage(file: string, roomID: string, sessionID:
       id: randomUUID(), roomId: roomID, senderId: member.kind === "direct" ? sessionID : member.name,
       senderSessionID: sessionID, text, createdAt: Math.max(Date.now(), (tail?.created_at ?? 0) + 1),
       ...(isQuestion ? { isQuestion: true } : {}),
+      ...(ui ? { ui } : {}),
     };
-    db.query("INSERT INTO messages(id,room_id,sender_id,sender_session_id,text,created_at,is_question,client_msg_id) VALUES(?,?,?,?,?,?,?,?)")
-      .run(message.id, roomID, message.senderId, sessionID, text, message.createdAt, isQuestion ? 1 : 0, clientMessageID ?? null);
+    db.query("INSERT INTO messages(id,room_id,sender_id,sender_session_id,text,created_at,is_question,client_msg_id,ui) VALUES(?,?,?,?,?,?,?,?,?)")
+      .run(message.id, roomID, message.senderId, sessionID, text, message.createdAt, isQuestion ? 1 : 0, clientMessageID ?? null, ui ? JSON.stringify(ui) : null);
     noteMessageInsert(db, roomID);
     return { status: "ok", message };
   });
@@ -87,16 +89,30 @@ export async function sendReply(file: string, roomID: string, targetID: string, 
       const existing = db.query("SELECT id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,answered_by FROM messages WHERE room_id=? AND client_msg_id=? AND sender_session_id=?").get(roomID, clientMessageID, sessionID);
       if (existing) return { status: "ok", message: rowMessage(existing as Record<string, string | number | null>), duplicate: true };
     }
-    const target = db.query("SELECT is_question,answered_by,recalled_at FROM messages WHERE room_id=? AND id=?").get(roomID, targetID) as { is_question: number; answered_by: string | null; recalled_at: number | null } | null;
+    const target = db.query("SELECT is_question,answered_by,recalled_at,ui FROM messages WHERE room_id=? AND id=?").get(roomID, targetID) as { is_question: number; answered_by: string | null; recalled_at: number | null; ui: string | null } | null;
     if (!target) return { status: "target" };
     if (target.recalled_at !== null) return { status: "recalled" };
     const tail = db.query("SELECT created_at FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 1").get(roomID) as { created_at: number } | null;
     const message: Message = { id: randomUUID(), roomId: roomID, senderId: member.kind === "direct" ? sessionID : member.name, senderSessionID: sessionID, text, createdAt: Math.max(Date.now(), (tail?.created_at ?? 0) + 1), answerToMessageID: targetID };
     db.query("INSERT INTO messages(id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,client_msg_id) VALUES(?,?,?,?,?,?,0,?,?)").run(message.id, roomID, message.senderId, sessionID, text, message.createdAt, targetID, clientMessageID ?? null);
     if (target.is_question && target.answered_by === null) markQuestionAnswered(db, roomID, targetID, message.id);
+    consumeUiAction(db, roomID, targetID, target.ui, text);
     noteMessageInsert(db, roomID);
     return { status: "ok", message };
   });
+}
+
+// A reply that came from a UI button spends that action, so reopening the room
+// cannot offer it again. The text form is the contract the web client renders.
+const UI_ACTION_REPLY = /^\[ui\] .*\(([A-Za-z0-9._-]{1,64})\)$/;
+function consumeUiAction(db: StateDatabase, roomID: string, messageID: string, ui: string | null, text: string): void {
+  const actionID = UI_ACTION_REPLY.exec(text)?.[1];
+  if (!ui || !actionID) return;
+  let parsed: UiDocument;
+  try { parsed = JSON.parse(ui) as UiDocument; } catch { return; }
+  const actions = (parsed.actions ?? []).filter((action) => action.id !== actionID);
+  if (actions.length === (parsed.actions ?? []).length) return;
+  db.query("UPDATE messages SET ui=? WHERE room_id=? AND id=?").run(JSON.stringify({ ...parsed, actions }), roomID, messageID);
 }
 
 // Soft recall keeps the row (and its original text) for member reveal while every
@@ -231,7 +247,7 @@ export async function readInboxPage(file: string, sessionID: string, roomFilter:
   return db.transaction(() => {
   const take = Math.min(200, Math.max(1, limit));
   const members = db.query("SELECT room_id,last_queued_ts,membership_id FROM registry WHERE session_id=? AND (? IS NULL OR room_id=?)").all(sessionID, roomFilter, roomFilter) as Array<{ room_id: string; last_queued_ts: number | null; membership_id: string | null }>;
-  const rows = db.query(`SELECT m.id,m.room_id,m.sender_id,m.sender_session_id,m.text,m.created_at,m.is_question,m.answer_to,m.answered_by,m.client_msg_id,r.name AS room_name,r.kind AS room_kind,q.text AS answer_question_text
+  const rows = db.query(`SELECT m.id,m.room_id,m.sender_id,m.sender_session_id,m.text,m.ui,m.created_at,m.is_question,m.answer_to,m.answered_by,m.client_msg_id,r.name AS room_name,r.kind AS room_kind,q.text AS answer_question_text
     FROM messages m JOIN registry g ON g.room_id=m.room_id JOIN rooms r ON r.id=m.room_id LEFT JOIN messages q ON q.room_id=m.room_id AND q.id=m.answer_to AND q.is_question=1 AND q.answered_by=m.id AND q.recalled_at IS NULL
     WHERE g.session_id=? AND (? IS NULL OR m.room_id=?) AND m.recalled_at IS NULL AND
     m.created_at > coalesce(?,CASE WHEN ? THEN max(coalesce(g.last_read_ts,0),coalesce(g.last_queued_ts,0)) ELSE coalesce(g.last_read_ts,0) END) AND
@@ -257,7 +273,7 @@ export async function readInboxPage(file: string, sessionID: string, roomFilter:
   }).deferred();
 }
 
-const HISTORY_COLUMNS = "seq,id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,answered_by,recalled_at,recalled_by";
+const HISTORY_COLUMNS = "seq,id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,answered_by,recalled_at,recalled_by,ui";
 
 function historyRowMessage(row: Record<string, string | number | null>): HistoryMessage {
   const message = rowMessage(row);
@@ -295,7 +311,34 @@ export async function readMessage(file: string, roomID: string, messageID: strin
   return row ? historyRowMessage(row) : undefined;
 }
 
+function parseUi(raw: string): UiDocument | undefined {
+  try { const parsed = JSON.parse(raw); return parsed && typeof parsed === "object" ? parsed as UiDocument : undefined; }
+  catch { return undefined; }
+}
+
 function rowMessage(row: Record<string, string | number | null>): Message {
   return { id: String(row.id), roomId: String(row.room_id), senderId: String(row.sender_id), text: String(row.text),
+    ...(row.ui ? { ui: parseUi(String(row.ui)) } : {}),
     createdAt: Number(row.created_at), ...(row.sender_session_id !== null ? { senderSessionID: String(row.sender_session_id) } : {}), ...(row.is_question ? { isQuestion: true } : {}), ...(row.answer_to ? { answerToMessageID: String(row.answer_to) } : {}), ...(row.answered_by ? { answeredByMessageID: String(row.answered_by) } : {}) };
+}
+
+export type UpdateMessageResult = { status: "ok" } | { status: "missing" | "not_sender" | "not_member" | "recalled" | "too_long" };
+
+// Streaming rewrites one message in place. Only its own sender may append,
+// and a recalled message stays frozen.
+export async function updateMessageText(file: string, roomID: string, messageID: string, sessionID: string, text: string): Promise<UpdateMessageResult> {
+  if (!text || text.length > 5000) return { status: "too_long" };
+  const db = await openStateDatabase(file);
+  return immediate(db, () => {
+    const message = db.query("SELECT sender_session_id,recalled_at FROM messages WHERE room_id=? AND id=?")
+      .get(roomID, messageID) as { sender_session_id: string | null; recalled_at: number | null } | null;
+    if (!message) return { status: "missing" };
+    if (message.sender_session_id !== sessionID) return { status: "not_sender" };
+    if (message.recalled_at !== null) return { status: "recalled" };
+    // A member who left cannot keep rewriting a stream it started.
+    const membership = db.query("SELECT 1 AS ok FROM registry WHERE room_id=? AND session_id=?").get(roomID, sessionID);
+    if (!membership) return { status: "not_member" };
+    db.query("UPDATE messages SET text=? WHERE room_id=? AND id=?").run(text, roomID, messageID);
+    return { status: "ok" };
+  });
 }

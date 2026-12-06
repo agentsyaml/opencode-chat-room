@@ -204,6 +204,6 @@ if (values.token !== undefined) {
   process.env.CHAT_ROOM_SERVER_TOKEN = values.token;
 }
 
-const { default: server } = await import("./server/chat-server.ts");
+const { default: server } = await import("./src/server/chat-server.ts");
 const { startServer } = await import("./src/platform/http-server.ts");
 await startServer(server);

@@ -24,7 +24,7 @@ const env = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CHAT_ROOM_STATE_DIR",
 const previous = Object.fromEntries(env.map((key) => [key, process.env[key]]));
 const root = process.env.CHAT_ROOM_STATE_DIR!;
 const token = process.env.CHAT_ROOM_SERVER_TOKEN!;
-const server = (await import("../../server/chat-server")).default;
+const server = (await import("../../src/server/chat-server")).default;
 const store = await import("../state/store.ts");
 afterAll(() => { for (const key of env) previous[key] === undefined ? delete process.env[key] : process.env[key] = previous[key]; });
 

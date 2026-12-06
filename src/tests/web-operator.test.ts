@@ -6,9 +6,9 @@ import path from "node:path";
 
 const browserModule = process.env.CHAT_UI_BROWSER_MODULE;
 const root = path.resolve(import.meta.dir, "../..");
-const htmlPath = path.join(root, "server/system.html");
-const cssPath = path.join(root, "server/operator.css");
-const jsPath = path.join(root, "server/assets/chat/operator.js");
+const htmlPath = path.join(root, "src/server/system.html");
+const cssPath = path.join(root, "src/server/operator.css");
+const jsPath = path.join(root, "src/server/assets/chat/operator.js");
 const token = "operator-test-token_0123456789abcdefghijklmnopqrstuvwxyzABCD";
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
@@ -76,7 +76,7 @@ function harness() {
       if (url.pathname === "/system/operator.css") return asset(cssPath, "text/css");
       if (url.pathname === "/system/operator.js") return asset(jsPath, "text/javascript");
       const operatorModule = url.pathname.match(/^\/system\/(operator-[a-z0-9-]+\.js)$/);
-      if (operatorModule) return asset(path.join(root, "server/assets/chat", operatorModule[1]!), "text/javascript");
+      if (operatorModule) return asset(path.join(root, "src/server/assets/chat", operatorModule[1]!), "text/javascript");
       if (!url.pathname.startsWith("/system/rooms")) return new Response("Not found", { status: 404 });
       if (state.noOptIn) return json({ error: "not found" }, 404);
       const authorization = request.headers.get("authorization");

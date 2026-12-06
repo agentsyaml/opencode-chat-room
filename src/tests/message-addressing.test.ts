@@ -42,7 +42,7 @@ if (!childMode) {
   }, 60_000);
 } else {
   const token = "addressing-test-token";
-  const { default: server } = await import("../../server/chat-server");
+  const { default: server } = await import("../../src/server/chat-server");
   const store = await import("../state/store.ts");
 
   type Sent = { id: string; seq: number; text: string; createdAt: number; senderId: string; answerToMessageID?: string; isQuestion?: boolean };
@@ -96,7 +96,7 @@ if (!childMode) {
   // process proves the persisted seq cursor survives without in-memory state.
   async function catchUpAfterRestart(roomID: string, sessionID: string, cursor: number): Promise<CatchUp> {
     const scriptPath = path.join(process.env.CHAT_ROOM_STATE_DIR!, `resume-${randomUUID()}.ts`);
-    const serverPath = path.resolve(import.meta.dir, "../../server/chat-server.ts");
+    const serverPath = path.resolve(import.meta.dir, "../../src/server/chat-server.ts");
     await Bun.write(scriptPath, `const { default: server } = await import(${JSON.stringify(serverPath)});
 const response = await server.fetch(new Request(${JSON.stringify(`http://local/rooms/${roomID}/catch-up?sessionID=${sessionID}&afterSeq=${cursor}&limit=10`)}, { headers: { Authorization: "Bearer ${token}" } }));
 console.log(JSON.stringify(await response.json()));

@@ -9,7 +9,7 @@ process.env.HOME = path.join(dir, "home");
 process.env.XDG_STATE_HOME = path.join(dir, "state");
 process.env.XDG_CONFIG_HOME = path.join(dir, "config");
 process.env.CHAT_ROOM_STATE_DIR = dir;
-const { roomListRoutes } = await import("../../server/routes/rooms.ts");
+const { roomListRoutes } = await import("../../src/server/routes/rooms.ts");
 const store = await import("../state/store.ts");
 const { closeStateDatabases, openStateDatabase } = await import("../state/sqlite-state.ts");
 

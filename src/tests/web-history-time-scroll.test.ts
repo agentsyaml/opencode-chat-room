@@ -15,7 +15,7 @@ test.skipIf(!browserModule)("history timestamps keep the date and live messages 
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-history-time-scroll-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], {
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], {
     cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore",
   });
   let browser: any, ownerContext: any, context: any;

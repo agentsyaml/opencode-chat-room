@@ -16,7 +16,7 @@ const bearer = "ui-test-token";
 test.skipIf(!browserModule)("owner edits room name and description from the options menu; non-owner cannot", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-web-room-edit-")), port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any;
   try {
     await waitForServer(origin); browser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_UI_BROWSER_EXECUTABLE });
@@ -75,7 +75,7 @@ test.skipIf(!browserModule)("owner edits room name and description from the opti
 test.skipIf(!browserModule)("owner designates an administrator agent; access is scoped and revocable; deletion cascades", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-web-admin-live-")), port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any, roomId = "", sessionID = "";
   const request = (url: string, method: string, body?: unknown) => fetch(`${origin}${url}`, { method, headers: { Authorization: `Bearer ${bearer}`, ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const overview = (agentSession: string, ownerID: string) => fetch(`${origin}/admin/rooms/${roomId}/overview`, { headers: { Authorization: `Bearer ${bearer}`, "x-chat-agent-session": agentSession, "x-chat-agent-owner": ownerID } });
@@ -146,7 +146,7 @@ test.skipIf(!browserModule)("owner designates an administrator agent; access is 
 
 test.skipIf(!browserModule)("user navigation supersedes room restoration", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href), stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-web-room-intent-")), port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any, releaseMembers = () => {}, releaseCreate = () => {}, releaseActiveMembers = () => {}, releaseJoin = () => {};
   try {
     await waitForServer(origin); browser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_UI_BROWSER_EXECUTABLE });
@@ -213,7 +213,7 @@ test.skipIf(!browserModule)("user navigation supersedes room restoration", async
 
 test.skipIf(!browserModule)("automatic room-list retries reuse a slow in-flight request", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href), stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-web-room-retry-")), port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any, releaseRequest = () => {}, heldCount = 0;
   try {
     await waitForServer(origin); browser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_UI_BROWSER_EXECUTABLE });

@@ -8,7 +8,7 @@ const directory = mkdtempSync(path.join(os.tmpdir(), "message-deliveries-"));
 const previousDirectory = process.env.CHAT_ROOM_STATE_DIR;
 process.env.CHAT_ROOM_STATE_DIR = directory;
 const store = await import("../state/store.ts");
-const { memberRoutes } = await import("../../server/member-routes.ts");
+const { memberRoutes } = await import("../../src/server/member-routes.ts");
 
 const OWNER = "123e4567-e89b-42d3-a456-426614174000";
 const OTHER_OWNER = "123e4567-e89b-42d3-a456-426614174001";

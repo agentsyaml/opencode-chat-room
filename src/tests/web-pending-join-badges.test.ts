@@ -15,7 +15,7 @@ test.skipIf(!browserModule)("admins see a pending join request marker on the roo
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-pending-badges-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], {
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], {
     cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore",
   });
   let browser: any, releaseCatalog: (() => void) | undefined;

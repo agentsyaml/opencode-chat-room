@@ -65,7 +65,7 @@ async function makeSanitizerBundle(dir: string) {
 }
 
 function serve(fixtures: string) {
-  const assets = path.join(root, "server/assets");
+  const assets = path.join(root, "src/server/assets");
   const requests: string[] = [];
   const server = Bun.serve({
     port: 0,
@@ -116,12 +116,12 @@ test("Office sanitizers fail closed without DOMPurify", () => {
 
 test("Office bundles are self-hosted and their notices are packed", async () => {
   for (const kind of ["docx", "xlsx", "pptx"]) {
-    const file = path.join(root, "server/assets/office", `${kind}.bundle.js`);
+    const file = path.join(root, "src/server/assets/office", `${kind}.bundle.js`);
     expect(statSync(file).size).toBeGreaterThan(10_000);
     expect(statSync(file).size).toBeLessThan(4 * 1024 * 1024);
     expect(await readFile(file, "utf8")).not.toContain("sourceMappingURL");
   }
-  const notice = await readFile(path.join(root, "server/assets/office/THIRD-PARTY-NOTICES.txt"), "utf8");
+  const notice = await readFile(path.join(root, "src/server/assets/office/THIRD-PARTY-NOTICES.txt"), "utf8");
   for (const name of ["docx-preview", "xlsx", "pptx-preview", "echarts"]) expect(notice).toContain(name);
 });
 

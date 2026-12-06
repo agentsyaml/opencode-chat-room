@@ -41,7 +41,7 @@ const AGENT = [
   '    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\\n");',
   '  });',
   '  try {',
-  '    lines.push(await request("server/discover", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } }));',
+  '    lines.push(await request("src/server/discover", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } }));',
   '    lines.push(await request("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fake", version: "1" } }));',
   '    lines.push(await request("tools/list", {}));',
   '    lines.push(await request("tools/call", { name: "room_list", arguments: { action: "list" } }));',

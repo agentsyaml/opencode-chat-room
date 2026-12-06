@@ -41,6 +41,16 @@ export interface InboundRoute {
   to: { room: string };
 }
 
+/**
+ * An opt-in automatic relay: one inbound external source, forwarded straight to
+ * explicit target chats. Manual forwarding stays the default; entries here are
+ * the only way an inbound event can reach another platform.
+ */
+export interface AutoForwardConfig {
+  from: RuleTarget;
+  to: RuleTarget[];
+}
+
 export interface ChannelConfig {
   stateFile: string;
   accounts: AccountConfig[];
@@ -49,6 +59,8 @@ export interface ChannelConfig {
   inbound: InboundRoute[];
   /** Optional room that receives inbound events with no matching route. */
   inboundFallback?: string;
+  /** Explicit source → target automatic relays; absent means manual only. */
+  autoForward: AutoForwardConfig[];
 }
 
 type RecordValue = Record<string, unknown>;
@@ -237,6 +249,19 @@ export function parseConfig(value: unknown): ChannelConfig {
     : arrayValueAllowEmpty(raw.inbound, "inbound").map((item, index) =>
       parseInbound(item, `inbound[${index}]`),
     );
+  const autoForward = raw.autoForward === undefined
+    ? []
+    : arrayValueAllowEmpty(raw.autoForward, "autoForward").map((item, index) => {
+      const entry = record(item, `autoForward[${index}]`);
+      const from = parseTarget(entry.from, `autoForward[${index}].from`);
+      const to = arrayValueAllowEmpty(entry.to, `autoForward[${index}].to`).map((target, targetIndex) =>
+        parseTarget(target, `autoForward[${index}].to[${targetIndex}]`));
+      if (to.length === 0) throw new ConfigError(`config: autoForward[${index}].to must not be empty`);
+      if (to.some((target) => target.room === "*")) {
+        throw new ConfigError(`config: autoForward[${index}].to must name one chat, not "*"`);
+      }
+      return { from, to };
+    });
 
   const accountIds = new Set<string>();
   for (const account of accounts) {
@@ -252,7 +277,14 @@ export function parseConfig(value: unknown): ChannelConfig {
   const inboundFallback = raw.inboundFallback === undefined
     ? undefined
     : stringValue(raw.inboundFallback, "inboundFallback");
-  return { stateFile, accounts, rules, inbound, ...(inboundFallback ? { inboundFallback } : {}) };
+  return {
+    stateFile,
+    accounts,
+    rules,
+    inbound,
+    autoForward,
+    ...(inboundFallback ? { inboundFallback } : {}),
+  };
 }
 
 /** Load a config file. YAML parsing also accepts JSON documents. */

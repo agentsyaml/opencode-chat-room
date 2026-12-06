@@ -13,11 +13,10 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY cli.ts plugin.ts index.ts ./
 COPY scripts/build-web.ts ./scripts/
-COPY server ./server
 COPY src ./src
 COPY packages/chat-room-channeld ./packages/chat-room-channeld
 RUN bun run build:web && bun run build:cli && bun run build:channeld-mock \
-    && rm -rf server/chat-src && rm -f server/sw.ts
+    && rm -rf src/server/chat-src && rm -f src/server/sw.ts
 
 FROM base
 
@@ -37,7 +36,7 @@ COPY --from=build /app/packages/chat-room-channeld/src/pg/worker.mjs ./packages/
 COPY --from=build /app/packages/chat-room-channeld/src/pg/sql.mjs ./packages/chat-room-channeld/src/pg/sql.mjs
 COPY package.json ./
 COPY LICENSE ./
-COPY --from=build /app/server ./server
+COPY --from=build /app/src/server ./src/server
 
 RUN mkdir -p /data && chown -R 10001:10001 /app /data
 USER 10001:10001

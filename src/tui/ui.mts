@@ -41,9 +41,23 @@ const printable = (key: KeyEvent): boolean => {
   return code >= 0x20 && code !== 0x7f;
 };
 
-export interface Tui extends View {}
+// Newest UI card with an action at that position; the reply text matches the
+// web client so the server's one-shot consume works the same way.
+function uiActionReply(messages: readonly unknown[], position: number): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index] as { ui?: unknown } | undefined;
+    const doc = message?.ui as { actions?: unknown } | undefined;
+    if (!doc || !Array.isArray(doc.actions)) continue;
+    const action = doc.actions[position - 1] as { id?: unknown; label?: unknown } | undefined;
+    if (action && typeof action.id === "string" && typeof action.label === "string") {
+      return `[ui] ${action.label} (${action.id})`;
+    }
+    return undefined;
+  }
+  return undefined;
+}
 
-export class Tui {
+export interface Tui extends View {}export class Tui {
   declare renderer: CliRenderer;
   declare app: ChatApp;
   declare themeState: ReturnType<typeof createTheme>;
@@ -194,6 +208,17 @@ export class Tui {
       key.preventDefault();
       this.app.quit();
       return;
+    }
+    // Alt+1..9 spends an action on the newest UI card by sending the same reply
+    // the web client sends, so one card never needs two interaction paths.
+    if ((key.meta || key.option) && /^[1-9]$/.test(key.name)) {
+      const reply = uiActionReply(state.messages, Number(key.name));
+      if (reply) {
+        key.preventDefault();
+        this.app.setDraft(reply);
+        void this.app.send();
+        return;
+      }
     }
     if (palette) {
       this.handlePaletteKey(key);

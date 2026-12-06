@@ -4,7 +4,7 @@
 
 Open the repository root as your workspace and run `bun install`. The root
 `tsconfig.json` is the project for both the editor and `bun run typecheck`.
-Open `server/chat-src` for web client changes; `server/assets/chat` is generated.
+Open `src/server/chat-src` for web client changes; `src/server/assets/chat` is generated.
 
 To use the same TypeScript 7 engine in VS Code, install
 [TypeScript Native Preview](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview)

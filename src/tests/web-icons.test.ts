@@ -16,18 +16,18 @@ test.skipIf(!browserModule)("Fluent icons render consistently across the web UI"
   const screenshotDir = process.env.CHAT_UI_SCREENSHOT_DIR || stateDir;
   await mkdir(screenshotDir, { recursive: true });
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any;
   try {
     await waitForServer(origin);
 
     // Source audit: the only SVG markup lives in the sprite and its JavaScript helper.
-    const html = await readFile(path.join(process.cwd(), "server/chat.html"), "utf8");
+    const html = await readFile(path.join(process.cwd(), "src/server/chat.html"), "utf8");
     const tags = html.match(/<svg\b[^>]*>/g) ?? [];
     expect(tags.length).toBeGreaterThan(30);
     expect(tags.every((tag) => tag.includes('class="fluent-icon'))).toBe(true);
     for (const shape of ["<path", "<circle", "<rect", "<polyline", "<polygon"]) expect(html.includes(shape)).toBe(false);
-    const chatDir = path.join(process.cwd(), "server/assets/chat");
+    const chatDir = path.join(process.cwd(), "src/server/assets/chat");
     for (const file of (await readdir(chatDir)).filter((name) => name.endsWith(".js") && name !== "icons.js")) {
       const source = await readFile(path.join(chatDir, file), "utf8");
       expect(source.includes("<svg")).toBe(false);

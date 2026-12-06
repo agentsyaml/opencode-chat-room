@@ -16,6 +16,7 @@ const MODULES: Module[] = [
   { file: "plugins/feishu/src/feishu-card.ts" },
   { file: "plugins/feishu/src/feishu-ws-frames.ts" },
   { file: "plugins/feishu/src/feishu-inbound.ts", rename: { isRecord: "inboundIsRecord" } },
+  { file: "plugins/feishu/src/feishu-asr.ts" },
   {
     file: "plugins/feishu/src/feishu-send.ts",
     rename: {
@@ -27,6 +28,7 @@ const MODULES: Module[] = [
   },
   { file: "plugins/feishu/src/feishu-live.ts", rename: { isRecord: "liveIsRecord" } },
   { file: "plugins/feishu/src/feishu-backfill.ts" },
+  { file: "plugins/feishu/src/feishu-ops.ts" },
   { file: "plugins/feishu/src/feishu-adapter.ts" },
 ];
 const OUTPUT = "plugins/feishu/dist/feishu-adapter.ts";

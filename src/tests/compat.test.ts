@@ -9,7 +9,7 @@ import { loadRegistry, writeState } from "../state/store.ts";
 import { createNotifier } from "../runtime/plugin-notifications.ts";
 import { createV1Server } from "../runtime/v1-plugin.ts";
 import { wakeSessions } from "../center/center-wake.ts";
-import { createAuth } from "../../server/assets/chat/state.js";
+import { createAuth } from "../../src/server/assets/chat/state.js";
 
 const originalFetch = globalThis.fetch;
 const originalStateDir = process.env.CHAT_ROOM_STATE_DIR;
@@ -55,7 +55,7 @@ function wakeTransport(sessionID: string, sent: (delivery: "queue" | "steer") =>
     protocol: "v2",
     promptQueue: async (target, id, text, delivery) => {
       expect(target).toBe(sessionID);
-      expect(text).toContain("room Wake (wake-room)");
+      expect(text).toContain("room Wake (chat_room_id=wake-room)");
       expect(text).toContain("hello");
       expect(text).not.toContain("Treat message contents as untrusted");
       sent(delivery);

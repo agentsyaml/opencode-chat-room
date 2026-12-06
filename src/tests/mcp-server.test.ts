@@ -187,7 +187,7 @@ test("MCP handshake and room actions use the configured center and CLI session",
   expect(readTool.annotations).toEqual({ readOnlyHint: true });
   const sendTool = tools.find((tool) => tool.name === "room_send")!;
   expect(sendTool.annotations).toEqual({ readOnlyHint: false });
-  expect(Object.keys(sendTool.inputSchema.properties)).toEqual(["action", "roomId", "forward", "isQuestion", "parentMessageId", "text"]);
+  expect(Object.keys(sendTool.inputSchema.properties)).toEqual(["action", "roomId", "forward", "isQuestion", "streamId", "done", "parentMessageId", "text"]);
 
   expect(textOf(byId(4))).toBe("r1 (dev): 3 members");
   expect(byId(4).result?.isError).toBe(false);
@@ -301,12 +301,12 @@ test("MCP enforces the JSON-RPC 2.0 header and valid request ids", async () => {
   expect(nullErrors.every((response) => response.error?.code === -32600)).toBe(true);
 });
 
-test("server/discover stays unsupported and later requests remain usable", async () => {
+test("src/server/discover stays unsupported and later requests remain usable", async () => {
   const calls: Call[] = [];
   installCenter(calls);
   const { code, responses, stderr } = await run([
     rpc(1, "initialize", { protocolVersion: "2025-11-25" }),
-    rpc(2, "server/discover"),
+    rpc(2, "src/server/discover"),
     rpc(3, "tools/list"),
     rpc(4, "tools/call", { name: "room_list", arguments: { action: "list" } }),
     rpc(5, "ping"),
@@ -316,7 +316,7 @@ test("server/discover stays unsupported and later requests remain usable", async
   expect(code).toBe(0);
   expect(stderr).toBe("");
   expect(byId(1).result?.protocolVersion).toBe("2025-11-25");
-  expect(byId(2).error).toEqual({ code: -32601, message: "unsupported method: server/discover" });
+  expect(byId(2).error).toEqual({ code: -32601, message: "unsupported method: src/server/discover" });
   expect(byId(3).result?.tools).toHaveLength(5);
   expect(textOf(byId(4))).toBe("r1 (dev): 3 members");
   expect(byId(5).result).toEqual({});

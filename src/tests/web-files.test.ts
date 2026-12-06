@@ -10,7 +10,7 @@ import path from "node:path";
 
 const browserModule = process.env.CHAT_UI_BROWSER_MODULE;
 const token = "chat-files-token";
-const PNG = await readFile(path.join(process.cwd(), "server/assets/icons/icon-192.png"));
+const PNG = await readFile(path.join(process.cwd(), "src/server/assets/icons/icon-192.png"));
 
 test.skipIf(!browserModule)("the room file browser filters, previews, downloads, and deletes by permission", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
@@ -18,7 +18,7 @@ test.skipIf(!browserModule)("the room file browser filters, previews, downloads,
   const screenshotDir = process.env.CHAT_UI_SCREENSHOT_DIR || stateDir;
   await import("node:fs/promises").then(({ mkdir }) => mkdir(screenshotDir, { recursive: true }));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any, agentContext: any;
   const pageErrors: string[] = [], nativeDialogs: string[] = [];
   try {

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
-import { chatVersionLabel, pageRoutes } from "../../server/routes/pages.ts";
+import { chatVersionLabel, pageRoutes } from "../../src/server/routes/pages.ts";
 
 // The page version is cached per process, so the render test runs in its own
 // process where the snapshot package below is the only version it sees.
@@ -40,7 +40,7 @@ if (!childMode) {
     try {
       const here = path.join(root, "server");
       await mkdir(here, { recursive: true });
-      const source = path.join(import.meta.dir, "../../server");
+      const source = path.join(import.meta.dir, "../../src/server");
       await Bun.write(path.join(here, "chat.html"), Bun.file(path.join(source, "chat.html")));
       await Bun.write(path.join(here, "sw.js"), Bun.file(path.join(source, "sw.js")));
       await writeFile(path.join(root, "package.json"), JSON.stringify({ version: full.slice(1) }));

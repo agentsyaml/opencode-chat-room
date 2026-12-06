@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import os from "node:os";
 import path from "node:path";
-import { app, createAuth } from "../../server/assets/chat/state.js";
+import { app, createAuth } from "../../src/server/assets/chat/state.js";
 
 function storage(seed: Record<string, string> = {}) {
   const values = new Map(Object.entries(seed));
@@ -109,7 +109,7 @@ test.skipIf(!browserModule)("persistent browser restores rooms and tabs drain in
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-web-identity-"));
   const userDataDir = path.join(stateDir, "browser-profile"), port = await unusedPort();
   const origin = `http://127.0.0.1:${port}`, token = "identity-test-token";
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port, token), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port, token), stdio: "ignore" });
   let context: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined;
   try {
     await waitForServer(origin);

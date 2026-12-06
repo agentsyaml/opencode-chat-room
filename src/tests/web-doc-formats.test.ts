@@ -12,7 +12,7 @@ const token = "chat-doc-formats-token";
 const tooLargeLabel = "This file is too large to preview (over 2 MB). Download it instead.";
 
 test("office formats classify by MIME type and extension", async () => {
-  const { docPreviewFormat, isDocPreviewResource, OFFICE_PREVIEW_LIMIT } = await import("../../server/assets/chat/resource-format.js");
+  const { docPreviewFormat, isDocPreviewResource, OFFICE_PREVIEW_LIMIT } = await import("../../src/server/assets/chat/resource-format.js");
   const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   const xlsxMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   const pptxMime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -36,7 +36,7 @@ test.skipIf(!browserModule)("plain text, code, and PDF resources preview in the 
   const artifacts = process.env.CHAT_UI_SCREENSHOT_DIR || dir;
   await mkdir(artifacts, { recursive: true });
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
   let browser: any, roomID = "", sessionID = "";
   const pageErrors: string[] = [];
   try {

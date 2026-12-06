@@ -14,7 +14,7 @@ test.skipIf(!browserModule)("reminder edits reject bad zones, keep drafts, and n
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const directory = await mkdtemp(path.join(os.tmpdir(), "chat-reminder-edit-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(directory, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(directory, port), stdio: "ignore" });
   let browser: any;
   const seeded: any = { id: "r1", text: "Seeded reminder", schedule: { type: "once", at: "2027-12-20T00:20:00.000Z", timezone: "Asia/Tokyo" }, paused: false, nextRunAt: "2027-12-20T00:20:00.000Z" };
   let list = [seeded];

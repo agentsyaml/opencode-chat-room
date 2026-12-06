@@ -1,12 +1,16 @@
 // Shared state facade for the standalone SQLite database.
 // (rooms + registry), identity, and formatting. Used by plugin.ts (standalone
-// mode) and server/chat-server.ts (central mode).
+// mode) and src/server/chat-server.ts (central mode).
 import { Buffer } from "node:buffer";
 import path from "node:path";
 import os from "node:os";
 import RoomService, { type Message, type Room } from "../rooms/room-service.ts";
-import { acknowledgeQueued as sqliteAcknowledgeQueued, acknowledgeRead as sqliteAcknowledgeRead, answerQuestion as sqliteAnswerQuestion, appendRoomMessage as sqliteAppendRoomMessage, sendReply as sqliteSendReply, readHistoryPage, readMessage as sqliteReadMessage, readOpenQuestionRefs as sqliteReadOpenQuestionRefs, MAX_OPEN_QUESTION_REFS, readInboxPage as sqliteInboxPage, readMessageReceipts, readQuestionExcerpt as sqliteQuestionExcerpt, readQuestions as sqliteReadQuestions, countOpenQuestions as sqliteCountOpenQuestions, readSqliteRoomSummaries, readSqliteState, readUnreadPage, recallMessage as sqliteRecallMessage, revealMessageContent as sqliteRevealMessageContent, isMessageRecalled, recalledMessageIDs as sqliteRecalledMessageIDs, writeMessageDeliveries, writeMessageReceipts, writePresenceState, writeSqliteState, type HistoryMessage, type JoinRequest, listJoinRequests as sqliteListJoinRequests, readJoinRequest as sqliteReadJoinRequest, type RecallMessageResult, type RevealMessageResult, type RoomSummary } from "./sqlite-state.ts";
+import { acknowledgeQueued as sqliteAcknowledgeQueued, acknowledgeRead as sqliteAcknowledgeRead, answerQuestion as sqliteAnswerQuestion, appendRoomMessage as sqliteAppendRoomMessage, sendReply as sqliteSendReply, readHistoryPage, readMessage as sqliteReadMessage, readOpenQuestionRefs as sqliteReadOpenQuestionRefs, MAX_OPEN_QUESTION_REFS, readInboxPage as sqliteInboxPage, readMessageReceipts, readQuestionExcerpt as sqliteQuestionExcerpt, readQuestions as sqliteReadQuestions, countOpenQuestions as sqliteCountOpenQuestions, readSqliteRoomSummaries, readSqliteState, readUnreadPage, recallMessage as sqliteRecallMessage, revealMessageContent as sqliteRevealMessageContent, isMessageRecalled, recalledMessageIDs as sqliteRecalledMessageIDs, updateMessageText as sqliteUpdateMessageText, writeMessageDeliveries, writeMessageReceipts, writePresenceState, writeSqliteState, type HistoryMessage, type JoinRequest, listJoinRequests as sqliteListJoinRequests, readJoinRequest as sqliteReadJoinRequest, type RecallMessageResult, type RevealMessageResult, type RoomSummary } from "./sqlite-state.ts";
 export type { JoinRequest, RecallMessageResult, RevealMessageResult } from "./sqlite-state.ts";
+export type { ChannelMember } from "./sqlite-channels.ts";
+
+import { readChannelAccountNames, readChannelAccounts, type ChannelMember } from "./sqlite-channels.ts";
+import type { UiDocument } from "../protocol/ui.ts";
 
 export function statePath(): string {
   // JSON path remains the migration source; SQLite lives beside it.
@@ -33,9 +37,14 @@ export async function readUnreadMessages(roomID: string, afterTs: number, limit 
 export async function readInboxMessages(sessionID: string, roomID: string | null, excludeSelf: boolean, limit = 100, afterTs?: number) {
   return sqliteInboxPage(databasePath(), sessionID, roomID, excludeSelf, limit, afterTs);
 }
+export async function readChannelMembers(roomID: string): Promise<ChannelMember[]> {
+  return readChannelAccounts(databasePath(), roomID);
+}
+
 export async function readHistory(roomID: string, beforeSeq?: number, limit = 100, exclude?: { sessionID: string; name: string }, afterSeq?: number): Promise<{ messages: HistoryMessage[]; nextBeforeSeq: number | null; hasMore: boolean; recallVersion: number }> {
   return readHistoryPage(databasePath(), roomID, beforeSeq, limit, exclude?.sessionID, exclude?.name, afterSeq);
 }
+export async function updateMessageText(roomID: string, messageID: string, sessionID: string, text: string) { return sqliteUpdateMessageText(databasePath(), roomID, messageID, sessionID, text); }
 export async function readMessage(roomID: string, messageID: string): Promise<HistoryMessage | undefined> {
   return sqliteReadMessage(databasePath(), roomID, messageID);
 }
@@ -48,7 +57,7 @@ export function acknowledgeRead(roomID: string, sessionID: string, ts: number) {
 export function acknowledgeQueued(roomID: string, sessionID: string, ts: number, membershipID?: string) { return sqliteAcknowledgeQueued(databasePath(), roomID, sessionID, ts, membershipID); }
 export async function answerQuestion(roomID: string, questionID: string, sessionID: string, text: string) { return sqliteAnswerQuestion(databasePath(), roomID, questionID, sessionID, text); }
 export async function sendReply(roomID: string, targetID: string, sessionID: string, text: string, clientMessageID?: string) { return sqliteSendReply(databasePath(), roomID, targetID, sessionID, text, clientMessageID); }
-export function appendRoomMessage(roomID: string, sessionID: string, text: string, isQuestion: boolean, clientMessageID?: string) { return sqliteAppendRoomMessage(databasePath(), roomID, sessionID, text, isQuestion, clientMessageID); }
+export function appendRoomMessage(roomID: string, sessionID: string, text: string, isQuestion: boolean, clientMessageID?: string, ui?: UiDocument) { return sqliteAppendRoomMessage(databasePath(), roomID, sessionID, text, isQuestion, clientMessageID, ui); }
 export async function readQuestionExcerpt(roomID: string, questionID: string, answerID: string) { return sqliteQuestionExcerpt(databasePath(), roomID, questionID, answerID); }
 export function readJoinRequest(roomID: string, sessionID: string): Promise<JoinRequest | undefined> { return sqliteReadJoinRequest(databasePath(), roomID, sessionID); }
 export function listJoinRequests(roomID: string, agentOnly = false): Promise<JoinRequest[]> { return sqliteListJoinRequests(databasePath(), roomID, agentOnly); }
@@ -119,6 +128,7 @@ export type RegistryEntry = {
   host?: string;
   receiverOwnerID?: string;
   membershipID?: string;
+  identityID?: string;
   workState?: WorkState;
   lastSeenAt?: number;
 };
@@ -139,7 +149,7 @@ export function formatServeWakePrompt(
   roomId: string,
   lines: ReadonlyArray<string>,
 ): string {
-  return `<notification>\nNew messages in room ${roomName} (${roomId}):\n${lines.join("\n")}\n</notification>`;
+  return `<notification>\nNew messages in room ${roomName} (chat_room_id=${roomId}):\n${lines.join("\n")}\n</notification>`;
 }
 
 // ponytail: oversize protection for push payloads — truncate long texts and

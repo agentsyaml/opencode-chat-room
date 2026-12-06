@@ -14,7 +14,7 @@ test.skipIf(!browserModule)("a short viewport stays inside the visible height", 
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-app-height-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], {
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], {
     cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore",
   });
   let browser: any;
@@ -61,7 +61,7 @@ test.skipIf(!browserModule)("pinch zoom does not resize the app", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-pinch-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], {
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], {
     cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore",
   });
   let browser: any;
@@ -106,7 +106,7 @@ test.skipIf(!browserModule)("pinch zoom keeps wheel panning responsive", async (
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-pinch-scroll-"));
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], {
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], {
     cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore",
   });
   let browser: any;

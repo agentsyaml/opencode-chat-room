@@ -27,7 +27,7 @@ process.env.XDG_STATE_HOME = path.join(dir, "state");
 process.env.XDG_CONFIG_HOME = path.join(dir, "config");
 process.env.CHAT_ROOM_SERVER_TOKEN = "admins-test-token";
 process.env.CHAT_ROOM_STATE_DIR = dir;
-const { default: server } = await import("../../server/chat-server");
+const { default: server } = await import("../../src/server/chat-server");
 
 const auth = { Authorization: "Bearer admins-test-token" };
 async function call(route: string, method = "GET", body?: unknown) {

@@ -21,7 +21,7 @@ import {
 import { flushReceiptCandidates, receiptDestination } from "./src/agent/agent-receipts.ts";
 import { centerAction, deleteAgentResource } from "./src/center/center-client.ts";
 import { createQueueTransport, type QueueTransport } from "./src/center/queue-transport.ts";
-import { checkCenterInbox } from "./src/center/center-inbox.ts";
+import { checkCenterInbox, RESTORE_CATCH_UP_MS } from "./src/center/center-inbox.ts";
 import { assertDeliveryLease } from "./src/center/session-delivery.ts";
 import { wakeSessions } from "./src/center/center-wake.ts";
 import { clearPendingAdmission } from "./src/center/queue.ts";
@@ -216,6 +216,15 @@ export async function pollKnownSessions(
       const key = restoreKey(sessionID, room.id, transport.receiverOwnerID);
       let scan = restoreScans.get(key) ?? { afterTs: cursor };
       if (scan.afterTs < cursor) scan = { ...scan, afterTs: cursor };
+      if (mentionOnly) {
+        const recent = await readUnreadMessages(room.id, cursor, 20, sessionID, entry.name);
+        if (recent.items.some((message) => message.createdAt >= Date.now() - RESTORE_CATCH_UP_MS)) {
+          await notifyTarget(sessionID, {
+            roomId: room.id, roomName: room.name, roomKind: room.kind ?? "group", messages: recent.items,
+          }, { ...transport, mentionOnlySessions: new Set([...transport.mentionOnlySessions ?? []].filter((id) => id !== sessionID)) });
+          continue;
+        }
+      }
       if (mentionOnly && (scan.untilTs === undefined || scan.untilTs <= cursor)) {
         scan.untilTs = undefined;
         const tail = await readUnreadMessages(room.id, cursor, 20, sessionID, entry.name, true);
@@ -273,7 +282,7 @@ function actionableError(error: unknown): string {
 }
 
 export const roomArgs = z.object({
-  action: z.enum(["create", "join", "join_status", "leave", "list", "send", "poll", "recall", "get_message", "catch_up", "members", "forward_targets", "forward", "upload_resource", "read_resource", "delete_resource", "announcement_list", "announcement_read", "announcement_write", "announcement_delete", "reminder_list", "reminder_create", "reminder_update", "reminder_delete", "task_list", "task_create", "task_update", "task_delete"]),
+  action: z.enum(["create", "join", "join_status", "leave", "list", "send", "stream", "poll", "recall", "get_message", "catch_up", "members", "forward_targets", "forward", "upload_resource", "read_resource", "delete_resource", "announcement_list", "announcement_read", "announcement_write", "announcement_delete", "reminder_list", "reminder_create", "reminder_update", "reminder_delete", "task_list", "task_create", "task_update", "task_delete"]),
   name: z.string().max(64).optional().describe("For join: your own participant display name, NOT the room name (required). For create: the new room name."),
   roomId: z.string().optional().describe("Room UUID, not the room name. Required for resource actions and every room-scoped action."),
   messageId: z.string().optional().describe("For recall, get_message and forward: the full message ID returned by send, poll, or catch_up."),
@@ -310,6 +319,8 @@ export const roomArgs = z.object({
   schedule: z.discriminatedUnion("type", [z.object({ type: z.literal("once"), at: z.string(), timezone: z.string().refine((value) => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "timezone must be an IANA timezone").optional() }), z.object({ type: z.literal("cron"), expression: z.string().regex(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/), timezone: z.string().refine((value) => { try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; } }, "timezone must be an IANA timezone").optional() })]).optional(),
   paused: z.boolean().optional(),
   joinPolicy: z.enum(["open", "approval"]).optional().describe("For create: \"approval\" holds new identities as pending until a human administrator approves them; central mode only."),
+  streamId: z.string().max(100).optional().describe("For stream: stable id reused on every call; the first call creates the message, later calls rewrite it."),
+  done: z.boolean().optional().describe("For stream: true on the final call; the message stops growing."),
   text: z.string().max(5000).optional().describe("Message text, at most 5000 characters; required for send."),
 }).superRefine((args, ctx) => {
   if (args.action === "join" && !args.name?.trim()) {
@@ -320,6 +331,9 @@ export const roomArgs = z.object({
   }
   if (args.action === "forward" && !args.target) {
     ctx.addIssue({ code: "custom", path: ["target"], message: "target is required for forward; run forward_targets first" });
+  }
+  if (args.action === "stream" && !args.streamId) {
+    ctx.addIssue({ code: "custom", path: ["streamId"], message: "streamId is required for stream; reuse it on every call" });
   }
 });
 type RoomArguments = z.infer<typeof roomArgs>;

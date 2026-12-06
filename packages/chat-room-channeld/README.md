@@ -139,6 +139,19 @@ transaction, so a transport retry cannot duplicate it. If the room write fails, 
 center rolls the channel event back and the adapter acknowledges failure, so Feishu
 retries. A room that stays missing keeps failing until it is created.
 
+Automatic relaying is opt-in and off by default. An `autoForward` entry names one
+external source and one or more concrete target chats; when that source is relayed
+into a room, the new room message is also delivered to each target. A target equal
+to the source is skipped, so an entry cannot echo back into the chat it came from.
+Removing the entry and reloading stops it; a restart re-reads the config. The same
+room message and target stay one deduplicated event, so a retry does not send twice.
+
+```yaml
+autoForward:
+  - from: { platform: feishu, account: feishu-main, room: oc_a }
+    to: [ { platform: feishu, account: feishu-main, room: oc_b } ]
+```
+
 ```yaml
 accounts:
   - id: feishu-main
@@ -194,7 +207,7 @@ The Feishu adapter is the generated typed single-file adapter
 `plugins/feishu/dist/feishu-adapter.ts`, produced by concatenating the typed
 source under `plugins/feishu/src` without a bundler so its TypeScript
 annotations stay in the file. It is attached to the GitHub Release instead of being shipped inside the root
-`@alexsun-top/opencode-chat-room` package and runs directly under Node 22.18+
+`@alexsun-top/chat-room` package and runs directly under Node 22.18+
 through native type stripping (erasable syntax only: no `enum`, `namespace`, or
 constructor parameter properties). Outbound it sends interactive
 cards and can reply natively to a Feishu message; inbound it can receive group

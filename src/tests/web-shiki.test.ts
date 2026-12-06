@@ -27,7 +27,7 @@ test.skipIf(!browserModule)("Shiki highlights message code blocks; previews use 
   const artifactDir = process.env.CHAT_UI_SCREENSHOT_DIR || stateDir;
   await mkdir(artifactDir, { recursive: true });
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], {
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], {
     cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore",
   });
   let browser: any, roomId = "", sessionID = "";

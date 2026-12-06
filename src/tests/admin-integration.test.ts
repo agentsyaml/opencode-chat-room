@@ -32,7 +32,7 @@ if (!process.env.CHAT_ROOM_ADMIN_INTEGRATION_CHILD) {
     const base = `http://127.0.0.1:${port}`, auth = { Authorization: `Bearer ${serverToken}` };
     let server: ReturnType<typeof Bun.spawn> | undefined;
     const start = async () => {
-      server = Bun.spawn([process.execPath, "run", "server/chat-server.ts"], { cwd: process.cwd(), env, stdout: "ignore", stderr: "pipe" });
+      server = Bun.spawn([process.execPath, "run", "src/server/chat-server.ts"], { cwd: process.cwd(), env, stdout: "ignore", stderr: "pipe" });
       for (let n = 0; n < 100; n++) { if (server.exitCode !== null) throw new Error("server exited during startup"); try { const r = await fetch(`${base}/rooms`, { headers: auth }); if (r.ok) return; } catch {} await Bun.sleep(25); }
       throw new Error("server did not start");
     };

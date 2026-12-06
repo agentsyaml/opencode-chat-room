@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { prepareFootnotes } from "../../server/assets/chat/markdown-footnotes.js";
+import { prepareFootnotes } from "../../src/server/assets/chat/markdown-footnotes.js";
 
 test("indented code blocks keep footnote literals", () => {
   const source = [

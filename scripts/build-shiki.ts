@@ -5,7 +5,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dir, "..");
-const output = path.join(root, "server/assets/shiki.bundle.js");
+const output = path.join(root, "src/server/assets/shiki.bundle.js");
 
 const result = await build({
   entrypoints: [path.join(import.meta.dir, "shiki-entry.ts")],

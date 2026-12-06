@@ -33,6 +33,6 @@ These rules apply to every agent in this repository, including after context com
 ## Edits
 
 - Keep changes small and focused; fix the root cause in shared code.
-- Every new server-generated system message needs a matching pattern in `server/assets/chat/system-messages.js` plus EN and ZH translations before commit.
+- Every new server-generated system message needs a matching pattern in `src/server/assets/chat/system-messages.js` plus EN and ZH translations before commit.
 - Keep code and comments in English; keep code files under 500 lines except pre-existing or generated files.
 - Do not change system configuration or install global packages without explicit permission.

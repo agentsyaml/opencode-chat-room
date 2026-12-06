@@ -103,6 +103,22 @@ test("send forwards parentMessageId and clientMessageID to /messages", async () 
   expect(calls[1]!.body).toEqual({ sessionID: "s1", text: "old", replyToMessageID: "m1" });
 });
 
+test("send reports target as a mistake instead of dropping the forward", async () => {
+  const room = {
+    id: "r1", name: "dev", ownerId: "Alice", createdAt: 1, kind: "group",
+    participants: [{ id: "Alice", name: "Alice" }],
+    messages: [{ id: "m9", roomId: "r1", senderId: "Alice", senderSessionID: "s1", text: "answer", createdAt: 10 }],
+  };
+  const calls = stubFetch(() => ({ body: room }));
+  const out = await centerAction(
+    opts,
+    { action: "send", roomId: "r1", text: "answer", target: { platform: "feishu", account: "main", room: "chat" } },
+    "s1",
+  );
+  expect(out).toContain("use forward (not target)");
+  expect(calls.map((call) => new URL(call.url).pathname)).toEqual(["/rooms/r1/messages"]);
+});
+
 test("send with forward queues the reply in the same call", async () => {
   const room = {
     id: "r1", name: "dev", ownerId: "Alice", createdAt: 1, kind: "group",

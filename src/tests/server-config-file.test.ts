@@ -22,7 +22,7 @@ test("the central server reads host, port, token, and state dir from chatroom.js
     },
   }));
   const child = Bun.spawn({
-    cmd: [process.execPath, "run", "server/chat-server.ts"],
+    cmd: [process.execPath, "run", "src/server/chat-server.ts"],
     cwd: path.resolve(import.meta.dir, "../.."),
     env: {
       PATH: process.env.PATH ?? "",

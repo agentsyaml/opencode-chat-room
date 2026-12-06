@@ -12,7 +12,7 @@ const browserModule = process.env.CHAT_UI_BROWSER_MODULE, token = "chat-replies-
 test.skipIf(!browserModule)("reply drafts, mentions, retries, and history quotes", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-replies-")), port = await unusedPort();
-  const origin = `http://127.0.0.1:${port}`, server = spawn(process.execPath, ["run", "server/chat-server.ts"], {
+  const origin = `http://127.0.0.1:${port}`, server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], {
     cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore",
   });
   let browser: any;
@@ -323,7 +323,7 @@ test.skipIf(!browserModule)("reply drafts, mentions, retries, and history quotes
 test.skipIf(!browserModule)("ESC-cancelled IME composition beside a mention chip keeps the picker closed and typing alive", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-ime-esc-")), port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any;
   try {
     await waitForServer(origin);
@@ -369,7 +369,7 @@ test.skipIf(!browserModule)("ESC-cancelled IME composition beside a mention chip
 test.skipIf(!browserModule)("copying a mention and pasting it rebuilds the chip", async () => {
   const { chromium } = await import(pathToFileURL(browserModule!).href);
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "chat-mention-copy-")), port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(stateDir, port), stdio: "ignore" });
   let browser: any;
   try {
     await waitForServer(origin);

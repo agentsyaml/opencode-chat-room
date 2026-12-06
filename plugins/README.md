@@ -115,6 +115,6 @@ between releases; the stable long-term path is compiling the adapter to a single
 `.js` file with a real TypeScript compiler. Adapter stdout must stay
 protocol-only, warnings and logs go to stderr, and adapter children suppress
 `ExperimentalWarning` while other warnings stay enabled. The root
-`@alexsun-top/opencode-chat-room` service ships no built-in adapter; the release attaches the standalone adapter files as assets;
+`@alexsun-top/chat-room` service ships no built-in adapter; the release attaches the standalone adapter files as assets;
 adapters are not published as separate npm packages. The core launches any adapter through
 the account's `adapter.command`.

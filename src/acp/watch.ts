@@ -322,8 +322,8 @@ function renderNotification(items: InboxItem[]): { text: string; omitted: boolea
   const { lines, visibleIndices } = formatNotificationLines(withMessageIds(items));
   const first = items[0]!;
   const context = first.roomKind === "direct"
-    ? `Direct conversation in room ${first.roomName} (${first.roomId})`
-    : `New messages in room ${first.roomName} (${first.roomId})`;
+    ? `Direct conversation in room ${first.roomName} (chat_room_id=${first.roomId})`
+    : `New messages in room ${first.roomName} (chat_room_id=${first.roomId})`;
   return {
     text: `<notification>\n${context}:\n${lines.join("\n")}\n</notification>`,
     omitted: visibleIndices.length !== items.length,

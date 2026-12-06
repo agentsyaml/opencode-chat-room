@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canRemoveMember } from "../../server/assets/chat/admin-badge.js";
+import { canRemoveMember } from "../../src/server/assets/chat/admin-badge.js";
 
 const app = (myName: string, extra: Record<string, unknown> = {}) => ({
   state: { myName, room: { kind: "group", ownerId: "Alice", adminIds: ["Bob"], adminSessionID: "agent-admin", ...extra } },

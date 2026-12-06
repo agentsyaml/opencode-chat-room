@@ -33,6 +33,8 @@ export interface FeishuConfig {
   inboundDm?: { chatId: string; openId: string };
   /** Enables restart backfill when set: per-chat create_time cursors live here. */
   cursorFile?: string;
+  /** Opt-in voice transcription; absent means audio stays a file. */
+  asr?: { ffmpeg: string; engine: string };
 }
 
 interface SendTarget {

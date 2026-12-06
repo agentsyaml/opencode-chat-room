@@ -56,6 +56,33 @@ describe("feishu ops", () => {
     expect(url.searchParams.get("page_size")).toBe("50");
   });
 
+  test("streams one card by sending once and patching the rest", async () => {
+    stub({ code: 0, data: { message_id: "om_stream" } });
+    const first = await run("message.stream", { chatId: "oc_1", streamId: "s-1", text: "hello" });
+    expect(first.ok).toBe(true);
+    expect(calls.length).toBe(1);
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.body).toContain('"receive_id":"oc_1"');
+    expect(calls[0]!.body).toContain('"msg_type":"interactive"');
+
+    const second = await run("message.stream", { chatId: "oc_1", streamId: "s-1", text: "hello world" });
+    expect(second.ok).toBe(true);
+    expect(calls[1]!.method).toBe("PATCH");
+    expect(calls[1]!.url).toContain("/im/v1/messages/om_stream");
+    expect(calls[1]!.body).toContain("hello world");
+
+    await run("message.stream", { chatId: "oc_1", streamId: "s-1", text: "hello world!", done: true });
+    expect(calls.length).toBe(3);
+    await run("message.stream", { chatId: "oc_1", streamId: "s-1", text: "again" });
+    expect(calls[3]!.method).toBe("POST");
+  });
+
+  test("stream without a chat id cannot start", async () => {
+    const result = await run("message.stream", { streamId: "s-2", text: "x" });
+    expect(result.ok).toBe(false);
+    expect(calls.length).toBe(0);
+  });
+
   test("members add posts an id list", async () => {
     stub({ code: 0, data: {} });
     await run("chat.members", { chatId: "oc_1", action: "add", ids: ["ou_a", "ou_b"] });

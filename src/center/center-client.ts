@@ -223,6 +223,8 @@ export async function centerAction(
     joinPolicy?: "open" | "approval";
     target?: unknown;
     forward?: unknown;
+  streamId?: string;
+  done?: boolean;
   },
   sessionID: string,
 ): Promise<string> {
@@ -402,6 +404,23 @@ export async function centerAction(
     case "forward_targets":
     case "forward":
       return runForwardAction(opts, args, sessionID);
+    case "stream": {
+      if (!args.roomId) return "error: roomId is required; use a room UUID from the room list, not the room name";
+      if (!args.streamId?.trim()) return "error: streamId is required; reuse the same id for every chunk";
+      if (!args.text?.trim()) return "error: text is required; pass the full text so far, not only the new chunk";
+      const written = await request(
+        opts,
+        `/rooms/${encodeURIComponent(args.roomId)}/streams`,
+        "POST",
+        {
+          sessionID,
+          streamId: args.streamId.trim(),
+          text: args.text.trim(),
+          ...(args.done ? { done: true } : {}),
+        },
+      ) as { messageId?: string; done?: boolean };
+      return `stream ${written?.done ? "completed" : "updated"}${written?.messageId ? ` message_id=${written.messageId}` : ""}`;
+    }
     case "send": {
       if (!args.roomId) {
         return "error: roomId is required; use a room UUID from the room list, not the room name";
@@ -429,6 +448,10 @@ export async function centerAction(
         .find((message) => message.senderSessionID === sessionID && message.text === args.text!.trim())?.id
         ?? parsed.messages.at(-1)?.id;
       const sent = `sent${sentID ? ` message_id=${sentID}` : ""} room_id=${parsed.id}`;
+      // target belongs to the forward action; passing it on send used to be ignored silently.
+      if (args.forward === undefined && args.target !== undefined) {
+        return `${sent}\nerror: use forward (not target) to queue this reply in the same call`;
+      }
       if (args.forward === undefined) return sent;
       if (!isForwardTarget(args.forward)) {
         return `${sent}\nerror: forward must be one exact target {platform, account, room} from forward_targets`;
@@ -473,7 +496,7 @@ export async function centerAction(
         return "no new messages";
       }
       const lines = items.map(
-        (it) => `[${timeOf(it.createdAt)}] ${it.senderId}: ${it.text} (id: ${it.id})`,
+        (it) => `[${timeOf(it.createdAt)}] ${it.senderId}: ${it.text} (chat_message_id=${it.id})`,
       );
       // ponytail: F7 — serialize the acknowledgment before returning so a
       // following action cannot race the read watermark update. A failure only

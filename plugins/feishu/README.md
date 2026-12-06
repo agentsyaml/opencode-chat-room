@@ -8,7 +8,7 @@ images and files, and optionally relays allowlisted group messages into a room.
 ## Run
 
 The adapter is a generated typed single-file TypeScript program shipped inside
-the root `@alexsun-top/opencode-chat-room` package; it is not published as its
+the root `@alexsun-top/chat-room` package; it is not published as its
 own npm package. Build it from the repository root:
 
 ```sh

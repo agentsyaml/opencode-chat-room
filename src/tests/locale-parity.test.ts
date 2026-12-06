@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { messages, SUPPORTED_LOCALES } from "../../server/assets/chat/state.js";
+import { messages, SUPPORTED_LOCALES } from "../../src/server/assets/chat/state.js";
 
 test("every supported locale has the English key set", () => {
   const dictionaries = messages as unknown as Record<string, Record<string, unknown>>;

@@ -4,20 +4,20 @@ import path from "node:path";
 
 test("the service worker precaches every shipped stylesheet and top-level asset", async () => {
   const root = process.cwd();
-  const worker = await readFile(path.join(root, "server/sw.js"), "utf8");
+  const worker = await readFile(path.join(root, "src/server/sw.js"), "utf8");
   const block = worker.match(/const STATIC = \[([\s\S]*?)\];/)?.[1] ?? "";
   const listed = new Set([...block.matchAll(/"([^"]+)"/g)].map((match) => match[1] ?? ""));
 
-  const css = (await readdir(path.join(root, "server/assets")))
+  const css = (await readdir(path.join(root, "src/server/assets")))
     .filter((name) => name.endsWith(".css"))
     .map((name) => `/assets/${name}`);
   expect(css.length).toBeGreaterThan(0);
   for (const file of css) expect(listed.has(file)).toBe(true);
 
   // A stale STATIC entry makes cache.addAll reject the whole install.
-  for (const file of listed) await access(path.join(root, "server", file));
+  for (const file of listed) await access(path.join(root, "src/server", file));
 
-  const html = await readFile(path.join(root, "server/chat.html"), "utf8");
+  const html = await readFile(path.join(root, "src/server/chat.html"), "utf8");
   const links = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((match) => match[1] ?? "");
   const linked = links
     .map((link) => link.replace(/[?#].*$/, ""))
@@ -34,7 +34,7 @@ test("the service worker precaches every shipped stylesheet and top-level asset"
 
 test("the service worker opens from cache without re-downloading the release", async () => {
   const root = process.cwd();
-  const worker = await readFile(path.join(root, "server/sw.ts"), "utf8");
+  const worker = await readFile(path.join(root, "src/server/sw.ts"), "utf8");
 
   // A page open must read this worker's own shell; the next worker precaches the next one.
   const shell = worker.match(/if \(url\.pathname === SHELL\) \{([\s\S]*?)\n  \}/)?.[1] ?? "";

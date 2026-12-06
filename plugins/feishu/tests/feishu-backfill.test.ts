@@ -66,12 +66,16 @@ test("a restart replays missed history once and stores the cursor", async () => 
     chats: ["oc_chat"],
     options: { accountId: "main", appId: "cli_test", chats: new Set(["oc_chat"]) },
     handle: async (payload: string) => {
+      const id = (JSON.parse(payload) as { event: { message: { message_id: string } } }).event.message.message_id;
+      if (seenIds.has(id)) return true;
+      seenIds.add(id);
       payloads.push(payload);
       return true;
     },
     log: () => undefined,
   };
 
+  const seenIds = new Set<string>();
   writeFileSync(file, JSON.stringify({ oc_chat: (base - 1) * 1000 }));
   await sweep(deps);
   expect(payloads).toHaveLength(1);
@@ -82,6 +86,48 @@ test("a restart replays missed history once and stores the cursor", async () => 
 
   await sweep(deps);
   expect(payloads).toHaveLength(1);
+});
+
+test("a failed write keeps the cursor before it for the next sweep", async () => {
+  const file = tempFile();
+  const base = Math.floor(Date.now() / 1000) - 60;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        code: 0,
+        data: { items: [historyItem("om_1", base), historyItem("om_2", base + 1)], has_more: false },
+      }),
+      { headers: { "content-type": "application/json" } },
+    )) as unknown as typeof fetch;
+  writeFileSync(file, JSON.stringify({ oc_chat: (base - 1) * 1000 }));
+  const seen: string[] = [];
+  let failFirst = true;
+  const deps = {
+    config: config(),
+    state: { accountId: "main", token: "t", tokenExpiresAt: Date.now() + 3_600_000 },
+    file,
+    chats: ["oc_chat"],
+    options: { accountId: "main", appId: "cli_test", chats: new Set(["oc_chat"]) },
+    handle: async (payload: string) => {
+      const id = (JSON.parse(payload) as { event: { message: { message_id: string } } }).event.message.message_id;
+      seen.push(id);
+      if (id === "om_1" && failFirst) {
+        failFirst = false;
+        return false;
+      }
+      return true;
+    },
+    log: () => undefined,
+  };
+  await sweep(deps);
+  expect(seen).toEqual(["om_1"]);
+  let cursors = JSON.parse(readFileSync(file, "utf8")) as Record<string, number>;
+  expect(cursors.oc_chat).toBe((base - 1) * 1000);
+
+  await sweep(deps);
+  expect(seen).toEqual(["om_1", "om_1", "om_2"]);
+  cursors = JSON.parse(readFileSync(file, "utf8")) as Record<string, number>;
+  expect(cursors.oc_chat).toBe((base + 1) * 1000);
 });
 
 test("a chat seen for the first time starts now instead of replaying history", async () => {

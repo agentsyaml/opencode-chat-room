@@ -57,7 +57,7 @@ export function createNotifier(deps: {
 
   function render(batch: NotifyBatch, name: string, roomKind: "group" | "direct", items: QueueItem[]) {
     const { lines, capped } = formatNotificationLines(items);
-    const context = roomKind === "direct" ? `Direct conversation with ${name} in room ${batch.roomName} (${batch.roomId})` : `New messages in room ${batch.roomName} (${batch.roomId})`;
+    const context = roomKind === "direct" ? `Direct conversation with ${name} in room ${batch.roomName} (chat_room_id=${batch.roomId})` : `New messages in room ${batch.roomName} (chat_room_id=${batch.roomId})`;
     return { prompt: `<notification>\n${context}:\n${lines.join("\n")}\n</notification>`, capped };
   }
 

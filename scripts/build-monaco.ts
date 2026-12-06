@@ -1,4 +1,4 @@
-// Builds the self-hosted Monaco editor and its workers under server/assets/monaco.
+// Builds the self-hosted Monaco editor and its workers under src/server/assets/monaco.
 // Run with: bun scripts/build-monaco.ts
 import { build } from "bun";
 import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dir, "..");
-const out = path.join(root, "server/assets/monaco");
+const out = path.join(root, "src/server/assets/monaco");
 const monaco = path.join(root, "node_modules/monaco-editor");
 
 async function compile(config: Parameters<typeof build>[0]) {
@@ -66,5 +66,5 @@ if (!quiet) {
   for (const row of rows) {
     console.log(`${row.file}: ${(row.raw / 1024).toFixed(1)} KiB raw, ${(row.gzip / 1024).toFixed(1)} KiB gzip`);
   }
-  console.log(`server/assets/monaco: ${(total / 1024 / 1024).toFixed(2)} MiB raw, ${(gzipped / 1024 / 1024).toFixed(2)} MiB gzip`);
+  console.log(`src/server/assets/monaco: ${(total / 1024 / 1024).toFixed(2)} MiB raw, ${(gzipped / 1024 / 1024).toFixed(2)} MiB gzip`);
 }

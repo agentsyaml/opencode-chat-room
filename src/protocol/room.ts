@@ -1,6 +1,8 @@
 // Room domain shapes shared by the service layer, center clients, and tests.
 // This module is type-only; the RoomService behavior stays in src/rooms.
 
+import type { UiDocument } from "./ui.ts";
+
 export type Participant = {
   id: string;
   name: string;
@@ -21,6 +23,8 @@ export type Message = {
   // read paths expose the message as a tombstone.
   recalledAt?: number;
   recalledBy?: string;
+  // Optional declarative UI; text stays the fallback every client can show.
+  ui?: UiDocument;
 };
 
 export type JoinPolicy = "open" | "approval";

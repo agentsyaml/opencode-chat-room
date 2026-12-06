@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.0 — 2026-12-06
+
+- Stream a reply inside a room: a stable `streamId` rewrites one message in place with the full text so far, `done` closes it, and recall rejects further appends.
+- Publish room streams to Channel targets that declare `message.stream`: one Feishu card is created and patched in place (at most one update every 1.5 s), and a later forward returns `streamed` instead of posting a second message.
+- Opt into Feishu card 2.0 streaming (`FEISHU_CARD_VERSION=2.0`, client 7.20+); the default stays card 1.0.
+- Feishu speech-to-text behind `FEISHU_ASR=1`: opus is converted to PCM with ffmpeg and transcribed through `speech_to_text`; failures keep the audio attachment and only log the reason.
+- Channel rejects an adapter operation the adapter did not declare, so `/channeld/op` can no longer call unimplemented features.
+- Record room leaves in the operator action log with the leaving member and session.
+- Backfill stops at the first failed write so a later success cannot skip a message; the next sweep retries from the failure.
+- Build the Feishu adapter bundle with its operations module, and make the bundled helper names unique so the build cannot rewrite unrelated code.
+- Channel accounts are stable entities and real room members: an account keeps one `chanacct_*` id across restarts, joins the room on its first inbound, reports as type `channel`, and is exposed through `GET /rooms/{roomId}/channels`.
+- ChatRoom publishes its own capability contract: `GET /capabilities` and `POST /capabilities/op` for room list, members, announcements, text, history, forward targets and forwarding, plus the room's channel accounts.
+- Explicit `autoForward` maps one inbound chat to concrete targets, skips the origin chat, dedupes per room message and target, and leaves manual forwarding the default.
+- A2UI v1 codec plus rendering: a canonical UI document with a required text fallback converts to and from an A2UI surface, is stored on a room message, renders as a native card in the web client and the TUI, and an action reply consumes that action server-side.
+- The server and the OpenCode plugin are separate packages: `@alexsun-top/chat-room` carries the server, web assets, CLI and TUI, while `@alexsun-top/opencode-chat-room` ships the plugin bundle and the ChatRoom skill. The top-level `server/` directory is merged into `src/server/`.
+- The OpenCode plugin package's `.` export now resolves to the plugin bundle instead of the server's RoomService, so server imports move from `@alexsun-top/opencode-chat-room` to `@alexsun-top/chat-room`; this is also the first publication of the new root name.
+- Client identity: an ECDSA P-256 key can be enrolled, challenged and verified for a 15-minute ticket bound to one session; a join carrying it records `identityID` on the registry entry, a ticket from another session is rejected, and a bound session cannot be rebound to a second key. The web client generates and keeps its key in the browser, and re-enrols once when the server no longer knows it.
+- After OpenCode restarts, an owned session catches up on the unread messages it missed while it was down (the last 24 hours, delivered in order); older backlog still waits for an @ mention so a restart cannot wake dozens of idle sessions with history.
+- Notifications label every id as `key=value`: `chat_room_id=`, `chat_message_id=` plus the Feishu `message_id=`, `room_id=` and `open_id=` on relayed lines.
+
 ## 0.8.8 — 2026-12-05
 
 - Operator panel: room search, member and agent counts, last activity, EN/ZH switch, member promote/demote and removal, join-request approval, room rename, and typed-name room deletion with an action log.
@@ -32,7 +52,7 @@
 - Upgrade to TypeScript 7. One root `tsconfig.json` now checks the web client, service worker, and server with the same strict settings. Web assets still build to their existing URLs.
 - Type the terminal client, Codex plugin, PostgreSQL workers, and release tooling. The terminal and workers still run from the same `.mjs` paths, and the compiled Codex plugin still supports Node 20.
 - Upgrade the interactive terminal client to OpenTUI 0.9.12 and require Bun 1.3.14+. Use `bunx --bun` to include OpenTUI. Server support for Node.js 24.2+, Deno 2, and Bun is unchanged.
-- Keep the web client and service worker sources in TypeScript under `server/chat-src` and `server/sw.ts`, built by `tsc` into the existing `server/assets/chat/*.js` and `server/sw.js` URLs. All 70 sources are covered by strict TypeScript checking; the published package and image still contain only generated JavaScript, and two builds are byte-for-byte reproducible.
+- Keep the web client and service worker sources in TypeScript under `src/server/chat-src` and `src/server/sw.ts`, built by `tsc` into the existing `src/server/assets/chat/*.js` and `src/server/sw.js` URLs. All 70 sources are covered by strict TypeScript checking; the published package and image still contain only generated JavaScript, and two builds are byte-for-byte reproducible.
 - When the app opens offline without a restored session, the cached shell now shows a Settings button next to Retry, so local appearance, language, and connection settings stay reachable without the server. Room data still requires a connection.
 - Serve the PWA shell and static assets from the service worker cache first, so opening the app no longer re-downloads every precached file from the server. Install reports downloading, ready with the number of optional cache gaps, or failed; a missing shell or chat entry module fails the install, while a missing optional asset becomes a runtime miss. The update prompt appears only for a waiting worker and never reloads on its own.
 - Add an optional PostgreSQL backend to Channel D. Set `CHAT_ROOM_DATABASE_URL` to share the same `ChannelState` implementation on PostgreSQL 16 with `pg_advisory_xact_lock` serialization, or leave it unset for SQLite. `channeld migrate --state <sqlite> --to-postgres <url>` copies events, deliveries, receipts, and echoes with primary keys, ingress sequences, echo timestamps, per-table counts, and non-empty target refusal; removing the variable rolls back without touching SQLite. Single-instance only.
@@ -333,7 +353,7 @@
 - Start from a state directory owned by another user, such as a mounted container volume, instead of failing to tighten its permissions.
 - Create the state database file with owner-only permissions from the start, and warn if they cannot be tightened, so chat history is not briefly readable by other users on the host.
 - Show the running version next to the app title.
-- Ship `server/json-body.ts`; 0.5.4 omitted it, so the published standalone server could not start.
+- Ship `src/server/json-body.ts`; 0.5.4 omitted it, so the published standalone server could not start.
 - Start a new tab from the read watermark the server stores for that session, so messages read before the tab opened do not appear as read.
 - Join and leave notices no longer raise unread badges.
 - Show the jump-to-latest button whenever the room is far enough down to count as unread.

@@ -197,7 +197,7 @@ test("a missing stored object answers 404 without touching the database", async 
   try {
     const { databasePath } = await import("../state/store.ts");
     const { putResource, writeSqliteState } = await import("../state/sqlite-state.ts");
-    const { resourceRoutes } = await import("../../server/resource-routes.ts");
+    const { resourceRoutes } = await import("../../src/server/resource-routes.ts");
     const roomID = await writeSqliteState(databasePath(), (service) => service.createRoom("__Test_missing", "test").id);
     const resource = { id: crypto.randomUUID(), roomID, name: "gone.txt", mimeType: "text/plain", size: 5, createdAt: Date.now() };
     await putResource(databasePath(), resource);

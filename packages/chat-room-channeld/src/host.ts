@@ -4,7 +4,7 @@ import { applyReceipt, notifyDeliveryResult, type DeliveryResultHandler } from "
 import { parseTarget, startFailureReason, toEndpoint, validateTargets } from "./host-helpers.ts";
 import { IngestGate, type IngestResult } from "./ingest-gate.ts";
 import { log } from "./log.ts";
-import type { AdapterCapabilities, Endpoint, IngestEvent, MessageRef } from "./protocol.ts";
+import { selectFeature, type AdapterCapabilities, type Endpoint, type IngestEvent, type MessageRef } from "./protocol.ts";
 import { matchRules, planPayload, sameEndpoint, targetKey } from "./rules.ts";
 import type { ChannelAccountRuntime } from "./stats.ts";
 import { sanitizeAccountError } from "./stats.ts";
@@ -122,6 +122,10 @@ export class ChannelHost {
     const adapter = this.#adapters.get(accountId);
     if (!adapter) throw new Error(`adapter ${accountId} is not running`);
     if (!adapter.op) throw new Error(`adapter ${accountId} does not support operations`);
+    // Op names are feature ids: refuse anything the adapter did not declare.
+    if (!selectFeature(adapter.capabilities, op, ["v1"])) {
+      throw new Error(`adapter ${accountId} did not declare ${op}`);
+    }
     return adapter.op(op, params);
   }
 
@@ -338,8 +342,23 @@ export class ChannelHost {
     }
 
     const requestedTarget = event.kind === "message.forward_requested" ? event.requestedTarget : undefined;
+    // autoForward has no rule entry of its own: the configured target is the rule.
+    const automatic = event.kind === "message.forward_requested"
+      && event.actor?.nativeUserId === "channel-auto"
+      && requestedTarget !== undefined;
+    const rules = automatic && requestedTarget
+      ? [{
+        id: "auto-forward",
+        version: 0,
+        from: { platform: event.source.platform, account: event.source.accountId, room: event.source.roomId },
+        transforms: [] as [],
+        to: [{ platform: requestedTarget.platform, account: requestedTarget.accountId, room: requestedTarget.roomId }],
+        onMissingParent: "quote_or_unthreaded" as const,
+        onUnsupported: "text_with_notice" as const,
+      }]
+      : matchRules(this.#config, event);
     const planned: PlannedDelivery[] = [];
-    for (const rule of matchRules(this.#config, event)) {
+    for (const rule of rules) {
       for (const target of rule.to) {
         let endpoint = toEndpoint(this.#config, rule.id, target);
         if (target.room === "*") {

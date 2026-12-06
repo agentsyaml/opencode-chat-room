@@ -20,7 +20,7 @@ test.skipIf(!browserModule)("files and tasks keep their layout while refreshing"
   const artifacts = process.env.CHAT_UI_SCREENSHOT_DIR || dir;
   await mkdir(artifacts, { recursive: true });
   const port = await unusedPort(), origin = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, ["run", "server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
+  const server = spawn(process.execPath, ["run", "src/server/chat-server.ts"], { cwd: process.cwd(), env: isolatedEnv(dir, port), stdio: "ignore" });
   const api: TaskApi = { tasks: [], names: new Map(), admins: new Set(), clock: Date.now(), clearUrls: [], createCalls: 0 };
   const errors: string[] = [];
   let browser: any;
