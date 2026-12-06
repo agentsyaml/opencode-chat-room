@@ -62,6 +62,21 @@ export async function backgroundOwnSession(sessionID: string, version: string): 
   return lookup.host ? background(lookup.host, sessionID) : lookup.result!;
 }
 
+/** Admission ids still waiting in a session's inbox; undefined when the host
+ * cannot be reached, so callers can tell "empty" from "unknown". */
+export async function sessionInboxIDs(sessionID: string, version: string, compatible = false): Promise<Set<string> | undefined> {
+  const lookup = await backgroundHost(version, compatible);
+  if (!lookup.host) return undefined;
+  // An older runtime client may not expose the inbox at all.
+  if (typeof lookup.host.client.session.inbox?.list !== "function") return undefined;
+  try {
+    const items = await lookup.host.client.session.inbox.list({ sessionID }, { signal: AbortSignal.timeout(4000) });
+    return new Set(items.map((item) => String(item.id)));
+  } catch {
+    return undefined;
+  }
+}
+
 export async function discoverVerifiedHost(version: string) {
   const [{ OpenCode }, { Service }] = await Promise.all([
     import("@opencode/client"), import("@opencode/client/service"),

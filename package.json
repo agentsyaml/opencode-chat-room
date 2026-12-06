@@ -1,6 +1,6 @@
 {
   "name": "@alexsun-top/chat-room",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "A chat-room server, web client, terminal client, and room library.",
   "license": "MIT",
   "repository": {

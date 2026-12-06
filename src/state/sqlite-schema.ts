@@ -3,7 +3,7 @@ import { type StateDatabase } from "./sqlite.ts";
 import { immediate } from "./sqlite-transaction.ts";
 
 const STATE_SCHEMA = `CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,name TEXT NOT NULL,owner_id TEXT NOT NULL,created_at INTEGER NOT NULL,kind TEXT NOT NULL DEFAULT 'group',direct_sessions TEXT,direct_pair TEXT UNIQUE);
+    CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,name TEXT NOT NULL,owner_id TEXT NOT NULL,created_at INTEGER NOT NULL,kind TEXT NOT NULL DEFAULT 'group',direct_sessions TEXT,direct_pair TEXT UNIQUE,reception_agent TEXT);
     CREATE TABLE IF NOT EXISTS participants(room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,id TEXT NOT NULL,name TEXT NOT NULL,joined_at INTEGER NOT NULL,PRIMARY KEY(room_id,id));
     CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,sender_id TEXT NOT NULL,sender_session_id TEXT,text TEXT NOT NULL,created_at INTEGER NOT NULL,is_question INTEGER NOT NULL DEFAULT 0,answer_to TEXT,answered_by TEXT,recalled_at INTEGER,recalled_by TEXT,ui TEXT);
     CREATE INDEX IF NOT EXISTS messages_room_seq ON messages(room_id,seq DESC);
@@ -68,6 +68,7 @@ async function ensureRoomColumns(db: StateDatabase): Promise<void> {
     if (!columns.some((column) => column.name === "owner_membership_id")) db.exec("ALTER TABLE rooms ADD COLUMN owner_membership_id TEXT");
     if (!columns.some((column) => column.name === "successor_name")) db.exec("ALTER TABLE rooms ADD COLUMN successor_name TEXT");
     if (!columns.some((column) => column.name === "successor_membership_id")) db.exec("ALTER TABLE rooms ADD COLUMN successor_membership_id TEXT");
+    if (!columns.some((column) => column.name === "reception_agent")) db.exec("ALTER TABLE rooms ADD COLUMN reception_agent TEXT");
     const resourceColumns = db.query("PRAGMA table_info(resources)").all() as Array<{ name: string }>;
     if (!resourceColumns.some((column) => column.name === "uploader_session_id")) db.exec("ALTER TABLE resources ADD COLUMN uploader_session_id TEXT");
     if (!resourceColumns.some((column) => column.name === "uploader_name")) db.exec("ALTER TABLE resources ADD COLUMN uploader_name TEXT");

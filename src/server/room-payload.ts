@@ -20,6 +20,7 @@ export async function roomPayload(room: Room, limit = ROOM_WINDOW) {
     successorId: room.successorId ?? null,
     createdAt: room.createdAt,
     joinPolicy: room.joinPolicy ?? "open",
+    receptionAgent: room.receptionAgent ?? null,
     participants: [...room.participants.values()],
     messages: page.messages,
     kind: room.kind ?? "group",

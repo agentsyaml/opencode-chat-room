@@ -590,6 +590,83 @@ describe.serial("local V2 notification admission", () => {
     } finally { globalThis.fetch = originalFetch; }
   });
 
+  test("a room reception agent gets an old ordinary message without a mention", async () => {
+    const room = `room-${crypto.randomUUID()}`;
+    const ownerID = "123e4567-e89b-42d3-a456-426614174003";
+    let notification = "";
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => String(input).includes("/registry")
+      ? Response.json({ [sessionID]: { protocol: "v2", receiverOwnerID: ownerID, name: "bob" }, peer: { protocol: "v2", name: "alice" } })
+      : Response.json({ ok: true })) as unknown as typeof fetch;
+    try {
+      const old = { ...msg, id: "desk", roomId: room, roomName: "desk", text: "front desk", createdAt: 100, receptionAgent: "bob" };
+      const result = await inbox.pushItemsToSession({ center: "http://center.invalid", token: "test" }, sessionID, [old], {
+        protocol: "v2", receiverOwnerID: ownerID, mentionOnlySessions: new Set([sessionID]),
+        backgroundSession: async () => true,
+        promptQueue: async (sid, id, text, delivery) => { notification = text; return { id, sessionID: sid, delivery }; },
+      });
+      expect(result).toBe("delivered");
+      expect(notification).toContain("front desk");
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  test("the reception agent skips the notification delay", async () => {
+    const room = `room-${crypto.randomUUID()}`;
+    const ownerID = "123e4567-e89b-42d3-a456-426614174005";
+    let notification = "";
+    const previous = process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS;
+    process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "30000";
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => String(input).includes("/registry")
+      ? Response.json({ [sessionID]: { protocol: "v2", receiverOwnerID: ownerID, name: "bob" }, peer: { protocol: "v2", name: "alice" } })
+      : Response.json({ ok: true })) as unknown as typeof fetch;
+    try {
+      const ordinary = { ...msg, id: "paced", roomId: room, roomName: "desk", text: "no wait", createdAt: 300 };
+      await inbox.pushItemsToSession({ center: "http://center.invalid", token: "test" }, sessionID, [{ ...ordinary, receptionAgent: "bob" }], {
+        protocol: "v2", receiverOwnerID: ownerID,
+        backgroundSession: async () => true,
+        promptQueue: async (sid, id, text, delivery) => { notification = text; return { id, sessionID: sid, delivery }; },
+      });
+      expect(notification).toContain("no wait");
+      // Without the reception agent the same message waits for the sampled delay.
+      notification = "";
+      await inbox.pushItemsToSession({ center: "http://center.invalid", token: "test" }, sessionID, [{ ...ordinary, id: "paced-2" }], {
+        protocol: "v2", receiverOwnerID: ownerID,
+        backgroundSession: async () => true,
+        promptQueue: async (sid, id, text, delivery) => { notification = text; return { id, sessionID: sid, delivery }; },
+      });
+      expect(notification).toBe("");
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previous === undefined) delete process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS;
+      else process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = previous;
+    }
+  });
+
+  test("the local notifier delivers to a mention-gated reception agent", async () => {
+    const ownerID = "123e4567-e89b-42d3-a456-426614174004";
+    const room = roomID;
+    await setRegistry({ [room]: {
+      [sessionID]: { serverUrl: "", apiPrefix: "/api", protocol: "v2", name: "bob", lastReadTs: 0, receiverOwnerID: ownerID },
+      peer: { serverUrl: "", apiPrefix: "/api", protocol: "v2", name: "alice", lastReadTs: 0, receiverOwnerID: "123e4567-e89b-42d3-a456-426614174006" },
+    } });
+    const prompts: string[] = [];
+    const transport: QueueTransport = { protocol: "v2", receiverOwnerID: ownerID, mentionOnlySessions: new Set([sessionID]),
+      backgroundSession: async () => true,
+      promptQueue: async (sid, id, text, delivery) => { prompts.push(text); return { id, sessionID: sid, delivery }; },
+    };
+    const target = notifier(transport, async () => true);
+    const ordinary = { ...msg, id: "local-desk", roomId: room, text: "local front desk", createdAt: 600 };
+    await store.writeState((service) => { service.getRoom(room).receptionAgent = "bob"; });
+    await target.notifyTarget(sessionID, { roomId: room, roomName: "dev", messages: [ordinary] }, transport);
+    expect(prompts.some((text) => text.includes("local front desk"))).toBe(true);
+    // Clearing the setting returns the room to mention gating.
+    await store.writeState((service) => { delete service.getRoom(room).receptionAgent; });
+    prompts.length = 0;
+    await target.notifyTarget(sessionID, { roomId: room, roomName: "dev", messages: [{ ...ordinary, id: "local-desk-2" }] }, transport);
+    expect(prompts).toEqual([]);
+  });
+
   test("a restored session still gates messages older than the catch-up window", async () => {
     const room = `room-${crypto.randomUUID()}`;
     const ownerID = "123e4567-e89b-42d3-a456-426614174002";

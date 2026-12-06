@@ -435,6 +435,27 @@ describe.serial("room ownership follows the people in it", () => {
     expect((await call(`/rooms/${id}`, "DELETE", { sessionID: "dave" })).status).toBe(200);
   });
 
+  test("the owner sets a reception agent and the inbox names it", async () => {
+    const id = await makeRoom("reception-agent");
+    await call(`/rooms/${id}/join`, "POST", { sessionID: "desk", participantId: "Desk", participantName: "Desk" });
+    const set = await call(`/rooms/${id}`, "PATCH", { sessionID: "alice", receptionAgent: "Desk" });
+    expect(set.status).toBe(200);
+    expect((await set.json() as { receptionAgent?: string | null }).receptionAgent).toBe("Desk");
+    const list = await (await call("/rooms?sessionID=alice")).json() as Array<{ id: string; receptionAgent?: string | null }>;
+    expect(list.find((room) => room.id === id)?.receptionAgent).toBe("Desk");
+    await call(`/rooms/${id}/messages`, "POST", { sessionID: "alice", text: "hello desk" });
+    const items = (await (await call(`/inbox?sessionID=desk&roomId=${id}`)).json() as { items: Array<{ text: string; receptionAgent?: string }> }).items;
+    expect(items.find((item) => item.text === "hello desk")?.receptionAgent).toBe("Desk");
+    expect((await call(`/rooms/${id}`, "PATCH", { sessionID: "alice", receptionAgent: "Nobody" })).status).toBe(409);
+    expect((await call(`/rooms/${id}`, "PATCH", { sessionID: "desk", receptionAgent: null })).status).toBe(403);
+    const cleared = await call(`/rooms/${id}`, "PATCH", { sessionID: "alice", receptionAgent: null });
+    expect((await cleared.json() as { receptionAgent?: string | null }).receptionAgent).toBeNull();
+    // A reception agent that leaves does not leave a stale setting behind.
+    await call(`/rooms/${id}`, "PATCH", { sessionID: "alice", receptionAgent: "Desk" });
+    expect((await call(`/rooms/${id}/leave`, "POST", { sessionID: "desk" })).status).toBe(200);
+    expect((await (await call(`/rooms/${id}`)).json() as { receptionAgent?: string | null }).receptionAgent).toBeNull();
+  });
+
   test("the owner can hand the room to a person and not to an agent", async () => {
     const id = await makeRoom("ownership-transfer");
     await call(`/rooms/${id}/join`, "POST", { sessionID: "erin", participantId: "erin", participantName: "erin" });

@@ -100,7 +100,9 @@ export function createNotifier(deps: {
     // it leaves the only agent asleep until someone @-mentions it.
     const soloAgentRoom = Object.values(registry[batch.roomId] ?? {})
       .filter((member) => member.protocol !== undefined).length === 1;
-    const mentionOnly = !soloAgentRoom && (transport.mentionOnlySessions?.has(sessionID) ?? false);
+    const receptionAgent = rooms.find((room) => room.id === batch.roomId)?.receptionAgent;
+    const reception = Boolean(receptionAgent && entry.name === receptionAgent);
+    const mentionOnly = !soloAgentRoom && !reception && (transport.mentionOnlySessions?.has(sessionID) ?? false);
     if (protocol === "v2" && (transport.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) return undefined;
     if (mentionOnly && (entry.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) return undefined;
     const targetTransport = {
@@ -188,7 +190,7 @@ export function createNotifier(deps: {
     if (!currentAdmission || currentAdmission.id !== admission.id) {
       return notifyTargetUnlocked(sessionID, batch, transport);
     }
-    const deferred = notificationPacing(currentAdmission, delta, currentEntry.name, sessionID);
+    const deferred = reception ? undefined : notificationPacing(currentAdmission, delta, currentEntry.name, sessionID);
     if (deferred && "deferAt" in deferred) {
       if (deferred.sampled) void logDefer(batch.roomId, deferred.deferAt - Date.now());
       scheduleNotificationRetry(`notify:${JSON.stringify([sessionID, batch.roomId])}`, deferred.deferAt,

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { QueueTransport } from "../center/center-client.ts";
 import { backgroundOwnSession, discoverVerifiedHost, verifyHostSession } from "./background.ts";
 import { receiverOwnerID } from "../state/receiver-owner.ts";
+import { watchBlockedSession } from "./blocked-watch.ts";
 import { attachV2Receiver } from "./v2-receiver.ts";
 import { observeReceiptContext, receiptDestination } from "../agent/agent-receipts.ts";
 import { chatroomSkill } from "../agent/chatroom-skill.ts";
@@ -40,9 +41,12 @@ export function createV2Setup(deps: {
       receiverOwnerID: ownerID,
       verifySession: (sessionID) => verifyHostSession(sessionID, version),
       backgroundSession: (sessionID) => backgroundOwnSession(sessionID, version),
-      promptQueue: (sessionID, id, text, delivery) => context.session.prompt({
-        sessionID, id, text, delivery, resume: true,
-      }),
+      promptQueue: async (sessionID, id, text, delivery) => {
+        const result = await context.session.prompt({ sessionID, id, text, delivery, resume: true });
+        // A steer still queued after 30 s means the turn is blocked; free it.
+        if (delivery === "steer") watchBlockedSession(sessionID, id, version);
+        return result;
+      },
     };
     const runtime = deps.runtime(directory, transport);
     let toolRegistration: { dispose(): Promise<void> } | undefined;

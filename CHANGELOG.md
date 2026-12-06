@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 — 2026-12-06
+
+- A room can name one member as its reception agent: that member receives every new message without an @ mention and without the notification delay or jitter, including messages relayed from Feishu and other Channel accounts. Set it from the Edit room dialog or `PATCH /rooms/:id` with `{ sessionID, receptionAgent }` (owner or human administrator; `null` clears it); the room payload and each inbox item carry `receptionAgent`.
+- If a steered notification is still queued in the session inbox 30 seconds later, the OpenCode plugin asks the host to move the running work to the background so the waiting message can be answered. The check runs once per notification; an idle or unsupported host is skipped, and a failed background call never fails delivery.
+
 ## 0.9.0 — 2026-12-06
 
 - Stream a reply inside a room: a stable `streamId` rewrites one message in place with the full text so far, `done` closes it, and recall rejects further appends.

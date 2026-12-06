@@ -97,8 +97,14 @@ export default class RoomService {
 
   leaveRoom(roomId: string, participantId: string): void {
     const room = this.getRoom(roomId);
+    const removed = room.participants.get(participantId);
     if (!room.participants.delete(participantId)) {
       throw new RoomError("NOT_JOINED", `not joined: ${participantId}`);
+    }
+    // Do not leave a reception agent that names nobody.
+    if (removed && room.receptionAgent === removed.name &&
+      ![...room.participants.values()].some((participant) => participant.name === removed.name)) {
+      delete room.receptionAgent;
     }
   }
 

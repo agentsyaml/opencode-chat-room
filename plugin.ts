@@ -205,10 +205,12 @@ export async function pollKnownSessions(
   }
   const [rooms, registry] = await Promise.all([loadRooms(), loadRegistry()]);
   for (const sessionID of sessions) {
-    const mentionOnly = transport.mentionOnlySessions?.has(sessionID) ?? false;
+    const owned = transport.mentionOnlySessions?.has(sessionID) ?? false;
     for (const room of rooms) {
       const entry = registry[room.id]?.[sessionID];
       if (!entry) continue;
+      // The room's reception agent is answered without an @ mention.
+      const mentionOnly = owned && !(room.receptionAgent && entry.name === room.receptionAgent);
       if (transport.protocol === "v2" && entry.receiverOwnerID &&
         (entry.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) continue;
       if (mentionOnly && (entry.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) continue;

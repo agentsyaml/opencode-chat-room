@@ -80,7 +80,7 @@ test.skipIf(!browserModule)("edit room groups fields into tabs without changing 
     };
     const roomState = (target: any = page) => target.evaluate(async (url: string) => {
       const { app } = await import(url);
-      return app.state.room as { name: string; description?: string; joinPolicy?: string; adminIds?: string[]; successorId?: string | null; adminSessionID?: string; ownerId: string };
+      return app.state.room as { name: string; description?: string; joinPolicy?: string; receptionAgent?: string | null; adminIds?: string[]; successorId?: string | null; adminSessionID?: string; ownerId: string };
     }, "/assets/chat/state.js");
 
     // Owner: four tabs, details first, correct tab semantics.
@@ -213,12 +213,17 @@ test.skipIf(!browserModule)("edit room groups fields into tabs without changing 
     await openDialog();
     await closeDialog();
 
-    // Joining & approval still saves.
+    // Joining & approval still saves; the reception agent rides the same save.
     await openDialog();
     await page.locator("#editRoomTabJoining").click();
     await page.locator("#editRoomJoinPolicy").check();
+    expect(await page.locator("#editRoomReceptionAgent option").count()).toBeGreaterThan(1);
+    await page.locator("#editRoomReceptionAgent").selectOption("__Test_Admin");
+    const receptionPatch = page.waitForRequest((request: any) => request.method() === "PATCH" && request.url().endsWith(`/rooms/${roomId}`));
     await submit();
+    expect((await receptionPatch).postDataJSON().receptionAgent).toBe("__Test_Admin");
     expect((await roomState()).joinPolicy).toBe("approval");
+    expect((await roomState()).receptionAgent).toBe("__Test_Admin");
 
     // Members & roles still save the admin checklist and successor.
     await openDialog();

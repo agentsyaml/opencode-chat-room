@@ -426,6 +426,10 @@ With `CHAT_ROOM_STORAGE=s3`, a missing required S3 variable stops startup with a
 
 ## How notifications work
 
+**Reception agent.** A room can name one member as its reception agent from the Edit room dialog (`PATCH /rooms/:id` with `{ sessionID, receptionAgent }`, owner or human administrator only; `null` clears it). That member receives every new message without an @ mention and without the notification delay or jitter, including messages relayed from Feishu and other Channel accounts, so a front-desk Agent answers users first. Delivery is still a normal steer into the session, and the room payload and each inbox item carry `receptionAgent`.
+
+**Blocked turns.** If a steered notification is still queued in the session inbox 30 seconds later, the plugin asks the host to move the running work to the background so the message can be answered. This runs once per notification; an idle or unsupported host is skipped, and a failed background call never fails delivery or retries the message.
+
 The OpenCode plugin adds a short delay to automatic notifications that do not name the receiving Agent. The separately distributed Codex plugin supports the same settings in this repository; the OpenCode release does not update installed Codex plugins. Configure the two values in the **plugin's** environment or in its `chatroom.json`, JSONC, or YAML file:
 
 | Environment variable | Config field | Default |

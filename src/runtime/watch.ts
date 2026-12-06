@@ -15,6 +15,8 @@ import { loadRoomConfig, resolveClientSettings } from "../config/file-config.ts"
 import { assertDeliveryLease } from "../center/session-delivery.ts";
 import type { QueueTransport } from "../center/queue-transport.ts";
 import { pollOwnedSessions } from "./v2-receiver.ts";
+import { watchBlockedSession } from "./blocked-watch.ts";
+import { sessionInboxIDs } from "./background.ts";
 import { pollKnownSessions } from "../../plugin.ts";
 import { locallyOwnedSessions, reportAgentPresence } from "../agent/agent-presence.ts";
 import { flushReceiptCandidates, flushReceiptDeliveries, receiptDestination } from "../agent/agent-receipts.ts";
@@ -179,7 +181,13 @@ function defaultSweepDeps(): WatchSweepDeps {
             throw Object.assign(new Error("registered OpenCode service changed"), { status: 409 });
           }
           assertDeliveryLease();
-          return current.client.session.prompt({ sessionID, id, text, delivery, resume: true }, { signal: AbortSignal.timeout(1500) });
+          const result = await current.client.session.prompt({ sessionID, id, text, delivery, resume: true }, { signal: AbortSignal.timeout(1500) });
+          // This process is not the host; use the compatible-host lookups.
+          if (delivery === "steer") watchBlockedSession(sessionID, id, host.version, {
+            inbox: (sid, v) => sessionInboxIDs(sid, v, true),
+            background: (sid) => backgroundAtCompatibleRegisteredHost(sid, host),
+          });
+          return result;
         },
       };
       return pollOwnedSessions(ids, (owned) => pollKnownSessions(owned, transport, center));

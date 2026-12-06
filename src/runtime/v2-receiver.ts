@@ -1,4 +1,5 @@
 import { backgroundOwnSession, discoverVerifiedHost } from "./background.ts";
+import { watchBlockedSession } from "./blocked-watch.ts";
 import { createHash } from "node:crypto";
 import { receiverOwnerID } from "../state/receiver-owner.ts";
 import { loadRegistry } from "../state/store.ts";
@@ -110,7 +111,9 @@ async function sweep(): Promise<void> {
         promptQueue: async (sessionID, id, text, delivery) => {
           const info = await host.client.server.info({ signal: AbortSignal.timeout(1500) });
           if (info.pid !== process.pid || info.version !== attachment.version) throw Error("OpenCode service changed");
-          return host.client.session.prompt({ sessionID, id, text, delivery, resume: true }, { signal: AbortSignal.timeout(1500) });
+          const result = await host.client.session.prompt({ sessionID, id, text, delivery, resume: true }, { signal: AbortSignal.timeout(1500) });
+          if (delivery === "steer") watchBlockedSession(sessionID, id, attachment.version);
+          return result;
         }, mentionOnlySessions: restored,
       };
       await pollOwnedSessions(owned, (ids) => attached.has(attachment)

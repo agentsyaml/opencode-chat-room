@@ -73,12 +73,15 @@ test.skipIf(!browserModule)("a browser joins a protected room only after approva
 
     // Joining a second protected room from the chat rail must show pending
     // feedback without leaving the room the browser is already in.
-    await owner.locator("#btnNewRoom").click();
-    await owner.locator("#inRoomNameChat").fill("Second protected");
-    await owner.locator("#inApprovalRequiredChat").check();
-    await owner.locator("#btnCreateChatRoom").click();
-    await owner.waitForFunction(async (url: string) => (await import(url)).app.state.room?.name === "Second protected", "/assets/chat/state.js");
-    const secondRoomId = await owner.evaluate(async (url: string) => (await import(url)).app.state.room.id, "/assets/chat/state.js");
+    // Create the second room through the API: the rail creation dialog has its
+    // own test, and toggling its switch raced the submit on CI.
+    const secondCreated = await fetch(`${origin}/rooms`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Second protected", ownerId: "owner", sessionID: "owner-session", joinPolicy: "approval" }),
+    });
+    expect(secondCreated.status).toBe(201);
+    const secondRoomId = (await secondCreated.json() as { id: string }).id;
     await applicant.evaluate(async (url: string) => { await (await import(url)).app.refreshRoomList(); }, "/assets/chat/state.js");
     const secondRow = applicant.locator("#roomListChat button").filter({ hasText: "Second protected" });
     await secondRow.click();

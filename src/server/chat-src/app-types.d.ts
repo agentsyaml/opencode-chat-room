@@ -83,6 +83,7 @@ export interface Room {
   adminSessionID?: string;
   description?: string;
   joinPolicy?: string;
+  receptionAgent?: string | null;
   kind?: string;
   joined?: boolean;
   directSessionIDs?: string[];

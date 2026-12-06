@@ -183,6 +183,8 @@ export async function pushItemsToSession(
       // A room with one agent is bot-manned: mention-gating it leaves the only
       // agent asleep until someone @-mentions it.
       if (roomMentionOnly && Object.values(registry).filter((member) => member.protocol !== undefined).length === 1) roomMentionOnly = false;
+      // The room's reception agent answers everyone without an @ mention.
+      if (roomMentionOnly && recipient?.name && recipient.name === batch[0]?.receptionAgent) roomMentionOnly = false;
     } catch { continue; }
     if (!recipient || (recipient.protocol ?? "v1") !== (transport.protocol ?? "v1")) continue;
     if (transport.protocol === "v2" && transport.receiverOwnerID && recipient.receiverOwnerID !== transport.receiverOwnerID) continue;
@@ -260,7 +262,9 @@ export async function pushItemsToSession(
     if (!currentAdmission || currentAdmission.id !== admission.id) {
       continue;
     }
-    const deferred = notificationPacing(currentAdmission, delta, current.name ?? recipient.name, sessionID);
+    // The reception agent is never paced: user messages reach it immediately.
+    const reception = Boolean(batch[0]?.receptionAgent && (current.name ?? recipient.name) === batch[0]!.receptionAgent);
+    const deferred = reception ? undefined : notificationPacing(currentAdmission, delta, current.name ?? recipient.name, sessionID);
     if (deferred && "deferAt" in deferred) {
       // A busy check coalesces this timer into its after-sweep drain; otherwise
       // this timer runs the check itself with the same sampled deadline.

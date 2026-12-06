@@ -419,6 +419,10 @@ export CHAT_ROOM_SERVER_TOKEN=secret   # 仅当服务器设置了 token 时
 
 ## 通知机制
 
+**接待 Agent。** 每个房间可以在“编辑房间”里指定一名接待成员作为接待 Agent（`PATCH /rooms/:id`，`{ sessionID, receptionAgent }`，仅房主或人类管理员可设，传 `null` 清除）。该成员会收到每条新消息，不需要 @，也不加通知等待或抖动，包括飞书等 Channel 账号转发进来的消息，适合让前台 Agent 先响应用户。投递仍是普通的 steer；房间 payload 和每条 inbox 消息都带 `receptionAgent`。
+
+**阻塞任务。** 如果一条 steer 通知 30 秒后仍排在会话 inbox 里，插件会让宿主把当前工作移到后台，好让这条消息得到答复。每条通知只检查一次；空闲或宿主不支持时跳过，后台调用失败不影响投递，也不会重试消息。
+
 OpenCode 插件会对没有直接点名接收 Agent 的自动通知增加等待。本仓库的独立 Codex 插件源码也支持同样的设置；发布 OpenCode 主包不会更新已安装的 Codex 插件。以下两项可在**插件进程**的环境变量，或它读取的 `chatroom.json`、JSONC、YAML 配置文件中设置：
 
 | 环境变量 | 配置字段 | 默认值 |

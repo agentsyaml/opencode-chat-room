@@ -104,8 +104,10 @@ export async function roomManagement(req: Request, url: URL): Promise<Response |
     if (body.adminSessionID !== undefined && body.adminSessionID !== null && (typeof body.adminSessionID !== "string" || body.adminSessionID.length > 128)) return json({ error: "invalid adminSessionID" }, 400);
     if (body.adminIds !== undefined && (!Array.isArray(body.adminIds) || body.adminIds.length > 50 || body.adminIds.some((name) => typeof name !== "string" || !name.trim() || name.trim().length > 64))) return json({ error: "adminIds must be up to 50 member names" }, 400);
     if (body.successorId !== undefined && body.successorId !== null && (typeof body.successorId !== "string" || !body.successorId.trim() || body.successorId.trim().length > 64)) return json({ error: "successorId must be a member name or null" }, 400);
+    if (body.receptionAgent !== undefined && body.receptionAgent !== null && (typeof body.receptionAgent !== "string" || !body.receptionAgent.trim() || body.receptionAgent.trim().length > 64)) return json({ error: "receptionAgent must be a member name or null" }, 400);
     const successorId = typeof body.successorId === "string" ? body.successorId.trim() : body.successorId === null ? null : undefined;
     const adminIds = Array.isArray(body.adminIds) ? [...new Set(body.adminIds.map((name) => (name as string).trim()))] : undefined;
+    const receptionAgent = typeof body.receptionAgent === "string" ? body.receptionAgent.trim() : body.receptionAgent === null ? null : undefined;
     const name = typeof body.name === "string" ? body.name.trim() : undefined;
     const description = typeof body.description === "string" ? body.description.trim() : undefined;
     const joinPolicy = body.joinPolicy === "open" || body.joinPolicy === "approval" ? body.joinPolicy : undefined;
@@ -158,6 +160,15 @@ export async function roomManagement(req: Request, url: URL): Promise<Response |
           if (next.length) room.adminIds = next; else delete room.adminIds;
           if (ids.length) room.adminMembershipIDs = ids; else delete room.adminMembershipIDs;
           changes.push(`${actor.name} updated the room administrators`);
+        }
+      }
+      if (receptionAgent !== undefined) {
+        if (receptionAgent !== null && ![...room.participants.values()].some((participant) => participant.name === receptionAgent)) {
+          return { status: 409 as const, error: "the reception agent must be a room member" };
+        }
+        if (receptionAgent !== (room.receptionAgent ?? null)) {
+          if (receptionAgent) room.receptionAgent = receptionAgent; else delete room.receptionAgent;
+          changes.push(receptionAgent ? `${actor.name} set the reception agent to ${receptionAgent}` : `${actor.name} cleared the reception agent`);
         }
       }
       if (successorId !== undefined) {
