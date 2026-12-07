@@ -72,6 +72,7 @@
     "src/server/assets",
     "!src/server/assets/chat/**/*.ts",
     "!src/web",
+    "src/web/office-viewer.ts",
     "CHANGELOG.md",
     "docs/administrator-rooms.md",
     "README.md",
