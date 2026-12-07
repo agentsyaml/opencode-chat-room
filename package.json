@@ -95,7 +95,7 @@
     "server:deno": "deno run --allow-env --allow-read --allow-write --allow-net src/cli.ts",
     "test": "bun run build:web && bun run build:runtime && bun scripts/check-web-build.ts && for file in src/tests/*.test.ts src/server/*.test.ts; do bun test \"$file\" || exit; done && bun run test:plugins && bun test src/tui/test --isolate",
     "test:plugins": "for dir in plugins/*/tests; do bun test \"$dir\" || exit; done",
-    "typecheck": "bun run build:web && tsc --noEmit",
+    "typecheck": "bun run build:web && bun run build:runtime && tsc --noEmit",
     "build:plugin": "bun build src/plugin.ts --target=node --packages external --outfile packages/opencode-chat-room/dist/plugin.js && mkdir -p packages/opencode-chat-room/skills/chatroom && cp -R skills/chatroom/. packages/opencode-chat-room/skills/chatroom/"
   },
   "engines": {
