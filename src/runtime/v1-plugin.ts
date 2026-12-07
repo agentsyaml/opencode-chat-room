@@ -28,7 +28,8 @@ export function createV1Server(deps: {
     const adminTool = deps.admin;
     const hasRooms = deps.hasRooms ?? (async (runtime: V2Runtime, sessionID: string) => {
       const rooms = await request(runtime.center, `/rooms?sessionID=${encodeURIComponent(sessionID)}`, "GET");
-      return Array.isArray(rooms) && rooms.length > 0;
+      // Only a session that actually belongs to a room stops using the host dialog.
+      return Array.isArray(rooms) && rooms.some((room) => (room as { joined?: unknown }).joined === true);
     });
     let timer: ReturnType<typeof setInterval> | undefined;
     if (deps.central) {
