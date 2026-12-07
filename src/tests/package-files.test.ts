@@ -68,9 +68,9 @@ test("the server package lists channel runtime modules", async () => {
   expect(manifest.files).toContain("src/server/channels.ts");
   expect(manifest.files).toContain("src/server/assets");
   // Frontend sources build to runtime JS; only the generated JS ships.
-  expect(manifest.files).not.toContain("src/server/sw.ts");
+  expect(manifest.files).not.toContain("src/web/sw.ts");
   expect(manifest.files).toContain("!src/server/assets/chat/**/*.ts");
-  expect(manifest.files).toContain("!src/server/chat-src");
+  expect(manifest.files).toContain("!src/web");
   expect(manifest.scripts?.prepack).toContain("scripts/build-monaco.ts --quiet");
   expect(manifest.files).toContain("packages/chat-room-channeld/src");
   expect(manifest.files).toContain("packages/chat-room-channeld/dist/mock-adapter.js");

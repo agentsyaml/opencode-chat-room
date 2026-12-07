@@ -1,5 +1,5 @@
-// Stable ACP v1 one-shot client: launch one trusted local agent, give it the
-// chat-room MCP server over stdio, send one prompt, then clean up.
+// Stable ACP client (v2 first, v1 fallback): launch one trusted local agent,
+// give it the chat-room MCP server over stdio, send one prompt, then clean up.
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
@@ -13,8 +13,13 @@ const MAX_PROMPT_CHARS = 1_000_000;
 const MIN_TIMEOUT_MS = 500;
 const MAX_TIMEOUT_MS = 3_600_000;
 const STOP_REASONS = new Set([
-  "end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled",
+  "end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error",
 ]);
+const V1_CAPABILITIES = {
+  fs: { readTextFile: false, writeTextFile: false },
+  terminal: false,
+  auth: { terminal: false },
+};
 
 export type McpEnv = Array<{ name: string; value: string }>;
 export type AcpCenter = { center: string; token: string; env: McpEnv };
@@ -152,25 +157,16 @@ async function runOnce(options: Options, cliEntry: string, timeoutMs: number): P
   });
   const connection = new AcpConnection(child, timeoutMs);
   try {
-    const initialize = record(await connection.request("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: {
-        fs: { readTextFile: false, writeTextFile: false },
-        terminal: false,
-        auth: { terminal: false },
-      },
-      clientInfo: { name: "opencode-chat-room", version: "1" },
-    }));
-    if (initialize?.protocolVersion !== 1) {
-      throw new Error("agent does not support ACP protocol version 1");
-    }
+    const { version, initialize } = await negotiate(connection);
     if (options.mode === "check") {
-      writeStdout(`${JSON.stringify(checkSummary(initialize), null, 2)}\n`);
+      writeStdout(`${JSON.stringify(checkSummary(initialize, version), null, 2)}\n`);
       return 0;
     }
+    const server = mcpServer(options.sessionId, cliEntry, centerEnv);
     const created = record(await connection.request("session/new", {
       cwd: options.cwd,
-      mcpServers: [mcpServer(options.sessionId, cliEntry, centerEnv)],
+      // v2 marks the transport; v1 stdio entries carry no discriminator.
+      mcpServers: [version === 2 ? { type: "stdio", ...server } : server],
     }));
     const sessionId = created?.sessionId;
     if (typeof sessionId !== "string" || !sessionId) {
@@ -178,12 +174,23 @@ async function runOnce(options: Options, cliEntry: string, timeoutMs: number): P
     }
     connection.setSessionId(sessionId);
     connection.markPromptActive();
-    const result = record(await connection.request("session/prompt", {
-      sessionId,
-      prompt: [{ type: "text", text: options.prompt }],
-    }));
+    const prompt = { sessionId, prompt: [{ type: "text", text: options.prompt }] };
+    let stopReason: unknown;
+    if (version === 2) {
+      // The prompt response only acknowledges insertion; the turn ends with an
+      // idle state_update, which may arrive before that response.
+      const idle = connection.waitForIdle();
+      const accepted = record(await connection.request("session/prompt", prompt));
+      if (typeof accepted?.messageId !== "string" || !accepted.messageId) {
+        throw new Error("agent did not accept the prompt");
+      }
+      const state = await idle;
+      stopReason = state.stopReason ?? (state.closed ? "error" : "end_turn");
+    } else {
+      const result = record(await connection.request("session/prompt", prompt));
+      stopReason = result?.stopReason;
+    }
     connection.markPromptDone();
-    const stopReason = result?.stopReason;
     if (typeof stopReason !== "string" || !STOP_REASONS.has(stopReason)) {
       throw new Error("agent returned an invalid stop reason");
     }
@@ -197,17 +204,40 @@ async function runOnce(options: Options, cliEntry: string, timeoutMs: number): P
   }
 }
 
-function checkSummary(initialize: Record<string, unknown>): Record<string, unknown> {
-  const agent = record(initialize.agentInfo);
-  const capabilities = record(initialize.agentCapabilities);
-  const mcp = record(capabilities?.mcpCapabilities);
+export async function negotiate(connection: AcpConnection): Promise<{ version: 1 | 2; initialize: Record<string, unknown> }> {
+  const first = record(await connection.request("initialize", {
+    protocolVersion: 2,
+    capabilities: { auth: {} },
+    info: { name: "opencode-chat-room", title: "ChatRoom", version: "2" },
+  }));
+  if (first?.protocolVersion === 2) return { version: 2, initialize: first };
+  if (first?.protocolVersion !== 1) throw new Error("agent does not support ACP protocol version 1 or 2");
+  // The agent selected v1, so our v2 parameters were ignored. Repeat the
+  // handshake with v1 parameters so it knows what this client supports; a peer
+  // that refuses a repeat already negotiated v1, so keep the first response.
+  try {
+    const second = record(await connection.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: V1_CAPABILITIES,
+      clientInfo: { name: "opencode-chat-room", version: "1" },
+    }));
+    return { version: 1, initialize: second?.protocolVersion === 1 ? second : first };
+  } catch {
+    return { version: 1, initialize: first };
+  }
+}
+
+function checkSummary(initialize: Record<string, unknown>, version: 1 | 2): Record<string, unknown> {
+  const agent = record(version === 2 ? initialize.info : initialize.agentInfo);
+  const capabilities = record(version === 2 ? initialize.capabilities : initialize.agentCapabilities);
+  const mcp = record(version === 2 ? record(capabilities?.session)?.mcp : capabilities?.mcpCapabilities);
   const methods = Array.isArray(initialize.authMethods) ? initialize.authMethods : [];
   const authMethods = methods.flatMap((method) => {
     const id = record(method)?.id;
     return typeof id === "string" ? [id] : [];
   });
   return {
-    protocolVersion: 1,
+    protocolVersion: version,
     agent: agent ? {
       name: typeof agent.name === "string" ? agent.name : null,
       version: typeof agent.version === "string" ? agent.version : null,

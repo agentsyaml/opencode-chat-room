@@ -3,7 +3,6 @@ import { icon } from "./icons.js";
 import type { App, Message, ReceiptData, ReceiptDelivery, ReceiptReader } from "./app-types.js";
 
 const READ_ALL_ICON = icon("checkmark", "message-read-check");
-const DELIVERED_ICON = icon("arrow_download", "message-delivered-icon");
 
 // Receipt rows carry fields the API sends but the shared receipt shape omits.
 interface ReceiptReaderDetail extends ReceiptReader {
@@ -93,7 +92,7 @@ export function initReceipts(app: App): void {
     const room = app.state.room;
     const message = room?.messages.find((item) => item.id === selectedID);
     if (!room || !message) return close(false);
-    const readers = readersFor(message), deliveries = deliveriesFor(message);
+    const readers = readersFor(message);
     $("#readerCount")!.textContent = readerStatus(message, readers);
     const list = $("#readerList")!; list.textContent = "";
     const members = app.state.memberSessions.get(room.id) || [];
@@ -105,42 +104,19 @@ export function initReceipts(app: App): void {
       row.dataset.readerSessionId = reader.sessionID;
       row.append(name, evidence); list.append(row);
     }
-    // Delivery is a separate, weaker proof: it never joins the read count or the
-    // green check, only tells the author the notification reached the session.
-    const deliveredGroup = $("#deliveredGroup")!, deliveredList = $("#deliveredList")!;
-    deliveredGroup.hidden = !deliveries.length; deliveredList.textContent = "";
-    if (deliveries.length) {
-      const text = app.t("receiptDeliveredCount", { count: deliveries.length });
-      $("#deliveredCount")!.textContent = text;
-      deliveredList.setAttribute("aria-label", text);
-      for (const delivery of deliveries) {
-        const row = document.createElement("li"), name = document.createElement("span"), status = document.createElement("span");
-        const duplicates = members.filter((member) => member.name === delivery.name).length > 1
-          || deliveries.filter((item) => item.name === delivery.name).length > 1;
-        name.textContent = `${delivery.name}${duplicates ? ` · ${delivery.sessionID.slice(0, 8)}` : ""}`;
-        status.textContent = app.t("receiptDeliveredRow");
-        row.dataset.deliveredSessionId = delivery.sessionID;
-        row.append(name, status); deliveredList.append(row);
-      }
-    }
   }
   function updateButton(button: HTMLButtonElement, message: Message, own = button.dataset.ownMessage === "true"): void {
     const readers = readersFor(message), count = readers.length, known = hasReceiptData(message);
-    const deliveries = deliveriesFor(message);
     // A message needs no receipt from its own author: the check means every other
-    // known member read it, for incoming and outgoing messages alike. Delivery is
-    // deliberately absent from this rule, so it can never turn the badge green.
+    // known member read it, for incoming and outgoing messages alike. A delivery
+    // is never a state of this badge: it has no icon and never turns the badge
+    // green, so a delivered-only message keeps the plain count.
     const allRead = known && readByEveryone(message, readers);
-    const status = readerStatus(message, readers);
-    const showDelivered = own && !count && deliveries.length > 0;
-    const label = allRead ? app.t("receiptAllRead")
-      : showDelivered ? app.t("receiptDeliveredCount", { count: deliveries.length })
-      : status;
+    const label = allRead ? app.t("receiptAllRead") : readerStatus(message, readers);
     button.hidden = !own && count === 0;
     if (allRead) button.innerHTML = READ_ALL_ICON;
-    else if (showDelivered) button.innerHTML = DELIVERED_ICON;
     else button.textContent = String(count || (known ? 0 : "…"));
-    button.dataset.readerState = allRead ? "all" : count ? "read" : showDelivered ? "delivered" : known ? "empty" : "unknown";
+    button.dataset.readerState = allRead ? "all" : count ? "read" : known ? "empty" : "unknown";
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-expanded", String(selectedID === message.id));
     button.title = label;
@@ -159,7 +135,18 @@ export function initReceipts(app: App): void {
     const seen = new Set(readers.map((reader) => reader.sessionID));
     return eligible.every((member) => seen.has(member.sessionID));
   }
+  // An agent cannot report reading a notification separately from receiving it,
+  // so a delivery counts as that recipient's read: the sender only ever asks
+  // whether the message reached the agent.
   function readersFor(message: Message): ReceiptReaderDetail[] {
+    const readers = confirmedReaders(message);
+    const seen = new Set(readers.map((reader) => reader.sessionID));
+    const delivered = deliveriesFor(message).filter((item) => !seen.has(item.sessionID)).map((item) => ({
+      sessionID: item.sessionID, name: item.name, evidence: "context", readAt: item.deliveredAt,
+    }));
+    return [...readers, ...delivered];
+  }
+  function confirmedReaders(message: Message): ReceiptReaderDetail[] {
     const key = receiptKey(message);
     const senderID = message.senderSessionID || (app.state.room?.kind === "direct" ? message.senderId : "");
     return (app.state.receipts.get(key)?.readers || []).filter((reader) => reader.sessionID !== senderID);
@@ -172,7 +159,7 @@ export function initReceipts(app: App): void {
     const senderID = message.senderSessionID || (app.state.room?.kind === "direct" ? message.senderId : "");
     const selfID = app.LS.sessionID;
     const roster = new Map((app.state.memberSessions.get(roomID) || []).map((member) => [member.sessionID, member]));
-    const read = new Set(readersFor(message).map((reader) => reader.sessionID));
+    const read = new Set(confirmedReaders(message).map((reader) => reader.sessionID));
     return (app.state.receipts.get(key)?.deliveredTo || []).filter((item) => {
       if (item.sessionID === senderID || item.sessionID === selfID || read.has(item.sessionID)) return false;
       // A missing roster entry must not hide a backend-validated recipient; only

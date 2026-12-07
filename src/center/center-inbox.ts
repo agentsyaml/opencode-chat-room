@@ -10,7 +10,7 @@ import {
 } from "./queue.ts";
 import { request, markQueued, type CenterOpts } from "./center-client.ts";
 import { explicitlyAddresses } from "./mentions.ts";
-import { receptionApplies } from "./reception.ts";
+import { receptionApplies, receptionImmediate } from "./reception.ts";
 import { withMessageIds } from "./message-ids.ts";
 import { notificationPrefix } from "./notification-budget.ts";
 import { claimBackgroundAttempt } from "../state/receiver-state.ts";
@@ -266,10 +266,12 @@ export async function pushItemsToSession(
     if (!currentAdmission || currentAdmission.id !== admission.id) {
       continue;
     }
-    // The reception agent is never paced: a person's message reaches it at once.
+    // A reception agent answers a system notice (including a relayed IM) or a
+    // message that names it at once; an ordinary message waits like the rest.
     const reception = receptionApplies(batch[0]?.receptionAgent, current.name ?? recipient.name, deliverable,
       (id) => currentRegistry[id]?.protocol !== undefined);
-    const deferred = reception ? undefined : notificationPacing(currentAdmission, delta, current.name ?? recipient.name, sessionID);
+    const immediate = reception && receptionImmediate(deliverable, current.name ?? recipient.name, sessionID, roomKind);
+    const deferred = immediate ? undefined : notificationPacing(currentAdmission, delta, current.name ?? recipient.name, sessionID);
     if (deferred && "deferAt" in deferred) {
       // A busy check coalesces this timer into its after-sweep drain; otherwise
       // this timer runs the check itself with the same sampled deadline.

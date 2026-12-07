@@ -27,7 +27,7 @@ export const ko = {
   tokenPlaceholder: "서버에서 요구하는 경우 입력", save: "저장",
   tokenHint: "서버가 액세스 토큰을 요구하면(401) 모든 요청에 포함됩니다.",
   existingRooms: "방", noRooms: "아직 방이 없습니다. 하나 만들어 보세요.", copyRoomId: "방 ID 복사", loadingHistory: "이전 메시지 불러오는 중",
-  editRoom: "방 편집", editRoomSections: "방 편집 섹션", editRoomDetails: "방 정보", editRoomJoining: "참여 및 승인", editRoomMembers: "멤버 및 역할", editRoomOwnership: "소유권", roomOwnerOnlyTitle: "소유자 또는 관리자만", roomOwnerOnlyNote: ({ owner }) => `이 설정은 방 소유자나 방 관리자만 변경할 수 있습니다. 이 방의 소유자는 ${owner} 님입니다.`, roomNameLabel: "방 이름", roomDescriptionLabel: "설명", adminAgentLabel: "관리자 Agent", roomOwnerBadge: "소유자", roomAdminBadge: "관리자",
+  editRoom: "방 편집", editRoomSections: "방 편집 섹션", editRoomDetails: "방 정보", editRoomJoining: "참여 및 승인", editRoomMembers: "멤버 및 역할", editRoomOwnership: "소유권", roomOwnerOnlyTitle: "소유자 또는 관리자만", roomOwnerOnlyNote: ({ owner }) => `이 설정은 방 소유자나 방 관리자만 변경할 수 있습니다. 이 방의 소유자는 ${owner} 님입니다.`, roomNameLabel: "방 이름", roomDescriptionLabel: "설명", adminAgentLabel: "관리자 Agent", roomOwnerBadge: "소유자", roomAdminBadge: "관리자", channelMembersTitle: "채널 계정", channelMemberBadge: "채널",
   adminIdsLabel: "사람 관리자", adminIdsHint: "이 멤버들은 방 정보 편집, 멤버 관리, 파일 삭제, 후임자 지정을 할 수 있습니다. 소유자는 항상 같은 권한을 가집니다.", adminIdsEmpty: "이 방에는 아직 다른 멤버가 없습니다.", newOwnerLabel: "새 소유자", newOwnerHint: "방을 참여 중인 다른 사람에게 넘깁니다. 소유자만 할 수 있으며 Agent는 소유자가 될 수 없습니다.",
   successorLabel: "소유자가 나갈 때의 후임자", successorNone: "가장 오래 참여한 멤버", successorHint: "소유자가 나가면 이 사람이 소유자가 됩니다. 관리자가 나가면 이 사람이 그 역할을 이어받습니다. 비워 두면 가장 오래 참여한 멤버가 됩니다.", ownerOnlySettingsNote: "관리자 Agent 변경과 방 넘기기는 소유자만 할 수 있습니다.", adminAgentHint: "지정된 Agent는 관리 도구로 이 방과 기록을 확인할 수 있습니다. 소유자만 변경할 수 있으며 비워 두면 없음입니다.",
   noAdminAgent: "없음", openQuestions: ({ count }) => `답변 없는 질문 ${count}개`, pendingJoinRequests: "승인 대기 중인 참가 요청이 있습니다",
@@ -193,5 +193,4 @@ export const ko = {
   receiptCount: ({ count }) => `${count}명 읽음`, receiptNone: "아직 읽은 사람 없음", receiptAllRead: "모두 이 메시지를 읽었습니다", receiptNotLoaded: "읽음 상태를 불러오지 않음", readerPanelTitle: "메시지를 읽은 사람", close: "닫기", departedMember: "나감",
   confirmTitle: "확인해 주세요", cancel: "취소", confirmAction: "확인",
   receiptEvidence_displayed: "화면에 표시됨", receiptEvidence_tool: "방 도구로 가져옴", receiptEvidence_context: "Agent 컨텍스트에 있음",
-  receiptDeliveredCount: ({ count }) => `${count}개 Agent에 전달됨(읽음 미확인)`, receiptDeliveredRow: "읽음 미확인",
 } satisfies Record<string, string | ((args: Record<string, string | number> & { count: number; reason?: string }) => string)>;

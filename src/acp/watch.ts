@@ -1,8 +1,9 @@
-// Opt-in ACP room watch: one trusted local ACP v1 session, one explicit room,
-// one prompt per delivered notification. It never joins, reads receipts, or
-// spawns a worker per message.
+// Opt-in ACP room watch: one trusted local ACP session (v2, else v1), one
+// explicit room, one prompt per delivered notification. It never joins, reads
+// receipts, or spawns a worker per message.
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { request, type CenterOpts } from "../center/center-client.ts";
@@ -10,13 +11,16 @@ import { withMessageIds } from "../center/message-ids.ts";
 import {
   claimBackgroundAttempt,
   hasAcpWatchCompletion,
+  receiverStateDirectory,
   saveAcpWatchCompletion,
 } from "../state/receiver-state.ts";
 import { formatNotificationLines } from "../state/store.ts";
-import { mcpServer, resolveAcpCenter, safeAgentText } from "./client.ts";
+import { mcpServer, negotiate, resolveAcpCenter, safeAgentText } from "./client.ts";
 import { AcpConnection, AcpTimeoutError } from "./protocol.ts";
 
-const SETUP_TIMEOUT_MS = 30_000;
+// A cold agent may spend ~30s fetching its model config before session/new
+// answers; a shorter limit silently drops the first message after a restart.
+const SETUP_TIMEOUT_MS = 60_000;
 const DEFAULT_TURN_TIMEOUT_MS = 600_000;
 const MIN_TIMEOUT_MS = 500;
 const MAX_TIMEOUT_MS = 3_600_000;
@@ -24,10 +28,13 @@ const POLL_TIMEOUT_MS = 5_000;
 const RETRY_MS = 1_000;
 const MAX_IDLE_ERRORS = 30;
 const STOP_REASONS = new Set([
-  "end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled",
+  "end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error",
 ]);
 const TERMINAL_STOP_REASONS = new Set(["end_turn", "max_tokens", "max_turn_requests", "refusal"]);
 const ACK_RETRY_DELAYS_MS = [0, 100, 250, 500, 1_000];
+// Repeat deliveries happen after a crash; the agent decides from its history.
+const REPEAT_NOTICE =
+  "(This message may have reached you before the watcher restarted. If you already handled it, reply briefly that it is handled and do not repeat the work.)";
 
 type InboxItem = {
   id: string;
@@ -55,6 +62,11 @@ type WatchOptions = {
   cwd: string;
   command: string;
   args: string[];
+  // Steer: send a new message while a turn is still running instead of
+  // waiting for it, so a long task cannot hold reception.
+  steer: boolean;
+  // Display name to join the room with when the session is not a member yet.
+  joinName?: string;
 };
 
 function isDirectory(directory: string): boolean {
@@ -88,12 +100,26 @@ function parseWatchArgs(args: readonly string[]): WatchOptions | string {
   let roomId = "";
   let prompt: string | undefined;
   let cwd = process.cwd();
+  let steer = false;
+  let joinName: string | undefined;
   let command: string[] | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     if (arg === "--") {
       command = args.slice(index + 1);
       break;
+    }
+    if (arg === "--steer") {
+      steer = true;
+      continue;
+    }
+    if (arg === "--join") {
+      const value = args[index + 1];
+      index += 1;
+      if (value === undefined || value.trim() === "") return "missing value for --join";
+      if (value.length > 64) return "--join must be at most 64 characters";
+      joinName = value.trim();
+      continue;
     }
     if (arg === "--session-id" || arg === "--room-id" || arg === "--prompt" || arg === "--cwd") {
       const value = args[index + 1];
@@ -112,7 +138,7 @@ function parseWatchArgs(args: readonly string[]): WatchOptions | string {
   if (!/^\S{1,200}$/.test(roomId)) return "--room-id must be 1-200 characters without spaces";
   if (prompt !== undefined && prompt.length > 1_000_000) return "--prompt must be at most 1000000 characters";
   if (!isDirectory(cwd)) return "--cwd must be an existing directory";
-  return { sessionId, roomId, prompt, cwd, command: command[0]!, args: command.slice(1) };
+  return { sessionId, roomId, prompt, cwd, command: command[0]!, args: command.slice(1), steer, joinName };
 }
 
 function writeOut(text: string): void {
@@ -131,6 +157,44 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
+}
+
+// The agent's own session is what carries context. Persist its id per room and
+// resume it on restart; a missing or rejected id falls back to a new session.
+type SavedSession = { sessionId: string; cwd: string };
+
+function sessionFile(): string {
+  return path.join(receiverStateDirectory(), "acp-sessions.json");
+}
+
+function readSavedSession(key: string): SavedSession | undefined {
+  try {
+    const parsed = JSON.parse(readFileSync(sessionFile(), "utf8")) as Record<string, SavedSession>;
+    const entry = parsed[key];
+    return entry && typeof entry.sessionId === "string" && typeof entry.cwd === "string" ? entry : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeSavedSession(key: string, value: SavedSession): void {
+  let parsed: Record<string, SavedSession> = {};
+  try { parsed = JSON.parse(readFileSync(sessionFile(), "utf8")) as Record<string, SavedSession>; } catch { parsed = {}; }
+  parsed[key] = value;
+  const file = sessionFile();
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(parsed), { mode: 0o600 });
+  renameSync(temp, file);
+}
+
+function forgetSavedSession(key: string): void {
+  try {
+    const parsed = JSON.parse(readFileSync(sessionFile(), "utf8")) as Record<string, SavedSession>;
+    if (!(key in parsed)) return;
+    delete parsed[key];
+    writeFileSync(sessionFile(), JSON.stringify(parsed), { mode: 0o600 });
+  } catch { /* a missing file already means nothing to forget */ }
 }
 
 export async function runAcpWatch(args: readonly string[], cliEntry: string): Promise<number> {
@@ -171,26 +235,44 @@ export async function runAcpWatch(args: readonly string[], cliEntry: string): Pr
   process.on("SIGTERM", onSignal);
   try {
     connection.armTimeout(SETUP_TIMEOUT_MS);
-    const initialize = record(await connection.request("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: {
-        fs: { readTextFile: false, writeTextFile: false },
-        terminal: false,
-        auth: { terminal: false },
-      },
-      clientInfo: { name: "opencode-chat-room", version: "1" },
-    }));
-    if (initialize?.protocolVersion !== 1) throw new Error("agent does not support ACP protocol version 1");
-    const created = record(await connection.request("session/new", {
-      cwd: options.cwd,
-      mcpServers: [mcpServer(options.sessionId, cliEntry, center.env)],
-    }));
-    const acpSessionId = created?.sessionId;
-    if (typeof acpSessionId !== "string" || !acpSessionId) throw new Error("agent returned no session id");
+    const { version } = await negotiate(connection);
+    const server = mcpServer(options.sessionId, cliEntry, center.env);
+    const mcpServers = [version === 2 ? { type: "stdio", ...server } : server];
+    const key = `${center.center}|${options.sessionId}|${options.roomId}`;
+    const saved = readSavedSession(key);
+    let acpSessionId: string | undefined;
+    if (saved && saved.cwd === options.cwd) {
+      // Resuming keeps the agent's own context; the replay arrives as updates
+      // and must not leak into the next turn's stdout.
+      try {
+        const loaded = record(await connection.request("session/load", {
+          sessionId: saved.sessionId,
+          cwd: options.cwd,
+          mcpServers,
+        }));
+        const resumed = typeof loaded?.sessionId === "string" && loaded.sessionId ? loaded.sessionId : saved.sessionId;
+        connection.resetOutput();
+        acpSessionId = resumed;
+      } catch {
+        diagnostic("could not resume the previous agent session; starting a new one");
+        forgetSavedSession(key);
+      }
+    }
+    if (!acpSessionId) {
+      const created = record(await connection.request("session/new", {
+        cwd: options.cwd,
+        // v2 marks the transport; v1 stdio entries carry no discriminator.
+        mcpServers,
+      }));
+      const createdId = created?.sessionId;
+      if (typeof createdId !== "string" || !createdId) throw new Error("agent returned no session id");
+      acpSessionId = createdId;
+      try { writeSavedSession(key, { sessionId: createdId, cwd: options.cwd }); } catch { /* resuming next time is best effort */ }
+    }
     connection.setSessionId(acpSessionId);
     connection.disarmTimeout();
     if (options.prompt) {
-      const turn = await promptTurn(connection, acpSessionId, options.prompt, turnTimeout());
+      const turn = await promptTurn(connection, acpSessionId, options.prompt, turnTimeout(), version);
       writeOut(turn.text);
       connection.resetOutput();
       if (turn.stopReason !== "end_turn") {
@@ -198,7 +280,7 @@ export async function runAcpWatch(args: readonly string[], cliEntry: string): Pr
         return exitForStop(turn.stopReason);
       }
     }
-    return await watchLoop(connection, acpSessionId, options, opts, () => stopping, shutdown.signal);
+    return await watchLoop(connection, acpSessionId, options, opts, version, () => stopping, shutdown.signal);
   } catch (error) {
     if (stopping) return 0;
     diagnostic(error instanceof Error ? error.message : "ACP watch failed");
@@ -216,22 +298,37 @@ async function promptTurn(
   acpSessionId: string,
   text: string,
   timeoutMs: number,
+  version: 1 | 2,
+  steer = false,
 ): Promise<{ stopReason: string; text: string }> {
-  connection.resetOutput();
+  // A steered turn shares the running turn's deadline and output buffer: the
+  // text is only for stdout, while delivery happens through the room tool.
+  if (!steer) {
+    connection.resetOutput();
+    connection.armTimeout(timeoutMs);
+  }
   connection.markPromptActive();
-  connection.armTimeout(timeoutMs);
   try {
-    const result = record(await connection.request("session/prompt", {
-      sessionId: acpSessionId,
-      prompt: [{ type: "text", text }],
-    }));
-    const stopReason = result?.stopReason;
+    const prompt = { sessionId: acpSessionId, prompt: [{ type: "text", text }] };
+    let stopReason: unknown;
+    if (version === 2) {
+      // v2 acknowledges insertion only; the turn ends with an idle state_update.
+      const idle = connection.waitForIdle();
+      const accepted = record(await connection.request("session/prompt", prompt));
+      if (typeof accepted?.messageId !== "string" || !accepted.messageId) {
+        throw new Error("agent did not accept the prompt");
+      }
+      const state = await idle;
+      stopReason = state.stopReason ?? (state.closed ? "error" : "end_turn");
+    } else {
+      stopReason = record(await connection.request("session/prompt", prompt))?.stopReason;
+    }
     if (typeof stopReason !== "string" || !STOP_REASONS.has(stopReason)) {
       throw new Error("agent returned an invalid stop reason");
     }
     return { stopReason, text: safeAgentText(connection.output) };
   } finally {
-    connection.disarmTimeout();
+    if (!steer) connection.disarmTimeout();
     connection.markPromptDone();
   }
 }
@@ -308,6 +405,27 @@ async function finishDelivery(
   return 1;
 }
 
+// Join with the watcher's own session id; the reply says whether the room
+// accepted it now or queued a request for an administrator.
+async function joinRoom(opts: CenterOpts, options: WatchOptions, name: string): Promise<string> {
+  try {
+    const data = await request(opts, `/rooms/${encodeURIComponent(options.roomId)}/join`, "POST", {
+      sessionID: options.sessionId,
+      participantId: name,
+      participantName: name,
+      // The owning host is what makes this an agent membership, not a person's.
+      host: os.hostname(),
+      directory: options.cwd,
+    });
+    // A room with approval answers 202 and { status: "pending" }: no membership yet.
+    return data.pending === true || data.status === "pending"
+      ? `join request for room ${options.roomId} waits for approval`
+      : `joined room ${options.roomId} as ${name}`;
+  } catch (error) {
+    return `join failed: ${error instanceof Error ? error.message : "unknown error"}`;
+  }
+}
+
 async function readRoomInbox(opts: CenterOpts, chatSessionId: string, roomId: string): Promise<unknown> {
   const query = new URLSearchParams({
     sessionID: chatSessionId,
@@ -373,12 +491,18 @@ async function watchLoop(
   acpSessionId: string,
   options: WatchOptions,
   opts: CenterOpts,
+  version: 1 | 2,
   stopping: () => boolean,
   signal: AbortSignal,
 ): Promise<number> {
   let waiting: "waiting" | "member" | undefined;
   let idleErrors = 0;
-  while (!connection.isClosed) {
+  let failure: number | null = null;
+  // Join once at startup: an existing membership keeps this host on the record,
+  // and a room with approval still waits for a reviewer.
+  if (options.joinName) diagnostic(await joinRoom(opts, options, options.joinName));
+  const running = new Map<number, Promise<void>>();
+  while (!connection.isClosed && failure === null) {
     let raw: unknown;
     try {
       raw = await readRoomInbox(opts, options.sessionId, options.roomId);
@@ -425,14 +549,21 @@ async function watchLoop(
     }
     const items = (inbox.items ?? []).filter((item) => item.roomId === options.roomId);
     if (!items.length) continue;
-    const oldest = items.reduce((min, item) => Math.min(min, item.createdAt), items[0]!.createdAt);
+    const cutoff = inbox.queuedTs?.[options.roomId] ?? 0;
+    // One notification timestamp is one turn. Without steer only the oldest
+    // waits for the queue; with steer the next timestamp may start while an
+    // earlier turn still runs.
+    const times = [...new Set(items.map((item) => item.createdAt))]
+      .filter((time) => time > cutoff)
+      .sort((left, right) => left - right);
+    const oldest = options.steer ? times.find((time) => !running.has(time)) : times[0];
+    if (oldest === undefined) continue;
     const last = items[items.length - 1]!;
     if (inbox.hasMore && last.createdAt === oldest) {
       diagnostic("oldest notification spans a paginated inbox page; not prompting");
       return 1;
     }
-    const cutoff = inbox.queuedTs?.[options.roomId] ?? 0;
-    const batch = items.filter((item) => item.createdAt === oldest && item.createdAt > cutoff);
+    const batch = items.filter((item) => item.createdAt === oldest);
     if (!batch.length) continue;
     const rendered = renderNotification(batch);
     if (rendered.omitted) {
@@ -453,6 +584,9 @@ async function watchLoop(
       if (exit !== null) return exit;
       continue;
     }
+    // A turn for this batch is already running; the queue still lists it
+    // because its acknowledgement waits for that turn.
+    if (running.has(throughTs)) continue;
     if (connection.isClosed) return stopping() ? 0 : 1;
     let claimed: boolean;
     try {
@@ -461,38 +595,61 @@ async function watchLoop(
       diagnostic("attempt fence unavailable; stopping");
       return 1;
     }
-    if (!claimed) {
-      diagnostic("an earlier attempt for this message is unresolved; not replaying");
-      return 1;
-    }
-    if (connection.isClosed) return stopping() ? 0 : 1;
-    let turn: { stopReason: string; text: string };
-    try {
-      turn = await promptTurn(connection, acpSessionId, rendered.text, turnTimeout());
-    } catch (error) {
-      if (stopping()) return 0;
-      diagnostic(error instanceof AcpTimeoutError ? "turn timed out; not replaying" : "ACP turn ended without a result; not replaying");
-      return error instanceof AcpTimeoutError ? 3 : 1;
-    }
-    if (!TERMINAL_STOP_REASONS.has(turn.stopReason)) {
-      writeOut(turn.text);
-      connection.resetOutput();
-      diagnostic(`turn stopped: ${turn.stopReason}; not acknowledging`);
-      return exitForStop(turn.stopReason);
-    }
-    try {
-      saveAcpWatchCompletion(options.sessionId, options.roomId, service, throughTs);
-    } catch {
-      writeOut(turn.text);
-      connection.resetOutput();
-      diagnostic("completion marker unavailable; not acknowledging");
-      return 1;
-    }
-    writeOut(turn.text);
-    connection.resetOutput();
-    const exit = await finishDelivery(connection, opts, options, membershipID, throughTs, stopping, signal);
-    if (exit !== null) return exit;
+    // An unresolved attempt means an earlier process may have delivered this
+    // message. Ask once more, saying so, instead of stalling the reception:
+    // the agent can tell from its own history whether it already answered.
+    if (!claimed) diagnostic("an earlier attempt for this message is unresolved; asking once more");
+    const text = claimed ? rendered.text : `${rendered.text}\n\n${REPEAT_NOTICE}`;
+    const steer = options.steer && running.size > 0;
+    const task = runTurn(connection, acpSessionId, version, opts, options, membershipID, throughTs, service, text, steer, stopping, signal)
+      .then((exit) => { if (exit !== null && failure === null) failure = exit; })
+      .catch(() => { if (failure === null) failure = 1; })
+      .finally(() => { running.delete(throughTs); });
+    running.set(throughTs, task);
+    // Without steer the loop serializes; with steer the poll below can start
+    // the next message while this turn keeps running.
+    if (!options.steer) await task;
+    if (failure !== null) break;
   }
-  if (!stopping()) diagnostic("agent exited");
-  return stopping() ? 0 : 1;
+  if (running.size) await Promise.allSettled([...running.values()]);
+  if (failure !== null) return failure;
+  if (!stopping() && !connection.isClosed) diagnostic("agent exited");
+  return stopping() || connection.isClosed ? (stopping() ? 0 : 1) : 1;
+}
+
+async function runTurn(
+  connection: AcpConnection,
+  acpSessionId: string,
+  version: 1 | 2,
+  opts: CenterOpts,
+  options: WatchOptions,
+  membershipID: string,
+  throughTs: number,
+  service: string,
+  text: string,
+  steer: boolean,
+  stopping: () => boolean,
+  signal: AbortSignal,
+): Promise<number | null> {
+  let turn: { stopReason: string; text: string };
+  try {
+    turn = await promptTurn(connection, acpSessionId, text, turnTimeout(), version, steer);
+  } catch (error) {
+    if (stopping()) return 0;
+    diagnostic(error instanceof AcpTimeoutError ? "turn timed out; not replaying" : "ACP turn ended without a result; not replaying");
+    return error instanceof AcpTimeoutError ? 3 : 1;
+  }
+  writeOut(turn.text);
+  if (!steer) connection.resetOutput();
+  if (!TERMINAL_STOP_REASONS.has(turn.stopReason)) {
+    diagnostic(`turn stopped: ${turn.stopReason}; not acknowledging`);
+    return exitForStop(turn.stopReason);
+  }
+  try {
+    saveAcpWatchCompletion(options.sessionId, options.roomId, service, throughTs);
+  } catch {
+    diagnostic("completion marker unavailable; not acknowledging");
+    return 1;
+  }
+  return finishDelivery(connection, opts, options, membershipID, throughTs, stopping, signal);
 }

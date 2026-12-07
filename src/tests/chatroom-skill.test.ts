@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createV1Server } from "../runtime/v1-plugin.ts";
 import { chatroomSkill } from "../agent/chatroom-skill.ts";
@@ -19,9 +19,12 @@ test("V1 adds the packaged skill directory without losing existing skill sources
   expect(config.skills.urls).toEqual(["https://example.test/skills"]);
   expect(existsSync(path.join(config.skills.paths[1]!, "chatroom", "SKILL.md"))).toBe(true);
   expect(chatroomSkill.name).toBe("chatroom");
-  expect(chatroomSkill.content).toContain('"isQuestion":true');
-  expect(chatroomSkill.content).toContain("Do not join any room unless the user explicitly asks");
-  expect(chatroomSkill.content).toContain("## Reply to an external IM");
-  expect(chatroomSkill.content).toContain("/rooms/{roomId}/forward-targets");
-  expect(chatroomSkill.content).toContain("queued, not delivered");
+  expect(chatroomSkill.content).toContain("isQuestion");
+  expect(chatroomSkill.content).toContain("Do not join a room without explicit user authorization");
+  expect(chatroomSkill.content).toContain("references/im.md");
+  const im = readFileSync(path.join(path.dirname(chatroomSkill.path), "references", "im.md"), "utf8");
+  expect(chatroomSkill.content).toContain("forward: \"<that message's id>\"");
+  expect(im).toContain("forward_targets");
+  expect(chatroomSkill.content).toContain("Reply first, work second");
+  expect(im).toContain("queued, not delivered");
 });

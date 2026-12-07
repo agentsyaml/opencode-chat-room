@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTestRenderer } from "@opentui/core/testing";
-import type { Participant } from "../messages.mjs";
-import type { JoinRequest, Resource } from "../wire.mjs";
-import { createTui } from "../ui.mjs";
+import type { Participant } from "../messages.mts";
+import type { JoinRequest, Resource } from "../wire.mts";
+import { createTui } from "../ui.mts";
 import { apiDouble, firstCall, lastCall, makeApp, type ApiCall } from "./app-fixture.mts";
 
 const participants: Participant[] = [{ id: "alex", name: "alex" }, { id: "bob", name: "bob" }];

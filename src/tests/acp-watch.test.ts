@@ -8,12 +8,13 @@ import { runAcp } from "../acp/client.ts";
 
 const directory = mkdtempSync(path.join(tmpdir(), "chat-room-acp-watch-"));
 const agentFile = path.join(directory, "agent.mjs");
-const cliEntry = path.resolve(import.meta.dir, "../../cli.ts");
+const cliEntry = path.resolve(import.meta.dir, "../../src/cli.ts");
 const AGENT = [
   'import { appendFileSync } from "node:fs";',
   'import readline from "node:readline";',
   'const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");',
   'const log = (x) => { if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, JSON.stringify(x) + "\\n"); };',
+  'const v2 = process.env.FAKE_ACP_V2 === "1";',
   'const hang = process.env.FAKE_ACP_HANG === "1";',
   'const delay = Number(process.env.FAKE_ACP_DELAY_MS || 0);',
   'const exitAfter = Number(process.env.FAKE_ACP_EXIT_AFTER_PROMPTS || 0);',
@@ -26,7 +27,12 @@ const AGENT = [
   '  let msg;',
   '  try { msg = JSON.parse(line); } catch { return; }',
   '  if (msg.method === "initialize") {',
-  '    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "watch-fake", version: "1" }, agentCapabilities: {}, authMethods: [] } });',
+  '    send({ jsonrpc: "2.0", id: msg.id, result: v2 ? { protocolVersion: 2, capabilities: { session: { mcp: { stdio: {} } } }, info: { name: "watch-fake", version: "2" }, authMethods: [] } : { protocolVersion: 1, agentInfo: { name: "watch-fake", version: "1" }, agentCapabilities: {}, authMethods: [] } });',
+  '    return;',
+  '  }',
+  '  if (msg.method === "session/load") {',
+  '    log({ type: "load", params: msg.params });',
+  '    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: msg.params.sessionId } });',
   '    return;',
   '  }',
   '  if (msg.method === "session/new") {',
@@ -41,6 +47,14 @@ const AGENT = [
   '    log({ type: "prompt", count, sessionId: msg.params.sessionId, text: msg.params.prompt?.[0]?.text ?? "" });',
   '    if (hang) return;',
   '    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));',
+  '    if (v2) {',
+  '      send({ jsonrpc: "2.0", id: msg.id, result: { messageId: "m-user-" + count } });',
+  '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message", messageId: "m-agent-" + count, content: [{ type: "text", text: "v2 reply " + count }] } } });',
+  '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" } } });',
+  '      active -= 1;',
+  '      if (exitAfter && count >= exitAfter) setTimeout(() => process.exit(0), 20);',
+  '      return;',
+  '    }',
   '    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "reply " + count } } } });',
   '    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: stops[count - 1] || "end_turn" } });',
   '    active -= 1;',
@@ -81,6 +95,7 @@ type CenterState = {
   ackFailures: number;
   messages: Item[];
   calls: Array<{ method: string; path: string; body?: unknown }>;
+  joinRequests: Array<Record<string, unknown>>;
   onQueued?: (ts: number) => void;
   onInbox?: () => void;
 };
@@ -100,6 +115,7 @@ function startCenter(): { state: CenterState; url: string; stop: () => void } {
     ackFailures: 0,
     messages: [],
     calls: [],
+    joinRequests: [],
   };
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -124,6 +140,11 @@ function startCenter(): { state: CenterState; url: string; stop: () => void } {
           queuedTs: { "room-1": state.lastQueued },
           hasMore: state.hasMore,
         });
+      }
+      if (request.method === "POST" && url.pathname === "/rooms/room-1/join") {
+        state.joinRequests.push(body as Record<string, unknown>);
+        state.member = true;
+        return Response.json({ room: { id: "room-1" } });
       }
       if (request.method === "POST" && url.pathname === "/queued/member") {
         const input = body as { roomId?: unknown; sessionID?: unknown; membershipID?: unknown; ts?: unknown } | undefined;
@@ -153,7 +174,7 @@ const keys = [
   "CHAT_ROOM_CONFIG", "CHAT_ROOM_SERVER_URL", "CHAT_ROOM_SERVER_TOKEN",
   "CHAT_ROOM_ACP_TURN_TIMEOUT_MS", "FAKE_ACP_LOG", "FAKE_ACP_HANG",
   "FAKE_ACP_DELAY_MS", "FAKE_ACP_EXIT_AFTER_PROMPTS", "FAKE_ACP_EXIT_AFTER_MS",
-  "FAKE_ACP_SESSION_ID", "FAKE_ACP_STOP_SEQUENCE",
+  "FAKE_ACP_SESSION_ID", "FAKE_ACP_STOP_SEQUENCE", "FAKE_ACP_V2",
 ] as const;
 const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 
@@ -171,6 +192,8 @@ async function runWatch(
   sessionId: string,
   roomId: string,
   prompt?: string,
+  steer = false,
+  joinName?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const stdout: string[] = [];
   const stderr: string[] = [];
@@ -189,6 +212,8 @@ async function runWatch(
     const args = [
       "watch", "--session-id", sessionId, "--room-id", roomId,
       ...(prompt === undefined ? [] : ["--prompt", prompt]),
+      ...(steer ? ["--steer"] : []),
+      ...(joinName === undefined ? [] : ["--join", joinName]),
       "--cwd", directory, "--", process.execPath, agentFile,
     ];
     const code = await runAcp(args, cliEntry);
@@ -311,7 +336,7 @@ test("a completed result recovers a lost ACK without a second prompt", async () 
     center.stop();
   }
 });
-test("an ambiguous attempt is fenced and never replayed after restart", async () => {
+test("an ambiguous attempt is delivered once more with a repeat notice", async () => {
   const center = startCenter();
   const firstLog = path.join(directory, "fence-first.jsonl");
   const secondLog = path.join(directory, "fence-second.jsonl");
@@ -330,21 +355,24 @@ test("an ambiguous attempt is fenced and never replayed after restart", async ()
     const firstPrompts = readLog(firstLog).filter((event) => event.type === "prompt");
     expect(firstPrompts).toHaveLength(1);
     expect(firstPrompts[0]!.sessionId).toBe("acp-first");
-    expect(readLog(firstLog).find((event) => event.type === "session")?.id).toBe("acp-first");
-    expect(center.state.lastQueued).toBe(0);
     expect(center.state.calls.some((call) => call.path === "/queued/member")).toBe(false);
 
+    // A restart must not stall: the same message is asked again, marked as a
+    // possible repeat, and the agent decides whether it already answered.
     setEnv({
       CHAT_ROOM_SERVER_URL: center.url,
       CHAT_ROOM_SERVER_TOKEN: "watch-token",
       FAKE_ACP_LOG: secondLog,
       FAKE_ACP_SESSION_ID: "acp-second",
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "1",
     });
     const second = await runWatch("ses-watch-fence", "room-1");
     expect(second.code).toBe(1);
-    expect(second.stderr).toContain("not replaying");
-    expect(readLog(secondLog).filter((event) => event.type === "prompt")).toHaveLength(0);
-    expect(readLog(secondLog).find((event) => event.type === "session")?.id).toBe("acp-second");
+    expect(second.stderr).toContain("asking once more");
+    const prompts = readLog(secondLog).filter((event) => event.type === "prompt");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]!.text as string).toContain("may have reached you before");
+    expect(center.state.lastQueued).toBe(1000);
   } finally {
     center.stop();
   }
@@ -396,6 +424,65 @@ test("a cancelled result is not acknowledged or replayed", async () => {
     center.stop();
   }
 });
+test("a restart resumes the agent's previous session", async () => {
+  const center = startCenter();
+  const firstLog = path.join(directory, "resume-first.jsonl");
+  const secondLog = path.join(directory, "resume-second.jsonl");
+  try {
+    center.state.messages.push(item("m1", 1000, "hello"));
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: firstLog,
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "1",
+      FAKE_ACP_SESSION_ID: "acp-resume",
+    });
+    await runWatch("ses-watch-resume", "room-1");
+    const session = readLog(firstLog).find((event) => event.type === "session");
+    expect(session?.id).toBe("acp-resume");
+
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: secondLog,
+      FAKE_ACP_EXIT_AFTER_MS: "600",
+    });
+    await runWatch("ses-watch-resume", "room-1");
+    const load = readLog(secondLog).find((event) => event.type === "load");
+    expect(load).toBeDefined();
+    expect((load?.params as { sessionId?: string }).sessionId).toBe("acp-resume");
+    expect(readLog(secondLog).filter((event) => event.type === "session")).toHaveLength(0);
+  } finally {
+    center.stop();
+  }
+});
+
+test("--join takes the agent into a room it was not a member of", async () => {
+  const center = startCenter();
+  const logFile = path.join(directory, "join.jsonl");
+  try {
+    center.state.member = false;
+    center.state.messages.push(item("m1", 1000, "hello"));
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: logFile,
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "1",
+    });
+    const result = await runWatch("ses-watch-join", "room-1", undefined, false, "Antigravity");
+    expect(center.state.joinRequests).toHaveLength(1);
+    expect(center.state.joinRequests[0]).toMatchObject({
+      sessionID: "ses-watch-join",
+      participantId: "Antigravity",
+      participantName: "Antigravity",
+      directory,
+    });
+    expect(readLog(logFile).filter((event) => event.type === "prompt")).toHaveLength(1);
+    expect(result.stderr).toContain("joined room room-1 as Antigravity");
+  } finally {
+    center.stop();
+  }
+});
 test("a pending or absent membership waits without prompting or joining", async () => {
   const center = startCenter();
   const logFile = path.join(directory, "member.jsonl");
@@ -440,6 +527,57 @@ test("messages that arrive during a turn wait without overlapping, including wit
     center.stop();
   }
 });
+test("steer starts the next message before the running turn finishes", async () => {
+  const center = startCenter();
+  const logFile = path.join(directory, "steer.jsonl");
+  try {
+    center.state.messages.push(item("m1", 1000, "first"));
+    center.state.messages.push(item("m2", 2000, "second"));
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: logFile,
+      FAKE_ACP_DELAY_MS: "600",
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "2",
+    });
+    const result = await runWatch("ses-watch-steer", "room-1", undefined, true);
+    // The one-shot fake exits after the second prompt, so watch ends with 1.
+    expect(result.code).toBe(1);
+    const events = readLog(logFile);
+    expect(events.filter((event) => event.type === "prompt")).toHaveLength(2);
+    expect(events.filter((event) => event.type === "overlap")).toHaveLength(1);
+    expect(center.state.lastQueued).toBe(2000);
+  } finally {
+    center.stop();
+  }
+});
+
+test("a v2 agent finishes the turn from an idle state update", async () => {
+  const center = startCenter();
+  const logFile = path.join(directory, "v2.jsonl");
+  try {
+    center.state.messages.push(item("m1", 1000, "v2 hello"));
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: logFile,
+      FAKE_ACP_V2: "1",
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "1",
+    });
+    const result = await runWatch("ses-watch-v2", "room-1");
+    // The one-shot fake agent exits after its turn, so watch ends with 1.
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("v2 reply 1\n");
+    const declaration = (readLog(logFile).find((event) => event.type === "session")?.params as {
+      mcpServers: Array<{ type?: string; name?: string }>;
+    }).mcpServers[0]!;
+    expect(declaration).toMatchObject({ type: "stdio", name: "chatroom" });
+    expect(center.state.lastQueued).toBe(1000);
+  } finally {
+    center.stop();
+  }
+});
+
 test("a later message is delivered to the same ACP session after idle", async () => {
   const center = startCenter();
   const logFile = path.join(directory, "later.jsonl");

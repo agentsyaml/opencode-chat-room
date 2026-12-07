@@ -30,6 +30,7 @@ import { matchRules, targetKey } from "../../packages/chat-room-channeld/src/rul
 import { sanitizeAccountError } from "../../packages/chat-room-channeld/src/stats.ts";
 import { inboundRoomText, inboundRoutes } from "../../packages/chat-room-channeld/src/inbound.ts";
 import { forwardAttachments, inboundAttachments, prepareSendPayload } from "./channel-attachments.ts";
+import { plainMentions } from "../protocol/mention-text.ts";
 import {
   isTerminalDeliveryState,
   readChannelStats,
@@ -306,11 +307,11 @@ async function activateRuntime(
         actor: { platform: "chatroom", identityNamespace: "session", nativeUserId: "channel-auto" },
         // A retry of the same room message and target stays one delivery.
         sourceDedupKey: `auto:${message.id}:${targetKey(requestedTarget)}`,
-        selectedMessage: { endpoint: source, nativeMessageId: message.id, text: message.text },
+        selectedMessage: { endpoint: source, nativeMessageId: message.id, text: plainMentions(message.text) },
         requestedTarget,
         occurredAt: new Date(message.createdAt).toISOString(),
         receivedAt: new Date().toISOString(),
-        content: { text: message.text, ...(attachments.length ? { attachments } : {}) },
+        content: { text: plainMentions(message.text), ...(attachments.length ? { attachments } : {}) },
       };
       try {
         await host.ingest(event);
@@ -653,7 +654,7 @@ export async function publishStream(
       const result = await runtime.host.runOp(target.account, "message.stream", {
         chatId: target.room,
         streamId: args.messageId,
-        text: args.text,
+        text: plainMentions(args.text),
         done: args.done,
       });
       const ok = !(result && typeof result === "object" && "ok" in result && (result as { ok?: unknown }).ok === false);
@@ -759,12 +760,12 @@ export async function channelRoutes(
       ...(requestId ? { providerEventId: requestId } : {}),
       // The same message and target always reuse this key, so a retry is one event.
       sourceDedupKey: `forward:${messageId}:${targetKey(requestedTarget)}`,
-      selectedMessage: { endpoint: source, nativeMessageId: messageId, text: message.text },
+      selectedMessage: { endpoint: source, nativeMessageId: messageId, text: plainMentions(message.text) },
       requestedTarget,
       ...(parent ? { parent } : {}),
       occurredAt: new Date(message.createdAt).toISOString(),
       receivedAt: new Date().toISOString(),
-      content: { text: message.text, ...(attachments.length ? { attachments } : {}) },
+      content: { text: plainMentions(message.text), ...(attachments.length ? { attachments } : {}) },
     };
     const result = await runtime.host.ingest(event);
     return json({ eventId: result.eventId ?? event.eventId }, 202);

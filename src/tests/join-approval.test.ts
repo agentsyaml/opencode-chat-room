@@ -114,7 +114,7 @@ if (process.env.CHAT_ROOM_JOIN_APPROVAL_CHILD !== "1") {
     });
 
     test("exposes join_status on both OpenCode room schemas", async () => {
-      const { roomArgs } = await import("../../plugin");
+      const { roomArgs } = await import("../plugin");
       const { roomSchema } = await import("../runtime/v2-plugin.ts");
       for (const schema of [roomArgs, roomSchema()]) {
         expect(schema.safeParse({ action: "join_status", roomId: "room-1" }).success).toBe(true);

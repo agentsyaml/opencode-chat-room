@@ -1,6 +1,6 @@
 import type { Skill, Plugin } from "@opencode/plugin";
 import { z } from "zod";
-import type { QueueTransport } from "../center/center-client.ts";
+import { request, type QueueTransport } from "../center/center-client.ts";
 import { backgroundOwnSession, discoverVerifiedHost, verifyHostSession } from "./background.ts";
 import { receiverOwnerID } from "../state/receiver-owner.ts";
 import { watchBlockedSession } from "./blocked-watch.ts";
@@ -55,6 +55,7 @@ export function createV2Setup(deps: {
     let promptRegistration: { dispose(): Promise<void> } | undefined;
     let contextRegistration: { dispose(): Promise<void> } | undefined;
     let skillRegistration: { dispose(): Promise<void> } | undefined;
+    let toolGuardRegistration: { dispose(): Promise<void> } | undefined;
     let releaseReceiver: (() => void) | undefined;
 
     try {
@@ -111,6 +112,18 @@ export function createV2Setup(deps: {
           });
         },
       }));
+      // A session that belongs to a room asks there, where the question is
+      // recorded and every member sees it; the host dialog reaches one person.
+      toolGuardRegistration = await context.tool.hook("execute.before", async (input) => {
+        if (input.tool !== "question") return;
+        let member = false;
+        try {
+          member = await deps.run(runtime, () => roomMembership(runtime.center, input.sessionID));
+        } catch {
+          return; // A center that cannot answer must not block the agent's tooling.
+        }
+        if (member) throw new Error("Do not ask through the host dialog while this session belongs to a room. Send the question in the room instead: room tool, action send, isQuestion true, with the room ID and enough context for the human to answer.");
+      });
       if (deps.admin) adminRegistration = await context.tool.transform((editor) => editor.add({
         name: "admin",
         description: adminToolDescription,
@@ -160,13 +173,13 @@ export function createV2Setup(deps: {
     } catch (error) {
       if (ownerRetry) clearInterval(ownerRetry);
       releaseReceiver?.();
-      await dispose(toolRegistration, adminRegistration, commandRegistration, promptRegistration, contextRegistration, skillRegistration);
+      await dispose(toolRegistration, adminRegistration, commandRegistration, promptRegistration, contextRegistration, skillRegistration, toolGuardRegistration);
       throw error;
     }
     return async () => {
       if (ownerRetry) clearInterval(ownerRetry);
       releaseReceiver?.();
-      await dispose(toolRegistration, adminRegistration, commandRegistration, promptRegistration, contextRegistration, skillRegistration);
+      await dispose(toolRegistration, adminRegistration, commandRegistration, promptRegistration, contextRegistration, skillRegistration, toolGuardRegistration);
     };
   };
 }
@@ -227,6 +240,12 @@ export function roomSchema() {
       ctx.addIssue({ code: "custom", path: ["target"], message: "target is required for forward; run forward_targets first" });
     }
   });
+}
+
+// One answer for the guard: is this session a member of any room right now?
+async function roomMembership(center: CenterOptions, sessionID: string): Promise<boolean> {
+  const rooms = await request(center, `/rooms?sessionID=${encodeURIComponent(sessionID)}`, "GET");
+  return Array.isArray(rooms) && rooms.some((room) => (room as { joined?: unknown }).joined === true);
 }
 
 async function dispose(...registrations: ({ dispose(): Promise<void> } | undefined)[]) {

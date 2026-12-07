@@ -13,7 +13,7 @@ process.env.XDG_STATE_HOME = path.join(root, "state");
 process.env.CHAT_ROOM_STATE_DIR = path.join(root, "state-data");
 process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
 const store = await import("../state/store.ts");
-const { pollKnownSessions } = await import("../../plugin");
+const { pollKnownSessions } = await import("../plugin");
 const { closeReceiverState } = await import("../state/receiver-state.ts");
 
 function directory(name: string) {
@@ -69,6 +69,47 @@ describe("SQLite local state", () => {
     }, { center: "", token: "" });
     expect(prompt).toContain(`${"😀".repeat(100)}…${"界".repeat(100)}`);
     expect(prompt).toContain("answered");
+  });
+
+  test("unread counts cover a room this tab never opened", async () => {
+    const dir = await directory("unread-by-room");
+    process.env.CHAT_ROOM_STATE_DIR = dir;
+    const sessionID = "count-reader";
+    const roomID = await store.writeState((service, registry) => {
+      const room = service.createRoom("counting", "owner");
+      service.joinRoom(room.id, { id: "reader", name: "reader" });
+      service.sendMessage(room.id, "owner", "one", "owner");
+      service.sendMessage(room.id, "reader", "mine", sessionID);
+      service.addEvent(room.id, "Forwarded to telegram/test/chat");
+      service.sendMessage(room.id, "owner", "two", "owner");
+      registry[room.id] = {
+        [sessionID]: { serverUrl: "", apiPrefix: "/api", protocol: "v2", receiverOwnerID: "count-owner", name: "reader", lastReadTs: 1 },
+      };
+      return room.id;
+    });
+    // Own message and the forward pill are not unread; the owner's two are.
+    expect(await store.countUnreadMessages(sessionID)).toEqual({ [roomID]: 2 });
+  });
+
+  test("a forward acknowledgement is a pill, not a notification", async () => {
+    const dir = await directory("forward-ack-inbox");
+    process.env.CHAT_ROOM_STATE_DIR = dir;
+    const sessionID = "forward-ack-reader";
+    const roomID = await store.writeState((service, registry) => {
+      const room = service.createRoom("forward ack", "owner");
+      service.joinRoom(room.id, { id: "reader", name: "reader" });
+      service.sendMessage(room.id, "owner", "hello", "owner");
+      service.addEvent(room.id, "Forwarded to telegram/test/chat");
+      service.addEvent(room.id, "Forward to telegram/test/chat failed: timeout");
+      registry[room.id] = {
+        [sessionID]: { serverUrl: "", apiPrefix: "/api", protocol: "v2", receiverOwnerID: "ack-owner", name: "reader" },
+      };
+      return room.id;
+    });
+    const inbox = await store.readInboxMessages(sessionID, roomID, true, 20, 0);
+    expect(inbox.items.map((item) => item.text)).toEqual(["hello", "Forward to telegram/test/chat failed: timeout"]);
+    const unread = await store.readUnreadMessages(roomID, 0, 100, sessionID, "reader");
+    expect(unread.items.map((item) => item.text)).toEqual(["hello", "Forward to telegram/test/chat failed: timeout"]);
   });
 
   test("migrates complete JSON history once and keeps working window bounded", async () => {

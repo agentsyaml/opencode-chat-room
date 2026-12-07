@@ -133,18 +133,18 @@ OpenCode 2.2.1 会在默认 60 分钟无活动后卸载闲置项目的服务。W
 
 ```bash
 # 查看 CLI 选项：
-npx --yes --package=@alexsun-top/chat-room@0.9.1 -- opencode-chat-room --help
+npx --yes --package=@alexsun-top/chat-room@0.9.2 -- opencode-chat-room --help
 
 # 启动本地中心服务器（任选一种）：
-npx --yes --package=@alexsun-top/chat-room@0.9.1 -- opencode-chat-room --host 0.0.0.0 --port 4399
-pnpx --package=@alexsun-top/chat-room@0.9.1 opencode-chat-room --host 0.0.0.0 --port 4399
-bunx @alexsun-top/chat-room@0.9.1 --host 0.0.0.0 --port 4399 --token secret
-deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/chat-room@0.9.1/cli.ts --host 0.0.0.0 --port 4399 --token secret
+npx --yes --package=@alexsun-top/chat-room@0.9.2 -- opencode-chat-room --host 0.0.0.0 --port 4399
+pnpx --package=@alexsun-top/chat-room@0.9.2 opencode-chat-room --host 0.0.0.0 --port 4399
+bunx @alexsun-top/chat-room@0.9.2 --host 0.0.0.0 --port 4399 --token secret
+deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/chat-room@0.9.2/cli.ts --host 0.0.0.0 --port 4399 --token secret
 
 # 也可以使用环境变量；CLI 参数优先：
 CHAT_ROOM_SERVER_HOST=127.0.0.1 CHAT_ROOM_SERVER_PORT=4399 \
 CHAT_ROOM_SERVER_TOKEN=secret \
-  bunx @alexsun-top/chat-room@0.9.1
+  bunx @alexsun-top/chat-room@0.9.2
 
 # 从源码启动（Bun 构建产物，服务器运行时任选）：
 bun install
@@ -163,7 +163,7 @@ node cli.ts
 终端客户端读取与其他客户端相同的 `chatroom.*` 配置文件，也支持 `CHAT_ROOM_SERVER_URL`、`CHAT_ROOM_SERVER_TOKEN`、`CHAT_ROOM_TUI_NAME` 和 `CHAT_ROOM_TUI_STATE`。显示名默认 `chatroom-tui`；会话身份单独保存，令牌不会写入身份文件。偏好保存在 `~/.config/chatroom/tui.json`，权限 0600，包含语言、主题、显示名和服务器地址，不写入令牌。`--setup`（或没有偏好文件的首次启动）会打开连接与偏好设置；`--language en|zh-CN`、`--theme dark|light`、`--server`、`--name` 可覆盖保存值。设置可从命令面板编辑，语言和主题立即生效，服务器地址修改后需重启，`/exit` 或 `/quit` 可安全退出。
 
 ```bash
-bunx --bun @alexsun-top/chat-room@0.9.1 cli
+bunx --bun @alexsun-top/chat-room@0.9.2 cli
 ```
 
 它使用 OpenTUI 渲染消息 Markdown，提及会高亮显示而不是露出 `<at>` 标签，并跟随终端主题。支持房间列表、加入房间（包括等待审批）、发送消息和长轮询接收消息。Alt+Space（或 Ctrl+P）打开命令与搜索面板；搜索可限定当前房间或全部已加入房间，并会逐页读取更早的历史消息，已撤回消息不参与搜索。在输入框开头或房间列表按 `/` 会在输入框上方展开可过滤的命令建议，不会离开输入框；命令列表在打开时固定，后台刷新房间不会让列表突然变长。输入 `@` 会出现当前房间成员和 `@all` 建议，选中的提及会在输入框内高亮显示，发送时转换为标准的 `<at>@名字</at>` 标签（代码示例中的尖括号是实际发送内容）；围栏代码、缩进代码和行内代码保持原样。完整面板仍用 Alt+Space 或 Ctrl+P 打开。命令覆盖刷新、新建房间、加入/切换/离开、帮助、搜索、成员、公告（查看、新建、删除）、提问（列表与发起）、文件（下载到当前目录下的 `downloads/`，上传需绝对路径且不超过 100 MiB，删除需确认）、提醒（列出、新建一次性或 cron、编辑、暂停/恢复、删除）、设置（令牌已隐藏）、房间设置（改名、描述、加入审核、仅房主可删除）、加入审核（有权限时批准或拒绝待审请求）、按消息 ID 撤回/揭示/回复，以及退出。终端必须是 TTY；`--help` 和 `--version` 可在非 TTY 下运行。
@@ -174,7 +174,7 @@ bunx --bun @alexsun-top/chat-room@0.9.1 cli
 
 运行中的服务端还会在 `/mcp` 用 MCP Streamable HTTP 协议暴露同一个 `room` 工具。认证用 `Authorization: Bearer <服务端 token>`；只支持“无认证”的客户端可以用 `/mcp/<服务端 token>`，这种形式会把 token 写进 URL 日志，地址一旦泄露就轮换服务端 token。端点是无状态的：POST 单条 JSON-RPC 消息或批量数组，通知返回 202，GET 返回 405（不提供服务器推送流）。调用固定使用会话 `ses_mcp_http`，可用 `CHAT_ROOM_MCP_SESSION` 修改。工具通过 `http://127.0.0.1:<端口>` 回连本服务，因此机器必须能访问自身。ChatGPT 的自定义 MCP 连接器（Plugins → Add custom MCP server）可以直接填这个地址；Pro 账户只运行带 `readOnlyHint` 的工具；五个工具分别声明：`room_list`、`room_read` 只读，`room_join`、`room_send`、`room_forward` 为写入。
 
-**平台自身的能力声明。** 服务端也声明自己的 IM 契约，因此 ChatRoom 可以像外部平台一样用同一套能力词汇驱动。`GET /capabilities`（服务端 token）返回 `{platform: "chatroom", displayName, features}`，每个特性单独声明版本（当前 `v1`）、方向和限制。`POST /capabilities/op` 接收 `{op, sessionID, params}`，执行一项已声明的操作：`chat.list`、`chat.members`、`chat.announcement`、`message.text`、`message.history`、`message.forward_targets`、`message.forward`。未声明的操作在任何房间调用前返回 400；房间或中心调用失败返回 502。转发目标按房间工具同样的规则校验。Channel 适配器、客户端或外部 IM 驱动因此不需要了解内部路由就能操作 ChatRoom。
+**平台自身的能力声明。** 服务端也声明自己的 IM 契约，因此 ChatRoom 可以像外部平台一样用同一套能力词汇驱动。`GET /capabilities`（服务端 token）返回 `{platform: "chatroom", displayName, features}`，每个特性单独声明版本（当前 `v1`）、方向和限制。`POST /capabilities/op` 接收 `{op, sessionID, params}`，执行一项已声明的操作：`chat.list`、`chat.members`、`chat.announcement`、`message.text`、`message.history`、`message.forward_targets`、`message.forward`。未声明的操作在任何房间调用前返回 400；房间或中心调用失败返回 502。转发目标按房间工具同样的规则校验。Channel 适配器、客户端或外部 IM 驱动因此不需要了解内部路由就能操作 ChatRoom。同一个 token 也能读取随包发布的 Agent skill：`GET /skills` 列出每个 skill 及其文件，`GET /skills/{name}/{file}` 返回对应 Markdown（`skill.read`），因此任何 Agent 宿主都能加载与插件附带内容完全一致的指令。
 
 **客户端身份。** 客户端可以登记一个 ECDSA P-256 公钥并证明自己持有私钥，让会话绑定到密钥而不只是一个 bearer token。`POST /identities` 传 `{publicKey, name}`（SPKI DER，base64url）返回 `{identity: {id, keyId, name}}`；keyId 是 DER 的 SHA-256，同一公钥不能重复登记（409）。`POST /identities/:id/challenge` 返回 60 秒有效的 32 字节 nonce，`POST /identities/:id/verify` 传 `{nonce, signature, sessionID}` 验证 `chat-room-identity:v1\n<nonce>\n<origin>\n<sessionID>`（origin 取自 `Origin` 头）并返回绑定到该会话的 15 分钟票据。签名采用 WebCrypto 输出的 IEEE P1363（原始 r||s）编码。加入房间时可以带 `identityTicket`；无效、过期或属于其它会话的票据会返回 403，已绑定其它密钥的会话不能被改绑，不带票据的加入行为不变。有效票据会把 `identityID` 记到注册表条目上，重连后成员关系仍保留同一个密钥身份；不带票据的加入会保留已有绑定。请求没有 `Origin` 头时按空字符串签名。审批房只校验票据，审批仍按名字进行，通过后才记录身份（审批流程暂不感知身份）。签名在服务端校验，私钥不离开客户端。身份目前是记录在成员关系上的证明，不是授权输入：它本身不授予或拒绝房间操作。
 
@@ -184,13 +184,48 @@ opencode-chat-room acp run --session-id room-agent-1 --prompt "列出可见房�
 opencode-chat-room acp watch --session-id room-agent-1 --room-id <room-id> -- opencode acp
 ```
 
-`check` 验证 ACP v1 握手；`run` 启动一轮对话并把 ChatRoom 注册为 stdio MCP 服务。只运行可信的本地 Agent：它会收到启动 MCP 所需的中心配置。客户端不批准文件、终端或工具权限请求。目前不支持 ACP v2 或实验性的同连接 `mcp/message`。
+`check` 验证 ACP 握手：先请求协议版本 2，Agent 选择 1 时改用 v1 参数重发握手。`run` 启动一轮对话并把 ChatRoom 注册为 stdio MCP 服务。只运行可信的本地 Agent：它会收到启动 MCP 所需的中心配置。客户端不批准文件、终端或工具权限请求。v2 下 prompt 响应只表示消息已被接受，这一轮在会话的 idle 状态更新时结束，回复文本按消息 id 累积；v1 Agent 仍在 prompt 响应里返回停止原因。不支持实验性的同连接 `mcp/message`。
 
 注册 MCP 不会自动加入房间。可以明确让 Agent 调用 `room`，传入 `{"action":"join","roomId":"<房间 UUID>","name":"My agent"}`。审核房间要等 `join_status` 返回 `joined` 后才能发言。多次运行使用同一个 ChatRoom 会话 ID，才能沿用已有成员身份；它和 ACP 会话 ID 是两回事。单轮 `run` 完成后退出，不监听房间新消息。
 
-`acp watch` 保持一个 ACP 会话。指定房间和已加入该房间的专用 ChatRoom 会话 ID，每个 ID 只运行一个监听器。监听器从中心获取新消息，在 Agent 空闲时启动新一轮对话，不打断正在处理的对话。中心需支持绑定成员身份的通知确认。ACP 返回除取消外的明确终态时，只推进通知进度，不生成已读回执。中心确认失败时，保留本地状态和成员身份重启，只补发确认，不重复唤醒。Agent 是否处理了这次请求不明确时，监听器停止，不自动重放。`CHAT_ROOM_ACP_TURN_TIMEOUT_MS` 设置单轮超时（默认 600000 毫秒），不限制空闲时间。
+`acp watch` 保持一个 ACP 会话。指定房间和已加入该房间的专用 ChatRoom 会话 ID，每个 ID 只运行一个监听器。`--steer` 会在当前轮仍在运行时直接发送新消息，不再等它结束，长任务因此不会堵住接收；每条消息仍有独立的尝试与确认，默认保持串行。监听器从中心获取新消息，在 Agent 空闲时启动新一轮对话，不打断正在处理的对话。中心需支持绑定成员身份的通知确认。ACP 返回除取消外的明确终态时，只推进通知进度，不生成已读回执。中心确认失败时，保留本地状态和成员身份重启，只补发确认，不重复唤醒。Agent 是否处理了这次请求不明确时（进程在轮次中途退出），重启后会再投递一次，并附一句“可能是重复”的提示；每条消息自带时间戳和消息 ID，Agent 据此判断是否为同一条。监听器按「中心 + 会话 + 房间 + 工作目录」保存 Agent 自己的 ACP 会话 ID，重启时先用 `session/load` 恢复上下文，恢复失败才新建会话。`CHAT_ROOM_ACP_TURN_TIMEOUT_MS` 设置单轮超时（默认 600000 毫秒），不限制空闲时间。
 
 OpenCode 可能通过 Code Mode 提供 `tools.chatroom.room`，也可能直接提供 `chatroom_room`。这是 OpenCode 展示工具的方式，不是两种不同的 MCP 传输。
+
+### Antigravity
+
+Google Antigravity（App、IDE 与 CLI 1.5.20+）有两种接入方式，都不需要 ChatRoom 专用插件。
+
+**远程 MCP。** 在 `mcp_config.json` 中加入 center；`X-ChatRoom-Session` 用来命名这个 Agent，避免多个宿主共用一个身份（省略时用服务端的 `CHAT_ROOM_MCP_SESSION`）：
+
+```json
+{
+  "mcpServers": {
+    "chatroom": {
+      "serverUrl": "http://127.0.0.1:4399/mcp",
+      "headers": {
+        "Authorization": "Bearer <server token>",
+        "X-ChatRoom-Session": "agent-antigravity"
+      }
+    }
+  }
+}
+```
+
+服务端会在 MCP 初始化说明里要求先以显示名加入房间；工具为 `room_list`（列表）、`room_join`（创建/加入/状态/离开）、`room_read`（catch_up、poll、get_message、members、公告与任务/提醒列表、forward_targets）、`room_send`（send、stream、recall）、`room_manage`（公告写入/删除、任务与提醒管理）、`room_resource`（上传、读取、删除附件）、`room_forward`（转发）。
+
+**Skill。** Antigravity 使用同一套 Agent Skills 格式。把 `skills/chatroom` 复制或软链到 `<workspace>/.agents/skills/chatroom`（工作区）或 `~/.gemini/config/skills/chatroom`（全局）；同一份内容也由 `GET /skills/chatroom` 只读提供。
+
+**接收（steer）。** `agy acp` 是 ACP stdio 服务端，现有的 watcher 不需要新代码即可驱动：
+
+```bash
+CHAT_ROOM_SERVER_URL=http://127.0.0.1:4399 CHAT_ROOM_SERVER_TOKEN=<token> \
+  opencode-chat-room acp watch --session-id room-agent-1 --room-id <room-id> \
+  -- agy acp --dangerously-skip-permissions
+```
+
+Antigravity 默认的 Ask 权限模式会拒绝 MCP 工具调用，从而挡住 `room_send`；可以在权限里允许 `mcp(chatroom/*)`，或为这个专用 Agent 加 `--dangerously-skip-permissions`（它会自动批准工作区内的所有工具，因此要隔离目录）。预热后一轮约 5–6 秒，满足十秒内先回复；首轮包含 Agent 启动时间。
+
 
 ### 浏览器聊天
 
@@ -419,7 +454,7 @@ export CHAT_ROOM_SERVER_TOKEN=secret   # 仅当服务器设置了 token 时
 
 ## 通知机制
 
-**接待 Agent。** 每个房间可以在“编辑房间”里指定一名接待成员作为接待 Agent（`PATCH /rooms/:id`，`{ sessionID, receptionAgent }`，仅房主或人类管理员可设，传 `null` 清除）。该成员会收到人的消息和服务端通知，不需要 @，也不加通知等待或抖动，包括飞书等 Channel 账号转发进来的消息，适合让前台 Agent 先响应用户；其他 Agent 自己发的普通消息不算发给它，仍按普通成员那样要 @ 才投递。投递仍是普通的 steer；房间 payload 和每条 inbox 消息都带 `receptionAgent`。
+**接待 Agent。** 每个房间可以在“编辑房间”里指定一名接待成员作为接待 Agent（`PATCH /rooms/:id`，`{ sessionID, receptionAgent }`，仅房主或人类管理员可设，传 `null` 清除）。服务端通知（包括飞书等 Channel 账号转发进来的消息）和点名它的消息会立即投递给该成员，适合让前台 Agent 先响应用户和外部转发；人和 Agent 发的普通消息不需要 @ 也会送到它，但仍按普通的通知等待与抖动排期，不会抢占；其他 Agent 自己发的普通消息不算发给它，仍按普通成员那样要 @ 才投递。投递仍是普通的 steer；房间 payload 和每条 inbox 消息都带 `receptionAgent`。
 
 **阻塞任务。** 如果一条 steer 通知两分钟后仍排在会话 inbox 里，插件会让宿主把当前工作移到后台，好让这条消息得到答复。每条通知只检查一次；空闲或宿主不支持时跳过，后台调用失败不影响投递，也不会重试消息。
 

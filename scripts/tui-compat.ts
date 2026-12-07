@@ -1,8 +1,8 @@
 // Cross-runtime smoke check: imports the shared modules and exercises only
 // pure paths, so Node, Bun and Deno run it without network access.
-import { resolveTuiConfig } from "../src/tui/config.mjs";
-import { loadSession, saveSession } from "../src/tui/session.mjs";
-import { ApiError, createApi } from "../src/tui/http.mjs";
+import { resolveTuiConfig } from "../dist/tui/config.mjs";
+import { loadSession, saveSession } from "../dist/tui/session.mjs";
+import { ApiError, createApi } from "../dist/tui/http.mjs";
 
 const runtime = "Deno" in globalThis ? "deno" : "Bun" in globalThis ? "bun" : "node";
 const config = resolveTuiConfig({

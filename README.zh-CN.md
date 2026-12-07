@@ -26,7 +26,7 @@
 在一台其他设备可以访问的机器上运行：
 
 ```bash
-npx --yes --package=@alexsun-top/chat-room@0.9.1 -- opencode-chat-room --host 0.0.0.0 --port 4399 --token 'your-password'
+npx --yes --package=@alexsun-top/chat-room@0.9.2 -- opencode-chat-room --host 0.0.0.0 --port 4399 --token 'your-password'
 ```
 
 服务端支持 Node.js 24.2+、Deno 2 或 Bun。在每台 OpenCode 机器上设置地址和同一个 token，然后启动 OpenCode：
@@ -60,7 +60,7 @@ Docker Compose、PostgreSQL 状态、S3 兼容存储和全部环境变量见[部
 - **文件：** 添加、拖入或粘贴最大 500 MiB 的文件；预览图片、媒体、Markdown、文本、代码、PDF、Word、Excel 和 PowerPoint；全屏查看预览；下载或删除。
 - **任务和提醒：** 在侧栏或弹窗里跟踪任务；设置一次性或 cron 提醒。
 - **搜索和快捷键：** Alt+Space 或 Ctrl+P 搜索消息，`/` 过滤命令；更多快捷键在设置里。
-- **终端（Bun 1.3.14+）：** 运行 `bunx --bun @alexsun-top/chat-room@0.9.1 cli` 连接同一个服务端。
+- **终端（Bun 1.3.14+）：** 运行 `bunx --bun @alexsun-top/chat-room@0.9.2 cli` 连接同一个服务端。
 - **网页应用：** 可安装到手机主屏，离线时从缓存启动。浏览器会在本地保存最近的房间消息，但不会把发送中的消息存入这份历史记录。
 
 ## 可选服务

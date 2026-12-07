@@ -17,7 +17,7 @@ import type { QueueTransport } from "../center/queue-transport.ts";
 import { pollOwnedSessions } from "./v2-receiver.ts";
 import { watchBlockedSession } from "./blocked-watch.ts";
 import { sessionInboxIDs } from "./background.ts";
-import { pollKnownSessions } from "../../plugin.ts";
+import { pollKnownSessions } from "../plugin.ts";
 import { locallyOwnedSessions, reportAgentPresence } from "../agent/agent-presence.ts";
 import { flushReceiptCandidates, flushReceiptDeliveries, receiptDestination } from "../agent/agent-receipts.ts";
 import { startServer } from "../platform/http-server.ts";

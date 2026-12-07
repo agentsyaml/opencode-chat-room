@@ -1,6 +1,6 @@
 // Room listing, creation, room snapshots and the session registry.
 import { randomUUID } from "node:crypto";
-import { readRoomSummaries, readState, writeState, type RegistryEntry } from "../../state/store.ts";
+import { countUnreadMessages, readRoomSummaries, readState, writeState, type RegistryEntry } from "../../state/store.ts";
 import { isReceiverOwnerID } from "../../state/receiver-owner.ts";
 import { jsonObject } from "../json-body.ts";
 import { roomPayload } from "../room-payload.ts";
@@ -52,6 +52,9 @@ export async function roomListRoutes(req: Request, url: URL): Promise<Response |
         if (offset < 0) return json({ error: "offset must be a non-negative integer" }, 400);
       }
     }
+    // Per-room unread counts let the sidebar show a number for a room this tab
+    // never opened; the browser still owns its own watermark.
+    const unread = caller ? await countUnreadMessages(caller) : {};
     const rows = await readState((svc, registry) => svc.listRooms()
       .filter((room) => room.kind !== "direct" ? true : !!caller && room.directSessionIDs?.includes(caller))
       .map((room) => ({ room, entry: caller ? registry[room.id]?.[caller] : undefined })));
@@ -61,7 +64,7 @@ export async function roomListRoutes(req: Request, url: URL): Promise<Response |
     const rooms = [];
     for (const { room, entry } of page) {
       // The browser keeps its watermark per tab; a new tab starts from this one.
-      rooms.push({ ...await roomPayload(room), joined: Boolean(entry), ...(entry?.lastReadTs ? { lastReadTs: entry.lastReadTs } : {}) });
+      rooms.push({ ...await roomPayload(room), joined: Boolean(entry), ...(entry?.lastReadTs ? { lastReadTs: entry.lastReadTs } : {}), ...(unread[room.id] ? { unread: unread[room.id] } : {}) });
     }
     if (limit === undefined) return json(rooms);
     const nextOffset = offset + rooms.length < rows.length ? offset + rooms.length : null;

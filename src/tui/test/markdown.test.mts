@@ -8,8 +8,8 @@ import {
   createMentionInlineHook,
   formatAttachments,
   prepareMarkdown,
-} from "../markdown.mjs";
-import { themeFor } from "../ui-theme.mjs";
+} from "../markdown.mts";
+import { themeFor } from "../ui-theme.mts";
 
 test("prepareMarkdown marks prose mentions and leaves code untouched", () => {
   const source = [

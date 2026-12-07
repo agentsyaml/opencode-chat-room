@@ -22,7 +22,7 @@ if (!childMode) {
   });
 } else {
   test("agent message text accepts 5000 characters and rejects 5001", async () => {
-    const { roomArgs } = await import("../../plugin");
+    const { roomArgs } = await import("../plugin");
     const { roomSchema } = await import("../runtime/v2-plugin.ts");
     const longest = "x".repeat(5000);
     for (const schema of [roomArgs, roomSchema()]) {

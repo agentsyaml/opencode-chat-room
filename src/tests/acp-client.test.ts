@@ -7,13 +7,15 @@ import { runAcp } from "../acp/client.ts";
 
 const directory = mkdtempSync(path.join(tmpdir(), "chat-room-acp-"));
 const agentFile = path.join(directory, "agent.mjs");
-const cliEntry = path.resolve(import.meta.dir, "../../cli.ts");
+const cliEntry = path.resolve(import.meta.dir, "../../src/cli.ts");
 const AGENT = [
   'import { spawn } from "node:child_process";',
   'import { appendFileSync, writeFileSync } from "node:fs";',
   'import readline from "node:readline";',
   'const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");',
   'const version = process.env.FAKE_ACP_VERSION || "1";',
+  'const v2 = process.env.FAKE_ACP_V2 === "1";',
+  'let initializes = 0;',
   'const badFrame = process.env.FAKE_ACP_BAD_FRAME;',
   'process.stderr.write("secret-agent-stderr\\n");',
   'if (process.env.FAKE_ACP_PID_FILE) writeFileSync(process.env.FAKE_ACP_PID_FILE, String(process.pid));',
@@ -63,7 +65,9 @@ const AGENT = [
   '  }',
   '  if (msg.method === "initialize") {',
   '    if (badFrame === "json") { process.stdout.write("{bad\\n"); return; }',
-  '    const result = { protocolVersion: Number(version), agentInfo: { name: "fake", version: "1" }, agentCapabilities: {}, authMethods: [] };',
+  '    initializes += 1;',
+  '    if (process.env.FAKE_ACP_INIT_COUNT) writeFileSync(process.env.FAKE_ACP_INIT_COUNT, String(initializes));',
+  '    const result = v2 ? { protocolVersion: 2, capabilities: { session: { mcp: { stdio: {} } } }, info: { name: "fake", version: "2" }, authMethods: [] } : { protocolVersion: Number(version), agentInfo: { name: "fake", version: "1" }, agentCapabilities: {}, authMethods: [] };',
   '    if (badFrame === "jsonrpc") { process.stdout.write(JSON.stringify({ id: msg.id, result }) + "\\n"); return; }',
   '    if (badFrame === "response") { send({ jsonrpc: "2.0", id: msg.id, result, error: { code: -1, message: "bad" } }); return; }',
   '    if (badFrame === "response-id") { send({ jsonrpc: "2.0", id: "nope", result }); return; }',
@@ -78,6 +82,13 @@ const AGENT = [
   '    if (process.env.FAKE_ACP_MCP_CAPTURE) writeFileSync(process.env.FAKE_ACP_MCP_CAPTURE, JSON.stringify(mcp));',
   '    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-fake" } });',
   '  } else if (msg.method === "session/prompt") {',
+  '    if (v2) {',
+  '      send({ jsonrpc: "2.0", id: msg.id, result: { messageId: "m-user" } });',
+  '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message", messageId: "m-agent", content: [{ type: "text", text: "v2 " }] } } });',
+  '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", messageId: "m-agent", content: { type: "text", text: "hello" } } } });',
+  '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" } } });',
+  '      return;',
+  '    }',
   '    if (process.env.FAKE_ACP_PERMISSION === "1") {',
   '      const id = nextId++;',
   '      const response = waitFor(id);',
@@ -123,7 +134,7 @@ const center = Bun.serve({
 const keys = [
   "CHAT_ROOM_CONFIG", "CHAT_ROOM_SERVER_URL", "CHAT_ROOM_SERVER_TOKEN", "CHAT_ROOM_ACP_TIMEOUT_MS",
   "FAKE_ACP_VERSION", "FAKE_ACP_HANG", "FAKE_ACP_PERMISSION", "FAKE_ACP_AGENT_REQUEST",
-  "FAKE_ACP_BAD_FRAME",
+  "FAKE_ACP_BAD_FRAME", "FAKE_ACP_V2", "FAKE_ACP_INIT_COUNT",
   "FAKE_ACP_CAPTURE", "FAKE_ACP_MCP_CAPTURE", "FAKE_ACP_PID_FILE", "FAKE_ACP_PERMISSION_CAPTURE",
   "FAKE_ACP_REQUEST_CAPTURE", "FAKE_ACP_CANCEL_CAPTURE",
 ] as const;
@@ -207,7 +218,7 @@ test("run registers the exact stdio MCP server and completes one turn", async ()
   expect(mcp[0]?.error).toMatchObject({ code: -32601 });
   expect(mcp[1]?.result?.protocolVersion).toBe("2025-11-25");
   expect(mcp[2]?.result?.tools?.map((tool) => tool.name)).toEqual([
-    "room_list", "room_join", "room_read", "room_send", "room_forward",
+    "room_list", "room_join", "room_read", "room_send", "room_manage", "room_resource", "room_forward",
   ]);
   expect(mcp[3]?.result?.content?.[0]?.text).toContain("r1 (dev): 2 members");
   expect(mcp[3]?.result?.isError).toBe(false);
@@ -252,14 +263,48 @@ test("check reports negotiated capabilities without creating a session", async (
   expect(existsSync(captureFile)).toBe(false);
 });
 
-test("check refuses an agent that does not negotiate ACP v1", async () => {
+test("check refuses an agent that negotiates neither v1 nor v2", async () => {
   const captureFile = path.join(directory, "mismatch.json");
-  setEnv({ FAKE_ACP_VERSION: "2", FAKE_ACP_CAPTURE: captureFile });
+  setEnv({ FAKE_ACP_VERSION: "3", FAKE_ACP_CAPTURE: captureFile });
   const result = await call(["check", "--", process.execPath, agentFile]);
   expect(result.code).toBe(1);
   expect(result.stdout).toBe("");
-  expect(result.stderr).toContain("version 1");
+  expect(result.stderr).toContain("version 1 or 2");
   expect(existsSync(captureFile)).toBe(false);
+});
+
+test("check reports protocol version 2 for a v2 agent", async () => {
+  setEnv({ FAKE_ACP_V2: "1" });
+  const result = await call(["check", "--", process.execPath, agentFile]);
+  expect(result.code).toBe(0);
+  const summary = JSON.parse(result.stdout) as { protocolVersion: number; agent?: { name?: string } };
+  expect(summary.protocolVersion).toBe(2);
+  expect(summary.agent?.name).toBe("fake");
+});
+
+test("a v2 agent completes a turn from state updates and a stdio MCP entry", async () => {
+  const captureFile = path.join(directory, "session-v2.json");
+  setEnv({ FAKE_ACP_V2: "1", FAKE_ACP_CAPTURE: captureFile, CHAT_ROOM_SERVER_URL: center.url.origin });
+  const result = await call([
+    "run", "--session-id", "ses-acp-v2", "--prompt", "hello",
+    "--cwd", directory, "--", process.execPath, agentFile,
+  ]);
+  expect(result).toEqual({ code: 0, stdout: "v2 hello\n", stderr: "" });
+  const declaration = JSON.parse(readFileSync(captureFile, "utf8")) as {
+    mcpServers: Array<{ type?: string; name?: string }>;
+  };
+  expect(declaration.mcpServers[0]).toMatchObject({ type: "stdio", name: "stdio" === "stdio" ? "chatroom" : "chatroom" });
+});
+
+test("a v1 agent sees the handshake repeated with v1 parameters", async () => {
+  const countFile = path.join(directory, "init-count.txt");
+  setEnv({ FAKE_ACP_INIT_COUNT: countFile, CHAT_ROOM_SERVER_URL: center.url.origin });
+  const result = await call([
+    "run", "--session-id", "ses-acp-v1", "--prompt", "hello",
+    "--cwd", directory, "--", process.execPath, agentFile,
+  ]);
+  expect(result.code).toBe(0);
+  expect(readFileSync(countFile, "utf8")).toBe("2");
 });
 
 test("malformed peer frames are rejected as protocol errors", async () => {

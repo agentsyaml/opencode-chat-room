@@ -11,12 +11,11 @@ FROM deps AS build
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
-COPY cli.ts plugin.ts index.ts ./
 COPY scripts/build-web.ts ./scripts/
 COPY src ./src
 COPY packages/chat-room-channeld ./packages/chat-room-channeld
 RUN bun run build:web && bun run build:cli && bun run build:channeld-mock \
-    && rm -rf src/server/chat-src && rm -f src/server/sw.ts
+    && rm -rf src/web
 
 FROM base
 
@@ -28,13 +27,9 @@ ENV NODE_ENV=production \
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY --from=build /app/src/state/pg-worker.mjs /app/src/state/pg-worker.mjs
-COPY --from=build /app/src/state/pg-sql.mjs /app/src/state/pg-sql.mjs
-COPY --from=build /app/src/tui ./src/tui
 COPY --from=build /app/packages/chat-room-channeld/dist ./packages/chat-room-channeld/dist
-COPY --from=build /app/packages/chat-room-channeld/src/pg/worker.mjs ./packages/chat-room-channeld/src/pg/worker.mjs
-COPY --from=build /app/packages/chat-room-channeld/src/pg/sql.mjs ./packages/chat-room-channeld/src/pg/sql.mjs
 COPY package.json ./
+COPY skills ./skills
 COPY LICENSE ./
 COPY --from=build /app/src/server ./src/server
 

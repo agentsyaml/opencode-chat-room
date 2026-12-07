@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTestRenderer } from "@opentui/core/testing";
-import { createTui } from "../ui.mjs";
-import type { Tui } from "../ui.mjs";
+import { createTui } from "../ui.mts";
+import type { Tui } from "../ui.mts";
 import type { CliRenderer } from "@opentui/core";
-import { themeFor } from "../ui-theme.mjs";
+import { themeFor } from "../ui-theme.mts";
 import { apiDouble, makeApp } from "./app-fixture.mjs";
 import type { ApiDouble } from "./app-fixture.mjs";
-import type { AppSettings } from "../app-types.mjs";
-import type { ChatMessage } from "../messages.mjs";
-import type { RoomWire } from "../wire.mjs";
+import type { AppSettings } from "../app-types.mts";
+import type { ChatMessage } from "../messages.mts";
+import type { RoomWire } from "../wire.mts";
 
 const rooms: [RoomWire, RoomWire] = [
   { id: "r1", name: "general", participants: [{ id: "alex", name: "alex" }, { id: "bob", name: "bob" }], joined: true },

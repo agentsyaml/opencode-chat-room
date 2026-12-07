@@ -14,7 +14,7 @@ test("the bundled CLI finds its skill and CLI entry from the package layout", ()
     symlinkSync(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
     writeFileSync(path.join(root, "config.json"), "{}");
     const build = spawnSync(process.execPath, [
-      "build", "cli.ts", "--target=node", "--packages", "external",
+      "build", "src/cli.ts", "--target=node", "--packages", "external",
       "--outfile", path.join(root, "dist", "cli.js"),
     ], { cwd: process.cwd(), encoding: "utf8" });
     expect(build.stderr).not.toContain("error:");

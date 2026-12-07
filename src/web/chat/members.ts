@@ -1,5 +1,5 @@
 import { LS } from "./state.js";
-import { canRemoveMember, memberRoleBadge } from "./admin-badge.js";
+import { canRemoveMember, channelBadge, memberRoleBadge } from "./admin-badge.js";
 import type { App, I18nElement, Member, ReceiptData, Room } from "./app-types.js";
 
 const errorStatus = (error: unknown): number | undefined =>
@@ -76,8 +76,19 @@ export function initMembers(app: App) {
       const actionKey = rosterKey(active), actionsChanged = renderedRoster !== actionKey;
       if (actionsChanged || signature(rows.map((row) => ({ sessionID: row.dataset.memberSessionId, name: row.dataset.memberName, type: row.dataset.memberType }))) !== signature(members)) {
         const nextRows = document.createDocumentFragment();
+        const nextChannels = document.createDocumentFragment();
         const selfIsAgent = members.find((member) => member.sessionID === LS.sessionID)?.type === "agent";
         for (const member of members) {
+          // A channel account relays one external account; it is not a person or
+          // an agent, so it gets its own section, a channel badge and no actions.
+          if (member.type === "channel") {
+            const row = document.createElement("li"), identity = document.createElement("span");
+            row.dataset.memberSessionId = member.sessionID; row.dataset.memberName = member.name; row.dataset.memberType = member.type;
+            identity.className = "member-identity";
+            identity.append(document.createTextNode(member.name), channelBadge(app));
+            row.append(identity); nextChannels.append(row);
+            continue;
+          }
           const row = document.createElement("li"), name = document.createElement("span"), identity = document.createElement("span"), actions = document.createElement("span");
           row.dataset.memberSessionId = member.sessionID; row.dataset.memberName = member.name; row.dataset.memberType = member.type;
           name.textContent = member.name; identity.className = "member-identity"; identity.append(name);
@@ -94,10 +105,15 @@ export function initMembers(app: App) {
           row.append(actions); nextRows.append(row);
         }
         list.replaceChildren(nextRows);
+        const channelList = $("#channelMemberList"), channelSection = $("#channelMembers");
+        if (channelList && channelSection) {
+          channelList.replaceChildren(nextChannels);
+          channelSection.hidden = channelList.childElementCount === 0;
+        }
+        const memberEmpty = $("#memberEmpty");
+        if (memberEmpty) memberEmpty.hidden = list.childElementCount > 0;
         renderedRoster = actionKey;
       } else for (const member of members) updateActivity(list.querySelector(`[data-member-session-id="${CSS.escape(member.sessionID)}"]`), member, app);
-      const memberEmpty = $("#memberEmpty");
-      if (memberEmpty) memberEmpty.hidden = members.length > 0;
       void app.refreshJoinRequests?.();
       app.queueReceiptObservation?.();
       app.state.memberRefreshTimer = window.setTimeout(() => {

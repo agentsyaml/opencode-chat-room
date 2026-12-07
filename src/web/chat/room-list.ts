@@ -110,20 +110,27 @@ function stepRoom(app: App, roomId: string, joined: boolean, step: number) {
   moveRoom(app, roomId, target.id);
 }
 
-let dropMarked: HTMLElement | null = null;
+// One insertion line for every drag: an element between rows, never an edge on
+// two neighbouring rows (which read as two different drop positions).
+let dropLine: HTMLElement | null = null;
 let dropAfter = false;
 
 function clearDropMark() {
-  dropMarked?.classList.remove("drop-before", "drop-after");
-  dropMarked = null;
+  dropLine?.remove();
+  dropLine = null;
 }
 
 function markDrop(element: HTMLElement, after: boolean) {
-  if (dropMarked === element && dropAfter === after) return;
-  clearDropMark();
-  dropMarked = element;
+  const row = element.closest("li");
+  if (!row) return;
+  if (!dropLine) {
+    dropLine = document.createElement("li");
+    dropLine.className = "room-drop-line";
+    dropLine.setAttribute("aria-hidden", "true");
+  }
+  if (after) row.after(dropLine);
+  else row.before(dropLine);
   dropAfter = after;
-  element.classList.add(after ? "drop-after" : "drop-before");
 }
 
 function dropTargetAt(x: number, y: number) {
@@ -186,7 +193,11 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
       status.className = "r-status";
       app.setText(status, joined ? "joined" : pending ? "joinPendingStatus" : approval ? "joinRequired" : "joinAction");
       button.append(name, kind, meta, preview, status);
-      const unread = entry && app.state.room?.id !== room.id ? (entry.unreadOverflow ? 100 : entry.unreadIds.size) : 0;
+      // A room this tab never opened has no local unread list; the count comes
+      // from the room listing so the number still appears in the sidebar.
+      const unread = entry && app.state.room?.id !== room.id
+        ? (entry.unreadOverflow ? 100 : Math.max(entry.unreadIds.size, Number(room.unread) || 0))
+        : 0;
       const openQuestions = Number(shownRoom.openQuestions) || 0;
       // Joined rooms an admin owns may hold requests; the marker shares the badge
       // corner with question and unread badges instead of replacing them.

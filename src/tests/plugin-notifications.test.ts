@@ -610,7 +610,7 @@ describe.serial("local V2 notification admission", () => {
     } finally { globalThis.fetch = originalFetch; }
   });
 
-  test("the reception agent skips the notification delay", async () => {
+  test("a reception agent answers a notice or a mention at once and paces the rest", async () => {
     const room = `room-${crypto.randomUUID()}`;
     const ownerID = "123e4567-e89b-42d3-a456-426614174005";
     let notification = "";
@@ -620,21 +620,27 @@ describe.serial("local V2 notification admission", () => {
     globalThis.fetch = (async (input: string | URL | Request) => String(input).includes("/registry")
       ? Response.json({ [sessionID]: { protocol: "v2", receiverOwnerID: ownerID, name: "bob" }, peer: { protocol: "v2", name: "alice" } })
       : Response.json({ ok: true })) as unknown as typeof fetch;
+    const send = (item: import("../server/inbox.ts").InboxItem) => inbox.pushItemsToSession(
+      { center: "http://center.invalid", token: "test" }, sessionID, [item], {
+        protocol: "v2", receiverOwnerID: ownerID,
+        backgroundSession: async () => true,
+        promptQueue: async (sid, id, text, delivery) => { notification = text; return { id, sessionID: sid, delivery }; },
+      });
     try {
-      const ordinary = { ...msg, id: "paced", roomId: room, roomName: "desk", text: "no wait", createdAt: 300 };
-      await inbox.pushItemsToSession({ center: "http://center.invalid", token: "test" }, sessionID, [{ ...ordinary, receptionAgent: "bob" }], {
-        protocol: "v2", receiverOwnerID: ownerID,
-        backgroundSession: async () => true,
-        promptQueue: async (sid, id, text, delivery) => { notification = text; return { id, sessionID: sid, delivery }; },
-      });
-      expect(notification).toContain("no wait");
-      // Without the reception agent the same message waits for the sampled delay.
+      // An ordinary message is not a reason to interrupt: it waits like anyone else's.
+      const ordinary = { ...msg, id: "paced", roomId: room, roomName: "desk", text: "front desk", createdAt: 300, receptionAgent: "bob" };
+      await send(ordinary);
+      expect(notification).toBe("");
+      // A relayed IM arrives as a system notice and wakes it at once.
+      await send({ ...ordinary, id: "relay", senderId: "system", senderSessionID: undefined, text: "relay hello", createdAt: 400 });
+      expect(notification).toContain("relay hello");
+      // So does a message that names it.
       notification = "";
-      await inbox.pushItemsToSession({ center: "http://center.invalid", token: "test" }, sessionID, [{ ...ordinary, id: "paced-2" }], {
-        protocol: "v2", receiverOwnerID: ownerID,
-        backgroundSession: async () => true,
-        promptQueue: async (sid, id, text, delivery) => { notification = text; return { id, sessionID: sid, delivery }; },
-      });
+      await send({ ...ordinary, id: "named", text: "@bob ping", createdAt: 500 });
+      expect(notification).toContain("ping");
+      // Without the reception role the same ordinary message also waits.
+      notification = "";
+      await send({ ...ordinary, id: "paced-2", createdAt: 600, receptionAgent: undefined });
       expect(notification).toBe("");
     } finally {
       globalThis.fetch = originalFetch;

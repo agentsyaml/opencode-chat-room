@@ -68,7 +68,13 @@ export async function mcpHttpRoutes(
     return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }, 400);
   }
 
-  const handler = createMcpHandler(options.center, options.sessionID, options.token);
+  // A host that runs several agents can name each one; a header keeps one
+  // shared endpoint without giving every client the server's fixed identity.
+  const requested = req.headers.get("x-chatroom-session")?.trim();
+  if (requested && !/^[A-Za-z0-9._:-]{1,128}$/.test(requested)) {
+    return json({ error: "x-chatroom-session is invalid" }, 400);
+  }
+  const handler = createMcpHandler(options.center, requested || options.sessionID, options.token);
   const initialize = !Array.isArray(message) && Boolean(message) && typeof message === "object" &&
     (message as { method?: unknown }).method === "initialize";
   const headers: Record<string, string> = initialize ? { "mcp-session-id": randomUUID() } : {};

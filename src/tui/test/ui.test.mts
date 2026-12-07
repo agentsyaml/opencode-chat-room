@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { CliRenderEvents, RGBA } from "@opentui/core";
 import { createTestRenderer } from "@opentui/core/testing";
-import { createTui } from "../ui.mjs";
-import type { Tui } from "../ui.mjs";
-import { updateRoomStyles } from "../ui-content.mjs";
-import { themeFor } from "../ui-theme.mjs";
+import { createTui } from "../ui.mts";
+import type { Tui } from "../ui.mts";
+import { updateRoomStyles } from "../ui-content.mts";
+import { themeFor } from "../ui-theme.mts";
 import { apiDouble, makeApp, paletteOf } from "./app-fixture.mjs";
 import type { ApiCall, ApiDouble } from "./app-fixture.mjs";
-import type { ChatMessage } from "../messages.mjs";
-import type { RoomWire } from "../wire.mjs";
+import type { ChatMessage } from "../messages.mts";
+import type { RoomWire } from "../wire.mts";
 
 const message = (id: string, text: string, createdAt: number, extra: Partial<ChatMessage> = {}): ChatMessage =>
   ({ id, senderId: "bob", text, createdAt, ...extra });

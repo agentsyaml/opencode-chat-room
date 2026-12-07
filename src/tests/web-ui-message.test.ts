@@ -60,6 +60,50 @@ test.skipIf(!browserModule)("a UI message renders in the room and its action bec
     expect(actionMessage?.parentMessageId).toBe(messageId);
     // Reopening the room must not offer an action that was already spent.
     expect(history.messages.find((message: any) => message.id === messageId)?.ui?.actions).toEqual([]);
+
+    // A form collects its fields and sends them with the action id.
+    const form = {
+      version: "v1", component: "form",
+      props: {
+        title: "Deploy",
+        fields: [
+          { name: "env", label: "Environment", type: "select", required: true,
+            options: [{ value: "staging", label: "Staging" }, { value: "prod", label: "Production" }] },
+          { name: "note", label: "Note", type: "text", required: true },
+        ],
+      },
+      fallbackText: "Deploy form",
+      actions: [{ id: "deploy", label: "Deploy", style: "primary" }],
+    };
+    const formPosted = await api(origin, `/rooms/${roomId}/messages`, "POST", { sessionID, ui: form });
+    const formId = formPosted.messages.at(-1).id;
+    const formRow = page.locator(`[data-msg-id="${formId}"]`);
+    await formRow.locator(".ui-select").waitFor();
+    expect(await formRow.locator(".ui-select option").allTextContents()).toEqual(["Staging", "Production"]);
+    const deploy = formRow.locator(".ui-action", { hasText: "Deploy" });
+    expect(await deploy.isDisabled()).toBe(true);
+    await formRow.locator(".ui-input").fill("ship it");
+    await deploy.click();
+    await page.locator('[data-msg-id]:not([data-msg-id^="pending-"])', { hasText: '[ui] Deploy (deploy)' }).waitFor();
+    const formHistory = await api(origin, `/rooms/${roomId}/catch-up?sessionID=${sessionID}&afterSeq=0&limit=50`);
+    const formAction = formHistory.messages.find((message: any) => message.text.startsWith("[ui] Deploy (deploy)"));
+    expect(formAction?.text).toBe('[ui] Deploy (deploy) {"env":"staging","note":"ship it"}');
+    expect(formHistory.messages.find((message: any) => message.id === formId)?.ui?.actions).toEqual([]);
+
+    // A table renders its columns and every cell as text, never as markup.
+    const table = {
+      version: "v1", component: "table",
+      props: {
+        columns: [{ key: "name", label: "Name" }, { key: "runs", label: "Runs", align: "right" }],
+        rows: [{ name: "alpha", runs: 3 }, { name: "beta", runs: 5 }],
+      },
+      fallbackText: "Runs table",
+    };
+    const tablePosted = await api(origin, `/rooms/${roomId}/messages`, "POST", { sessionID, ui: table });
+    const tableRow = page.locator(`[data-msg-id="${tablePosted.messages.at(-1).id}"]`);
+    await tableRow.locator(".ui-table-grid").waitFor();
+    expect(await tableRow.locator("th").allTextContents()).toEqual(["Name", "Runs"]);
+    expect(await tableRow.locator("td").allTextContents()).toEqual(["alpha", "3", "beta", "5"]);
     expect(errors).toEqual([]);
   } finally {
     await browser?.close();

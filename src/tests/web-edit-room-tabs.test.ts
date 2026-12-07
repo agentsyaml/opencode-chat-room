@@ -218,12 +218,15 @@ test.skipIf(!browserModule)("edit room groups fields into tabs without changing 
     await page.locator("#editRoomTabJoining").click();
     await page.locator("#editRoomJoinPolicy").check();
     expect(await page.locator("#editRoomReceptionAgent option").count()).toBeGreaterThan(1);
-    await page.locator("#editRoomReceptionAgent").selectOption("__Test_Admin");
+    // Only agents can receive; the human member is not offered.
+    await page.waitForFunction(() => Array.from(document.querySelectorAll("#editRoomReceptionAgent option")).some((option) => (option as HTMLOptionElement).value === "__Test_Agent"));
+    expect(await page.locator("#editRoomReceptionAgent option[value='__Test_Admin']").count()).toBe(0);
+    await page.locator("#editRoomReceptionAgent").selectOption("__Test_Agent");
     const receptionPatch = page.waitForRequest((request: any) => request.method() === "PATCH" && request.url().endsWith(`/rooms/${roomId}`));
     await submit();
-    expect((await receptionPatch).postDataJSON().receptionAgent).toBe("__Test_Admin");
+    expect((await receptionPatch).postDataJSON().receptionAgent).toBe("__Test_Agent");
     expect((await roomState()).joinPolicy).toBe("approval");
-    expect((await roomState()).receptionAgent).toBe("__Test_Admin");
+    expect((await roomState()).receptionAgent).toBe("__Test_Agent");
 
     // Members & roles still save the admin checklist and successor.
     await openDialog();

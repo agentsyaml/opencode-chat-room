@@ -34,7 +34,7 @@ test("the service worker precaches every shipped stylesheet and top-level asset"
 
 test("the service worker opens from cache without re-downloading the release", async () => {
   const root = process.cwd();
-  const worker = await readFile(path.join(root, "src/server/sw.ts"), "utf8");
+  const worker = await readFile(path.join(root, "src/web/sw.ts"), "utf8");
 
   // A page open must read this worker's own shell; the next worker precaches the next one.
   const shell = worker.match(/if \(url\.pathname === SHELL\) \{([\s\S]*?)\n  \}/)?.[1] ?? "";

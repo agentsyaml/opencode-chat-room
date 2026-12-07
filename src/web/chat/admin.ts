@@ -2,7 +2,6 @@ import { LS } from "./state.js";
 import { isRoomAdmin } from "./admin-badge.js";
 import type { App, Room } from "./app-types.js";
 import { closeOnBackdrop } from "./panels.js";
-import { roomPeople } from "./task-form.js";
 
 interface RegistryAgent {
   name: string;
@@ -96,7 +95,10 @@ export function initAdmin(app: App) {
 
   function renderReceptionOptions(room: Room) {
     const select = $<HTMLSelectElement>("#editRoomReceptionAgent");
-    const names = roomPeople(app);
+    const members = app.state.memberSessions.get(room.id) ?? [];
+    // Only an agent receives; a person or a channel account can never be picked.
+    const names = [...new Set(members.filter((member) => member.type === "agent").map((member) => member.name))]
+      .sort((left, right) => left.localeCompare(right, app.intlLocale()));
     // A reception agent who left stays visible so an unrelated save does not clear it.
     if (room.receptionAgent && !names.includes(room.receptionAgent)) names.push(room.receptionAgent);
     select.replaceChildren(new Option(app.t("receptionAgentNone"), ""), ...names.map((name) => new Option(name, name)));
@@ -136,6 +138,10 @@ export function initAdmin(app: App) {
     $("#editRoomAdminIdsEmpty").hidden = true;
     renderSuccessorOptions(room);
     renderReceptionOptions(room);
+    // The picker needs member types; a cold open fetches them and re-renders.
+    if (!(app.state.memberSessions.get(room.id) ?? []).length) {
+      void app.loadManageableMembers().then(() => { if (dialog.open) renderReceptionOptions(room); }, () => undefined);
+    }
     const owner = isOwner();
     // The Ownership tab only exists for the owner; its fields stay in the form for everyone.
     dialog.dataset.owner = owner ? "true" : "false";

@@ -29,9 +29,8 @@ type ReadyMessage = { type: "ready" } | { type: "fatal"; error?: Record<string, 
 function workerURL(): URL {
   const candidates = [
     new URL("./worker.mjs", import.meta.url), // dist/pg/database.js
-    new URL("../packages/chat-room-channeld/src/pg/worker.mjs", import.meta.url), // bundled dist/cli.js + npm package
-    new URL("../packages/chat-room-channeld/dist/pg/worker.mjs", import.meta.url), // container with built dist
-    new URL("../../src/pg/worker.mjs", import.meta.url), // package src layout
+    new URL("../packages/chat-room-channeld/dist/pg/worker.mjs", import.meta.url), // bundled dist/cli.js
+    new URL("../../dist/pg/worker.mjs", import.meta.url), // package or repo source layout
   ];
   for (const candidate of candidates) if (existsSync(fileURLToPath(candidate))) return candidate;
   return candidates[0]!;

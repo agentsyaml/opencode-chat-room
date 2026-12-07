@@ -13,8 +13,8 @@ const readConfig = async (file: string) =>
   };
 
 const sources = () => [
-  "src/server/sw.ts",
-  ...Array.from(new Bun.Glob("src/server/chat-src/**/*.ts").scanSync(root)),
+  "src/web/sw.ts",
+  ...Array.from(new Bun.Glob("src/web/**/*.ts").scanSync(root)),
 ].sort();
 
 const removedConfigs = [
@@ -44,7 +44,7 @@ test("root project is the one strict IDE/type-check project", async () => {
   expect(compilerOptions.lib).toEqual(expect.arrayContaining(["DOM", "DOM.Iterable"]));
   const exclude = config.exclude ?? [];
   expect(exclude).toEqual(expect.arrayContaining(["src/server/assets/chat", "src/server/sw.js"]));
-  expect(exclude).not.toContain("src/server/chat-src");
+  expect(exclude).not.toContain("src/web");
   expect(exclude).not.toContain("src/server/sw.ts");
 });
 

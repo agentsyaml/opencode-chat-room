@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { ChatMessage } from "../messages.mjs";
+import type { ChatMessage } from "../messages.mts";
 import {
   buildCommands,
   filterCommands,
@@ -8,7 +8,7 @@ import {
   scopeSources,
   searchMessages,
   snippetOf,
-} from "../palette.mjs";
+} from "../palette.mts";
 
 const message = (id: string, text: string, createdAt: number, extra: Partial<ChatMessage> = {}): ChatMessage =>
   ({ id, senderId: "bob", text, createdAt, ...extra });

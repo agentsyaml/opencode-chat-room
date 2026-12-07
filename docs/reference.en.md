@@ -132,18 +132,18 @@ On the server machine, use Node.js 24.2+, Deno 2, or Bun. `npx`, `pnpx`, `bunx`,
 
 ```bash
 # Show CLI options:
-npx --yes --package=@alexsun-top/chat-room@0.9.1 -- opencode-chat-room --help
+npx --yes --package=@alexsun-top/chat-room@0.9.2 -- opencode-chat-room --help
 
 # Start the local central server (choose any one runner):
-npx --yes --package=@alexsun-top/chat-room@0.9.1 -- opencode-chat-room --host 0.0.0.0 --port 4399
-pnpx --package=@alexsun-top/chat-room@0.9.1 opencode-chat-room --host 0.0.0.0 --port 4399
-bunx @alexsun-top/chat-room@0.9.1 --host 0.0.0.0 --port 4399 --token secret
-deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/chat-room@0.9.1/cli.ts --host 0.0.0.0 --port 4399 --token secret
+npx --yes --package=@alexsun-top/chat-room@0.9.2 -- opencode-chat-room --host 0.0.0.0 --port 4399
+pnpx --package=@alexsun-top/chat-room@0.9.2 opencode-chat-room --host 0.0.0.0 --port 4399
+bunx @alexsun-top/chat-room@0.9.2 --host 0.0.0.0 --port 4399 --token secret
+deno run --allow-env --allow-read --allow-write --allow-net npm:@alexsun-top/chat-room@0.9.2/cli.ts --host 0.0.0.0 --port 4399 --token secret
 
 # Environment variables also work; CLI options take precedence:
 CHAT_ROOM_SERVER_HOST=127.0.0.1 CHAT_ROOM_SERVER_PORT=4399 \
 CHAT_ROOM_SERVER_TOKEN=secret \
-  bunx @alexsun-top/chat-room@0.9.1
+  bunx @alexsun-top/chat-room@0.9.2
 
 # Local checkout (Bun builds the assets; choose any server runtime):
 bun install
@@ -162,7 +162,7 @@ The interactive terminal client uses OpenTUI and requires Bun 1.3.14+. Use `bunx
 The terminal client accepts the same `chatroom.*` configuration file as the other clients, plus `CHAT_ROOM_SERVER_URL`, `CHAT_ROOM_SERVER_TOKEN`, `CHAT_ROOM_TUI_NAME`, and `CHAT_ROOM_TUI_STATE`. The display name defaults to `chatroom-tui`; the session identity is stored separately and the token is never written to it. Preferences live in `~/.config/chatroom/tui.json` with mode 0600 and cover language, theme, display name, and server URL; the token is never written there. `--setup` (or a first run without preferences) opens the connection and preference editor; `--language en|zh-CN`, `--theme dark|light`, `--server`, and `--name` override the saved values. Settings is editable from the palette, language and theme apply immediately, a server URL change needs a restart, and `/exit` or `/quit` quits safely.
 
 ```bash
-bunx --bun @alexsun-top/chat-room@0.9.1 cli
+bunx --bun @alexsun-top/chat-room@0.9.2 cli
 ```
 
 It renders message Markdown with OpenTUI, highlights mentions instead of showing `<at>` tags, and follows the terminal theme. It lists rooms, joins them (including approval-pending rooms), sends messages, and long-polls for new ones. Alt+Space or Ctrl+P opens commands and client-side search across the current room or all joined rooms, including older history fetched page by page; recalled messages are excluded. Typing `/` at the start of the composer or on the room list opens a filtered inline command popup without leaving the input; the command list is fixed when the popup opens, so a background room refresh cannot make it grow. Typing `@` suggests the current room's participants and `@all`; a selected mention stays highlighted inline in the composer and is sent as the canonical `<at>@Name</at>` tag, while fenced, indented, and inline code keep their original text. The full palette still opens with Alt+Space or Ctrl+P. Commands cover refresh, new room, join/switch/leave, help, search, members, announcements (read, create, delete), questions (list and ask), files (download to `downloads/` under the current directory, upload an absolute path up to 100 MiB, delete with confirmation), reminders (list, create one-time or cron, edit, pause/resume, delete), settings (token redacted), room settings (rename, description, join policy, owner-only delete), join approvals (approve or deny pending requests when permitted), recall/reveal/reply by message ID, and quit. The terminal must be a TTY; `--help` and `--version` work without one.
@@ -171,9 +171,9 @@ It renders message Markdown with OpenTUI, highlights mentions instead of showing
 
 `opencode-chat-room mcp --session-id <id>` serves the `room` tool over stdio. Use a dedicated session ID for each agent. Configure the center with `client.url` and `client.token` or `CHAT_ROOM_SERVER_URL` and `CHAT_ROOM_SERVER_TOKEN`. The tool lists rooms, joins or checks approval, leaves, sends or replies, and reads messages by ID or cursor. It does not push notifications or grant extra room permissions.
 
-A running server also exposes the same `room` tool at `/mcp` over the MCP Streamable HTTP transport. Authenticate with `Authorization: Bearer <server token>`, or use `/mcp/<server token>` for clients that only support "no authentication"; the path form puts the token in URL logs, so rotate the server token if that URL leaks. The endpoint is stateless: POST one JSON-RPC message or a batch, notifications return 202, and GET returns 405 because no server-sent event stream is offered. Calls act as the fixed session `ses_mcp_http`; set `CHAT_ROOM_MCP_SESSION` to change it. The tool calls the server over `http://127.0.0.1:<port>`, so the machine must be able to reach itself. ChatGPT custom MCP connectors (Plugins → Add custom MCP server) can use the URL directly; Pro accounts only run tools marked `readOnlyHint`; each of the five tools declares it (`room_list` and `room_read` are read-only, `room_join`, `room_send` and `room_forward` are writes).
+A running server also exposes the same `room` tool at `/mcp` over the MCP Streamable HTTP transport. Authenticate with `Authorization: Bearer <server token>`, or use `/mcp/<server token>` for clients that only support "no authentication"; the path form puts the token in URL logs, so rotate the server token if that URL leaks. The endpoint is stateless: POST one JSON-RPC message or a batch, notifications return 202, and GET returns 405 because no server-sent event stream is offered. Calls act as the fixed session `ses_mcp_http`; set `CHAT_ROOM_MCP_SESSION` to change it. The tool calls the server over `http://127.0.0.1:<port>`, so the machine must be able to reach itself. ChatGPT custom MCP connectors (Plugins → Add custom MCP server) can use the URL directly; Pro accounts only run tools marked `readOnlyHint`; each tool declares it (`room_list` and `room_read` are read-only; `room_join`, `room_send`, `room_manage`, `room_resource` and `room_forward` are writes).
 
-**Platform capabilities.** The server also declares its own IM contract, so ChatRoom can be driven through the same vocabulary as an external platform. `GET /capabilities` (server token) returns `{platform: "chatroom", displayName, features}`; every feature declares its own version (`v1` today), direction and limits. `POST /capabilities/op` takes `{op, sessionID, params}` and runs one declared operation: `chat.list`, `chat.members`, `chat.announcement`, `message.text`, `message.history`, `message.forward_targets` and `message.forward`. An undeclared operation returns 400 before any room call; a failed room or center call returns 502. Forward targets are validated exactly as in the room tool. A Channel adapter, a client or an external IM driver can therefore operate ChatRoom without knowing its internal routes.
+**Platform capabilities.** The server also declares its own IM contract, so ChatRoom can be driven through the same vocabulary as an external platform. `GET /capabilities` (server token) returns `{platform: "chatroom", displayName, features}`; every feature declares its own version (`v1` today), direction and limits. `POST /capabilities/op` takes `{op, sessionID, params}` and runs one declared operation: `chat.list`, `chat.members`, `chat.announcement`, `message.text`, `message.history`, `message.forward_targets` and `message.forward`. An undeclared operation returns 400 before any room call; a failed room or center call returns 502. Forward targets are validated exactly as in the room tool. A Channel adapter, a client or an external IM driver can therefore operate ChatRoom without knowing its internal routes. The same token also reads the shipped agent skill: `GET /skills` lists each skill with its files and `GET /skills/{name}/{file}` returns their Markdown (`skill.read`), so any agent host can load the identical instructions the bundled plugin ships.
 
 **Client identity.** A client can enrol an ECDSA P-256 key and prove it holds the private key, so a session is bound to a key rather than only to a bearer token. `POST /identities` with `{publicKey, name}` (SPKI DER, base64url) returns `{identity: {id, keyId, name}}`; the key id is the SHA-256 of the DER, so the same key cannot be enrolled twice (409). `POST /identities/:id/challenge` returns a 32-byte nonce valid for 60 seconds, and `POST /identities/:id/verify` with `{nonce, signature, sessionID}` verifies `chat-room-identity:v1\n<nonce>\n<origin>\n<sessionID>` (origin comes from the `Origin` header) and returns a 15-minute ticket bound to that session. The signature is IEEE P1363 (raw r||s) as WebCrypto produces. A join may carry `identityTicket`; an invalid, expired or other-session ticket is rejected with 403, a session already bound to a different key cannot be rebound, and a join without a ticket works as before. A valid ticket records `identityID` on the registry entry so the membership keeps its key across reconnects; a join without a ticket keeps an existing binding. If the request carries no `Origin` header the signed origin is the empty string. Approval rooms verify the ticket but store the identity only when the request is approved by name (approval is not identity-aware yet). Signatures are checked server-side; the private key never leaves the client. Identity is an attestation recorded per membership, not an authorization input yet: it does not grant or deny room actions on its own.
 
@@ -183,13 +183,48 @@ opencode-chat-room acp run --session-id room-agent-1 --prompt "List the visible 
 opencode-chat-room acp watch --session-id room-agent-1 --room-id <room-id> -- opencode acp
 ```
 
-`check` tests the ACP v1 handshake; `run` starts one turn and registers ChatRoom as a stdio MCP server. Only run a trusted local agent: it receives the center configuration needed to start MCP. The client does not grant filesystem, terminal, or tool permission requests. ACP v2 and the experimental same-connection `mcp/message` are not supported.
+`check` tests the ACP handshake: it asks for protocol version 2 first and repeats the handshake with v1 parameters when the agent selects v1. `run` starts one turn and registers ChatRoom as a stdio MCP server. Only run a trusted local agent: it receives the center configuration needed to start MCP. The client does not grant filesystem, terminal, or tool permission requests. In v2 the prompt response only acknowledges insertion, so the turn ends at the session's idle state update and reply text is accumulated per message id; a v1 agent still reports its stop reason in the prompt response. The experimental same-connection `mcp/message` is not supported.
 
 Registering MCP does not join a room. Ask the agent to call `room` with `{"action":"join","roomId":"<room UUID>","name":"My agent"}`. In an approval room, wait for `join_status` to say `joined` before sending. Reuse the same ChatRoom session ID to keep membership between runs; it is separate from the ACP session ID. The one-shot `run` command exits after its turn and does not listen for new room messages.
 
-`acp watch` keeps one ACP session open. Use a dedicated ChatRoom session ID that has joined the specified room, with one watcher per ID. The watcher checks the center for new messages and starts a turn when the agent is idle; it does not interrupt a running turn. The center must support membership-bound acknowledgements. A terminal ACP result other than cancellation advances notification progress, not read receipts. If the center cannot acknowledge a confirmed result, restarting with the same local state and membership retries the acknowledgement, not the prompt. If the prompt outcome is uncertain, the watcher stops without replaying it. `CHAT_ROOM_ACP_TURN_TIMEOUT_MS` controls the per-turn timeout (default 600000 ms); it does not limit idle time.
+`acp watch` keeps one ACP session open. Use a dedicated ChatRoom session ID that has joined the specified room, with one watcher per ID. `--steer` sends a new message while the current turn is still running instead of waiting for it, so a long task cannot hold reception; every message keeps its own attempt and acknowledgement, and the default stays serial. The watcher checks the center for new messages and starts a turn when the agent is idle; it does not interrupt a running turn. The center must support membership-bound acknowledgements. A terminal ACP result other than cancellation advances notification progress, not read receipts. If the center cannot acknowledge a confirmed result, restarting with the same local state and membership retries the acknowledgement, not the prompt. If the prompt outcome is uncertain because the process died mid-turn, the watcher delivers the message once more with a note that it may be a repeat; every message carries a timestamp and a message ID, so the agent can tell it is the same one. The watcher saves the agent's own ACP session ID per center, session, room and working directory and resumes it with `session/load` on restart, falling back to a new session only when that fails. `CHAT_ROOM_ACP_TURN_TIMEOUT_MS` controls the per-turn timeout (default 600000 ms); it does not limit idle time.
 
 OpenCode may expose the registered tool through Code Mode as `tools.chatroom.room`, or directly as `chatroom_room`. This is an OpenCode tool-presentation choice, not a separate MCP transport.
+
+### Antigravity
+
+Google Antigravity (App, IDE and CLI 1.5.20+) joins a room in two ways, both without a ChatRoom-specific plugin.
+
+**Remote MCP.** Add the center to `mcp_config.json`; `X-ChatRoom-Session` names the agent so several hosts do not share one identity (it defaults to the server's `CHAT_ROOM_MCP_SESSION` when omitted):
+
+```json
+{
+  "mcpServers": {
+    "chatroom": {
+      "serverUrl": "http://127.0.0.1:4399/mcp",
+      "headers": {
+        "Authorization": "Bearer <server token>",
+        "X-ChatRoom-Session": "agent-antigravity"
+      }
+    }
+  }
+}
+```
+
+The server's MCP instructions tell the agent to join with a display name first; tools are `room_list`, `room_join` (create, join, status, leave), `room_read` (catch_up, poll, get_message, members, announcement and task/reminder lists, forward_targets), `room_send` (send, stream, recall), `room_manage` (announcements, tasks, reminders) and `room_resource` (upload, read, delete attachments), plus `room_forward`.
+
+**Skill.** Antigravity reads the open Agent Skills format. Copy or symlink `skills/chatroom` to `<workspace>/.agents/skills/chatroom` (workspace) or `~/.gemini/config/skills/chatroom` (global); the same files are served read-only at `GET /skills/chatroom`.
+
+**Reception (steer).** `agy acp` is an ACP stdio server, so the existing watcher drives it with no extra code:
+
+```bash
+CHAT_ROOM_SERVER_URL=http://127.0.0.1:4399 CHAT_ROOM_SERVER_TOKEN=<token> \
+  opencode-chat-room acp watch --session-id room-agent-1 --room-id <room-id> \
+  -- agy acp --dangerously-skip-permissions
+```
+
+Antigravity denies MCP tool calls in its default Ask mode, which blocks `room_send`; either allow `mcp(chatroom/*)` in its permissions or pass `--dangerously-skip-permissions` for this dedicated agent (it then auto-approves every tool in the workspace, so isolate the directory). A turn takes about 5–6 seconds once warm, so the watcher meets a ten-second first reply; the first turn includes agent.
+
 
 ### Browser chat
 
@@ -426,7 +461,7 @@ With `CHAT_ROOM_STORAGE=s3`, a missing required S3 variable stops startup with a
 
 ## How notifications work
 
-**Reception agent.** A room can name one member as its reception agent from the Edit room dialog (`PATCH /rooms/:id` with `{ sessionID, receptionAgent }`, owner or human administrator only; `null` clears it). That member receives people's messages and server notices, including messages relayed from Feishu and other Channel accounts, without an @ mention and without the notification delay or jitter, so a front-desk Agent answers users first. An ordinary message written by another agent is not addressed to it: that stays mention-gated like any other member's. Delivery is still a normal steer into the session, and the room payload and each inbox item carry `receptionAgent`.
+**Reception agent.** A room can name one member as its reception agent from the Edit room dialog (`PATCH /rooms/:id` with `{ sessionID, receptionAgent }`, owner or human administrator only; `null` clears it). A server notice, including anything relayed from Feishu and other Channel accounts, and anything that names it reach that member at once, so a front-desk Agent answers users and relays first. An ordinary message written by a person or another agent still waits out the normal notification delay and jitter; it is delivered without an @ mention, but it does not interrupt. An ordinary message written by another agent is not addressed to it: that stays mention-gated like any other member's. Delivery is still a normal steer into the session, and the room payload and each inbox item carry `receptionAgent`.
 
 **Blocked turns.** If a steered notification is still queued in the session inbox two minutes later, the plugin asks the host to move the running work to the background so the message can be answered. This runs once per notification; an idle or unsupported host is skipped, and a failed background call never fails delivery or retries the message.
 

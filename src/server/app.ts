@@ -21,6 +21,7 @@ import { questionRoutes } from "./routes/questions.ts";
 import { roomActionRoutes } from "./routes/room-actions.ts";
 import { streamRoutes } from "./routes/streams.ts";
 import { roomCreateRoute, roomDetailRoutes, roomListRoutes } from "./routes/rooms.ts";
+import { skillRoutes } from "./skill-routes.ts";
 
 export type AppOptions = {
   here: string;
@@ -72,6 +73,8 @@ export function createApp(options: AppOptions): (req: Request) => Promise<Respon
         token: options.token,
       });
       if (capabilities) return capabilities;
+      const skills = await skillRoutes(req, url);
+      if (skills) return skills;
       const identities = await identityRoutes(req, url);
       if (identities) return identities;
       const reminders = await roomReminderRoutes(req, url);

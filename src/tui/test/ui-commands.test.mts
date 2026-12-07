@@ -4,9 +4,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createTestRenderer } from "@opentui/core/testing";
-import type { ChatMessage } from "../messages.mjs";
-import type { Announcement, Question, Reminder, Resource } from "../wire.mjs";
-import { createTui } from "../ui.mjs";
+import type { ChatMessage } from "../messages.mts";
+import type { Announcement, Question, Reminder, Resource } from "../wire.mts";
+import { createTui } from "../ui.mts";
 import { apiDouble, firstCall, last, makeApp, paletteOf, type ApiCall } from "./app-fixture.mts";
 
 const TOKEN = "tok-SECRET-never-render";

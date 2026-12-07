@@ -24,7 +24,7 @@ export interface RequestOptions {
 export interface Member {
   sessionID: string;
   name: string;
-  type?: "human" | "agent";
+  type?: "human" | "agent" | "channel";
   activity?: string;
   membershipID?: string;
 }
@@ -89,6 +89,9 @@ export interface Room {
   directSessionIDs?: string[];
   hasMore?: boolean;
   lastReadTs?: number;
+  // Server-side count after this session's read watermark; the sidebar falls
+  // back to it for a room this tab never opened.
+  unread?: number;
   openQuestions?: number;
   participants?: Participant[];
   recallVersion?: number;

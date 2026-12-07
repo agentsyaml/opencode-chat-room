@@ -37,7 +37,7 @@ process.env.CHAT_ROOM_STATE_DIR = dir;
 delete process.env.CHAT_ROOM_SERVER_URL;
 delete process.env.CHAT_ROOM_WAKE_SERVE_URL;
 const [{ server }, { centerAction }] = await Promise.all([
-  import("../../plugin"), import("../center/center-client.ts"),
+  import("../plugin"), import("../center/center-client.ts"),
 ]);
 
 type LocalTool = { tool: { room: { execute(args: unknown, context: unknown): Promise<string> } } };

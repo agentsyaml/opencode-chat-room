@@ -237,7 +237,7 @@ test("many stalled proofs flush after inbox polling in one bounded batch", async
     if (requests === 1) { started(); await firstRequest; }
     return new Response("temporary", { status: 503 });
   }) as unknown as typeof fetch;
-  const { pollKnownSessions } = await import("../../plugin");
+  const { pollKnownSessions } = await import("../plugin");
   const options = { destination: dest, receiverOwnerID: "owner", center: dest };
   const poll = pollKnownSessions(new Set(["session"]), { protocol: "v2", receiverOwnerID: "owner" }, { center: dest, token: "" });
   await startedRequest;
@@ -447,7 +447,7 @@ test("older centers keep the legacy cursor poll without fabricating receipts", a
 
 test("standalone explicit poll records only its returned message IDs as tool evidence", async () => {
   const store = await import("../state/store.ts");
-  const { acknowledgeStandalonePoll } = await import("../../plugin");
+  const { acknowledgeStandalonePoll } = await import("../plugin");
   const fixture = await store.writeState((service, registry) => {
     const room = service.createRoom("tool-receipt-room", "owner");
     service.joinRoom(room.id, { id: "reader", name: "shared-name" });
@@ -467,7 +467,7 @@ test("standalone explicit poll records only its returned message IDs as tool evi
 });
 
 test("ownerless V2 standalone polls advance through every page with exact receipts", async () => {
-  const store = await import("../state/store.ts"), { acknowledgeStandalonePoll } = await import("../../plugin");
+  const store = await import("../state/store.ts"), { acknowledgeStandalonePoll } = await import("../plugin");
   const fixture = await store.writeState((service, registry) => {
     const room = service.createRoom("ownerless-poll", "sender");
     service.joinRoom(room.id, { id: "reader", name: "Reader" });

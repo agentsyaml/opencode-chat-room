@@ -745,6 +745,10 @@
             </section>
             <ul id="memberList"></ul>
             <p id="memberEmpty" class="hint" data-i18n="noMembers" hidden>No members yet.</p>
+            <section id="channelMembers" class="channel-members" hidden>
+              <h3 data-i18n="channelMembersTitle">Channel accounts</h3>
+              <ul id="channelMemberList"></ul>
+            </section>
           </div>
         </div>
         <div class="anchor room-options-anchor">
@@ -783,10 +787,6 @@
         <button type="button" id="btnCloseReaders" class="reader-close" data-i18n-aria-label="close" aria-label="Close"><svg class="fluent-icon close-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="/assets/fluent-icons.svg#fluent-dismiss-24"></use></svg></button>
       </div>
       <ul id="readerList" class="receipt-reader-list" aria-label="Message readers" data-i18n-aria-label="readerPanelTitle"></ul>
-      <section id="deliveredGroup" class="reader-delivered" hidden>
-        <p id="deliveredCount" class="hint"></p>
-        <ul id="deliveredList" class="receipt-reader-list"></ul>
-      </section>
     </aside>
 
     <footer class="composer">

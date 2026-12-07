@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { CliRenderEvents, RGBA } from "@opentui/core";
 import { createTestRenderer } from "@opentui/core/testing";
-import { createTui } from "../ui.mjs";
-import type { Tui } from "../ui.mjs";
-import { canonicalizeMentions, mentionTrigger } from "../mentions.mjs";
-import type { MentionItem } from "../mentions.mjs";
+import { createTui } from "../ui.mts";
+import type { Tui } from "../ui.mts";
+import { canonicalizeMentions, mentionTrigger } from "../mentions.mts";
+import type { MentionItem } from "../mentions.mts";
 import { apiDouble, makeApp, paletteOf } from "./app-fixture.mjs";
 import type { ApiCall, ApiDouble } from "./app-fixture.mjs";
-import type { Command } from "../palette.mjs";
-import type { ChatMessage, Participant } from "../messages.mjs";
+import type { Command } from "../palette.mts";
+import type { ChatMessage, Participant } from "../messages.mts";
 
 const participants: Participant[] = [
   { id: "alex", name: "alex" },

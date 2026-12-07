@@ -38,16 +38,16 @@ const run = (args: string[]) => {
 export function buildWeb(outBase?: string) {
   const out = outBase ? path.resolve(outBase) : undefined;
   run([
-    "--rootDir", path.join(root, "src/server/chat-src"),
+    "--rootDir", path.join(root, "src/web/chat"),
     "--outDir", out ? path.join(out, "chat") : path.join(root, "src/server/assets/chat"),
-    ...sources("src/server/chat-src"),
+    ...sources("src/web/chat"),
   ]);
   run([
-    "--rootDir", path.join(root, "src/server"),
+    "--rootDir", path.join(root, "src/web"),
     "--outDir", out ? path.join(out, "sw") : path.join(root, "src/server"),
-    path.join(root, "src/server/sw.ts"),
-    path.join(root, "src/server/chat-src/globals.d.ts"),
-    path.join(root, "src/server/chat-src/sw-globals.d.ts"),
+    path.join(root, "src/web/sw.ts"),
+    path.join(root, "src/web/chat/globals.d.ts"),
+    path.join(root, "src/web/chat/sw-globals.d.ts"),
   ]);
 }
 

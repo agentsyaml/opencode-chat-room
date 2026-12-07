@@ -27,7 +27,7 @@ export const ja = {
   tokenPlaceholder: "サーバーが要求する場合に入力", save: "保存",
   tokenHint: "サーバーがアクセストークンを要求する場合（401）、すべてのリクエストに含まれます。",
   existingRooms: "ルーム", noRooms: "ルームはまだありません。作成してください。", copyRoomId: "ルーム ID をコピー", loadingHistory: "以前のメッセージを読み込み中",
-  editRoom: "ルームを編集", editRoomSections: "ルーム編集セクション", editRoomDetails: "ルーム情報", editRoomJoining: "参加と承認", editRoomMembers: "メンバーと役割", editRoomOwnership: "所有権", roomOwnerOnlyTitle: "オーナーまたは管理者のみ", roomOwnerOnlyNote: ({ owner }) => `これらの設定を変更できるのはルームのオーナーまたは管理者だけです。このルームのオーナーは ${owner} です。`, roomNameLabel: "ルーム名", roomDescriptionLabel: "説明", adminAgentLabel: "管理者 Agent", roomOwnerBadge: "オーナー", roomAdminBadge: "管理者",
+  editRoom: "ルームを編集", editRoomSections: "ルーム編集セクション", editRoomDetails: "ルーム情報", editRoomJoining: "参加と承認", editRoomMembers: "メンバーと役割", editRoomOwnership: "所有権", roomOwnerOnlyTitle: "オーナーまたは管理者のみ", roomOwnerOnlyNote: ({ owner }) => `これらの設定を変更できるのはルームのオーナーまたは管理者だけです。このルームのオーナーは ${owner} です。`, roomNameLabel: "ルーム名", roomDescriptionLabel: "説明", adminAgentLabel: "管理者 Agent", roomOwnerBadge: "オーナー", roomAdminBadge: "管理者", channelMembersTitle: "チャネルアカウント", channelMemberBadge: "チャネル",
   adminIdsLabel: "人間の管理者", adminIdsHint: "これらのメンバーはルーム情報の編集、メンバー管理、ファイルの削除、後任者の指名ができます。オーナーは常に同じ権限を持ちます。", adminIdsEmpty: "このルームにはまだ他のメンバーがいません。", newOwnerLabel: "新しいオーナー", newOwnerHint: "ルームを参加中の別の人に引き渡します。オーナーのみが実行でき、Agent はオーナーになれません。",
   successorLabel: "オーナーが退出した場合の後任", successorNone: "最も古くから参加しているメンバー", successorHint: "オーナーが退出すると、この人がオーナーになります。管理者が退出した場合は、この人がその役割を引き継ぎます。空欄の場合は最も古くから参加しているメンバーが選ばれます。", ownerOnlySettingsNote: "管理者 Agent の変更やルームの引き渡しはオーナーのみが行えます。", adminAgentHint: "指定された Agent は管理ツールでこのルームと履歴を確認できます。オーナーのみが変更でき、空欄の場合はなしになります。",
   noAdminAgent: "なし", openQuestions: ({ count }) => `未回答の質問 ${count} 件`, pendingJoinRequests: "参加リクエストが承認待ちです",
@@ -193,5 +193,4 @@ export const ja = {
   receiptCount: ({ count }) => `${count} 人が既読`, receiptNone: "まだ既読者はいません", receiptAllRead: "全員がこのメッセージを読みました", receiptNotLoaded: "既読状態は未読み込み", readerPanelTitle: "メッセージの既読者", close: "閉じる", departedMember: "退出済み",
   confirmTitle: "確認してください", cancel: "キャンセル", confirmAction: "確認",
   receiptEvidence_displayed: "画面に表示済み", receiptEvidence_tool: "ルームツールで取得", receiptEvidence_context: "Agent のコンテキスト内",
-  receiptDeliveredCount: ({ count }) => `${count} 件の Agent に配信済み（既読は未確認）`, receiptDeliveredRow: "既読は未確認",
 } satisfies Record<string, string | ((args: Record<string, string | number> & { count: number; reason?: string }) => string)>;

@@ -8,7 +8,7 @@ process.env.CHAT_ROOM_STATE_DIR = stateDir;
 delete process.env.CHAT_ROOM_SERVER_URL;
 delete process.env.CHAT_ROOM_SERVER_TOKEN;
 delete process.env.CHAT_ROOM_WAKE_SERVE_URL;
-const { server } = await import("../../plugin");
+const { server } = await import("../plugin");
 const { writeState } = await import("../state/store.ts");
 
 afterAll(async () => {

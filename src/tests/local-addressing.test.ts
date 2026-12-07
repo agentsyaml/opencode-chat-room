@@ -12,7 +12,7 @@ process.env.CHAT_ROOM_STATE_DIR = temp;
 delete process.env.CHAT_ROOM_SERVER_URL;
 delete process.env.CHAT_ROOM_SERVER_TOKEN;
 delete process.env.CHAT_ROOM_WAKE_SERVE_URL;
-const { server } = await import("../../plugin.ts");
+const { server } = await import("../plugin.ts");
 const { readHistory } = await import("../state/store.ts");
 
 afterAll(async () => {

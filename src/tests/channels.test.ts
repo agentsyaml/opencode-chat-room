@@ -697,7 +697,8 @@ test("a forward resolves a room resource marker into an adapter file", async () 
 
 test("a forward creates one delivery, one system message, and a stable dedup key", async () => {
   const { roomId, directory } = await makeRoom("forward");
-  const messageId = await sendMessage(roomId, "hello channel");
+  // Room mention markup must not reach an external platform as a raw tag.
+  const messageId = await sendMessage(roomId, "<at>@Alex</at> hello channel");
   const configPath = writeChannelConfig(directory, roomId);
   const { sends, spawnAdapter } = fakeAdapter("sent");
   let runtime: ChannelsRuntime | undefined;
@@ -734,7 +735,7 @@ test("a forward creates one delivery, one system message, and a stable dedup key
       return sends.length === 1 && texts.includes("Forwarded to telegram/test/chat");
     });
     expect(sends[0]?.target).toEqual({ platform: "telegram", accountId: "test", roomId: "chat" });
-    expect(sends[0]?.payload).toEqual({ text: "hello channel" });
+    expect(sends[0]?.payload).toEqual({ text: "@Alex hello channel" });
 
     const statusUrl = new URL("http://center.test/channeld/status");
     const statusResponse = await channelRoutes(new Request(statusUrl), statusUrl, runtime);

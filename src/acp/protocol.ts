@@ -57,7 +57,11 @@ export class AcpConnection {
   private failing = false;
   private sessionId = "";
   private promptActive = false;
-  private text = "";
+  // ACP v2 keys every message by id and can replace it whole; v1 only appends
+  // chunks, so a message without an id accumulates under the empty id.
+  private readonly messages = new Map<string, string>();
+  private idleWaiters: Array<(update: Record<string, unknown>) => void> = [];
+  private idleSeen: Record<string, unknown> | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private shutdownPromise: Promise<void> | undefined;
 
@@ -72,7 +76,7 @@ export class AcpConnection {
   }
 
   get output(): string {
-    return this.text;
+    return [...this.messages.values()].join("");
   }
 
   get isClosed(): boolean {
@@ -80,7 +84,36 @@ export class AcpConnection {
   }
 
   resetOutput(): void {
-    this.text = "";
+    this.messages.clear();
+  }
+
+  /** Resolves on the next idle state update; a closed connection ends the wait. */
+  waitForIdle(): Promise<Record<string, unknown>> {
+    if (this.idleSeen) {
+      const seen = this.idleSeen;
+      this.idleSeen = null;
+      return Promise.resolve(seen);
+    }
+    return new Promise((resolve) => { this.idleWaiters.push(resolve); });
+  }
+
+  private settleIdle(update: Record<string, unknown>): void {
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    if (!waiters.length) {
+      this.idleSeen = update;
+      return;
+    }
+    for (const resolve of waiters) resolve(update);
+  }
+
+  private appendText(id: string, text: string): void {
+    const next = (this.messages.get(id) ?? "") + text;
+    if (this.output.length - (this.messages.get(id)?.length ?? 0) + next.length > MAX_OUTPUT_CHARS) {
+      this.fail(new AcpProtocolError("agent output exceeded limit"));
+      return;
+    }
+    this.messages.set(id, next);
   }
 
   armTimeout(timeoutMs: number): void {
@@ -205,12 +238,21 @@ export class AcpConnection {
     if (update.sessionUpdate === "agent_message_chunk") {
       const content = record(update.content);
       if (content?.type !== "text" || typeof content.text !== "string") return;
-      const next = this.text + content.text;
-      if (next.length > MAX_OUTPUT_CHARS) {
-        this.fail(new AcpProtocolError("agent output exceeded limit"));
-        return;
-      }
-      this.text = next;
+      this.appendText(typeof update.messageId === "string" ? update.messageId : "", content.text);
+      return;
+    }
+    if (update.sessionUpdate === "agent_message") {
+      // A whole-message upsert replaces what earlier chunks built for that id.
+      if (!Array.isArray(update.content)) return;
+      const text = update.content.flatMap((block) => {
+        const entry = record(block);
+        return entry?.type === "text" && typeof entry.text === "string" ? [entry.text] : [];
+      }).join("");
+      this.messages.set(typeof update.messageId === "string" ? update.messageId : "", text);
+      return;
+    }
+    if (update.sessionUpdate === "state_update" && update.state === "idle") {
+      this.settleIdle(update);
     }
   }
 
@@ -254,6 +296,7 @@ export class AcpConnection {
       this.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
     }
     this.closed = true;
+    this.settleIdle({ state: "idle", closed: true });
     this.rejectAll(reason);
     void this.finishChild();
   }

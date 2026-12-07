@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canonicalizeMentions, mentionRanges } from "../mentions.mjs";
+import { canonicalizeMentions, mentionRanges } from "../mentions.mts";
 
 const people = [{ name: "Bob" }];
 

@@ -17,6 +17,7 @@ export const CHATROOM_FEATURES: Record<string, FeatureDeclaration[]> = {
   "message.history": [{ version: "v1", direction: "both", limits: { mode: "cursor" } }],
   "message.forward": [{ version: "v1", direction: "both" }],
   "message.forward_targets": [{ version: "v1", direction: "receive" }],
+  "skill.read": [{ version: "v1", direction: "receive" }],
 };
 
 const json = (body: unknown, status = 200) =>

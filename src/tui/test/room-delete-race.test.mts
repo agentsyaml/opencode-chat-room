@@ -1,8 +1,8 @@
 // Controlled race for deleting a room while the user switches elsewhere.
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { RoomWire } from "../wire.mjs";
-import type { PaletteState } from "../app-types.mjs";
+import type { RoomWire } from "../wire.mts";
+import type { PaletteState } from "../app-types.mts";
 import { apiDouble, makeApp } from "./app-fixture.mts";
 
 const rooms: RoomWire[] = ["a", "b", "c"].map((id) => ({ id, name: id, participants: [], joined: true }));

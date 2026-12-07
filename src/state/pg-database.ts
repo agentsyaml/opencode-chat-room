@@ -31,10 +31,11 @@ type Reply = {
 type ReadyMessage = { type: "ready" } | { type: "fatal"; error?: Record<string, unknown> };
 
 function workerURL(): URL {
-  const beside = new URL("./pg-worker.mjs", import.meta.url);
-  if (existsSync(fileURLToPath(beside))) return beside;
-  // Bundled CLI: dist/cli.js -> src/state/pg-worker.mjs in the package.
-  return new URL("../src/state/pg-worker.mjs", import.meta.url);
+  // Bundled CLI: dist/cli.js -> dist/state/pg-worker.mjs beside it.
+  const bundled = new URL("./state/pg-worker.mjs", import.meta.url);
+  if (existsSync(fileURLToPath(bundled))) return bundled;
+  // Source run: src/state/pg-database.ts -> dist/state/pg-worker.mjs.
+  return new URL("../../dist/state/pg-worker.mjs", import.meta.url);
 }
 
 function databaseError(error: Record<string, unknown> | undefined): Error {

@@ -46,8 +46,20 @@ test("initialize answers with a session header and the room tool", async () => {
   const tools = await (await call("/mcp", list, token)).json() as {
     result: { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }> };
   };
-  expect(tools.result.tools.map((tool) => tool.name)).toEqual(["room_list", "room_join", "room_read", "room_send", "room_forward"]);
+  expect(tools.result.tools.map((tool) => tool.name)).toEqual(["room_list", "room_join", "room_read", "room_send", "room_manage", "room_resource", "room_forward"]);
   expect(tools.result.tools[0]?.annotations).toEqual({ readOnlyHint: true });
+});
+
+test("a host may name its agent with the session header", async () => {
+  const withHeader = (session: string) => new Request("http://chat.invalid/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-chatroom-session": session },
+    body: JSON.stringify(initialize),
+  });
+  const named = await mcpHttpRoutes(withHeader("ses-antigravity-1"), new URL("http://chat.invalid/mcp"), options);
+  expect(named?.status).toBe(200);
+  const invalid = await mcpHttpRoutes(withHeader("bad session"), new URL("http://chat.invalid/mcp"), options);
+  expect(invalid?.status).toBe(400);
 });
 
 test("tool calls run against the configured center", async () => {

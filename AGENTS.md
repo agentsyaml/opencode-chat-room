@@ -15,6 +15,7 @@ These rules apply to every agent in this repository, including after context com
 - Commit only when releasing. Keep intermediate work in the working tree unless the user explicitly asks for a commit.
 - Do not develop on `main`. Create a feature branch for each day's work; `main` is for release commits only.
 - A passing test gate is not release authorization. Do not commit, push, tag, or publish before the agreed release time or an explicit go-ahead, even when every test passes.
+- At an announced release time, release. Alex is not always online: when he announces a time and the gate is green, commit, tag and publish at the announced minute without asking again. Asking at the window is itself the failure; the announced time is the authorization.
 - Outside the planned release window, every commit, push, tag, and publish requires Alex's explicit confirmation.
 - Do not commit, push, tag, or publish without explicit user permission.
 - The only standing exception is a release window set by the user or a room release announcement/reminder. Even then, run the full isolated test gate and verify artifacts first.

@@ -309,7 +309,7 @@ export const messages: Record<string, TranslationDictionary> & { en: Translation
     tokenPlaceholder: "Enter if the server requires it", save: "Save",
     tokenHint: "If the server requires an access token (401), all requests will include it.",
     existingRooms: "Rooms", noRooms: "No rooms yet. Create one.", copyRoomId: "Copy room ID", loadingHistory: "Loading earlier messages",
-    editRoom: "Edit room", editRoomSections: "Edit room sections", editRoomDetails: "Room details", editRoomJoining: "Joining & approval", editRoomMembers: "Members & roles", editRoomOwnership: "Ownership", roomOwnerOnlyTitle: "Owner or administrator only", roomOwnerOnlyNote: ({ owner }) => `Only the room owner or a room administrator can change these settings. This room belongs to ${owner}.`, roomNameLabel: "Room name", roomDescriptionLabel: "Description", adminAgentLabel: "Administrator agent", roomOwnerBadge: "Owner", roomAdminBadge: "Admin",
+    editRoom: "Edit room", editRoomSections: "Edit room sections", editRoomDetails: "Room details", editRoomJoining: "Joining & approval", editRoomMembers: "Members & roles", editRoomOwnership: "Ownership", roomOwnerOnlyTitle: "Owner or administrator only", roomOwnerOnlyNote: ({ owner }) => `Only the room owner or a room administrator can change these settings. This room belongs to ${owner}.`, roomNameLabel: "Room name", roomDescriptionLabel: "Description", adminAgentLabel: "Administrator agent", roomOwnerBadge: "Owner", roomAdminBadge: "Admin", channelMembersTitle: "Channel accounts", channelMemberBadge: "Channel",
     adminIdsLabel: "Human administrators", adminIdsHint: "These members can edit room details, manage members, delete files, and choose a successor. The owner always has the same powers.", adminIdsEmpty: "No other members are in this room yet.", newOwnerLabel: "New owner", newOwnerHint: "Hand the room to another person who is in it. Only the owner can do this; agents cannot own a room.",
     successorLabel: "Successor if the owner leaves", successorNone: "Longest-present member", successorHint: "If the owner leaves, this person becomes owner. If an administrator leaves, this person takes that role. Leave empty to use the longest-present member.", ownerOnlySettingsNote: "Only the owner can change the administrator agent or hand off the room.", adminAgentHint: "The designated agent can use the admin tool to inspect this room and its history. Only the owner can change this; leave empty for none.",
     receptionAgentLabel: "Reception agent", receptionAgentNone: "None", receptionAgentHint: "Messages in this room also reach this member without a mention. Choose None to turn this off.",
@@ -492,7 +492,6 @@ export const messages: Record<string, TranslationDictionary> & { en: Translation
     receiptCount: ({ count }) => `Read by ${count}`, receiptNone: "No readers yet", receiptAllRead: "Everyone has read this message", receiptNotLoaded: "Read status not loaded", readerPanelTitle: "Message readers", close: "Close", departedMember: "left",
     confirmTitle: "Please confirm", cancel: "Cancel", confirmAction: "Confirm",
     receiptEvidence_displayed: "Shown on screen", receiptEvidence_tool: "Fetched with room tool", receiptEvidence_context: "In agent context",
-    receiptDeliveredCount: ({ count }) => `Delivered to ${count} ${count === 1 ? "agent" : "agents"}; read not confirmed`, receiptDeliveredRow: "Read not confirmed",
   },
   "zh-CN": {
     brand: "OC Chat", documentTitle: "OC Chat", roomTitle: ({ name }) => `${name} · OC Chat`,
@@ -520,7 +519,7 @@ export const messages: Record<string, TranslationDictionary> & { en: Translation
     bearerToken: "Bearer Token", tokenPlaceholder: "服务器要求时填写", save: "保存",
     tokenHint: "若服务器设置了访问令牌（401），所有请求都会带上它。", existingRooms: "房间",
     noRooms: "还没有房间，创建一个吧。", copyRoomId: "复制房间 ID", loadingHistory: "正在加载更早的消息",
-    editRoom: "编辑房间", editRoomSections: "编辑房间分区", editRoomDetails: "房间信息", editRoomJoining: "加入与审核", editRoomMembers: "成员与角色", editRoomOwnership: "所有权", roomOwnerOnlyTitle: "仅房主或管理员可修改", roomOwnerOnlyNote: ({ owner }) => `只有房主或房间管理员可以修改这些设置。这个房间属于 ${owner}。`, roomNameLabel: "房间名称", roomDescriptionLabel: "描述", adminAgentLabel: "管理员 Agent", roomOwnerBadge: "房主", roomAdminBadge: "管理员",
+    editRoom: "编辑房间", editRoomSections: "编辑房间分区", editRoomDetails: "房间信息", editRoomJoining: "加入与审核", editRoomMembers: "成员与角色", editRoomOwnership: "所有权", roomOwnerOnlyTitle: "仅房主或管理员可修改", roomOwnerOnlyNote: ({ owner }) => `只有房主或房间管理员可以修改这些设置。这个房间属于 ${owner}。`, roomNameLabel: "房间名称", roomDescriptionLabel: "描述", adminAgentLabel: "管理员 Agent", roomOwnerBadge: "房主", roomAdminBadge: "管理员", channelMembersTitle: "渠道账号", channelMemberBadge: "渠道",
     adminIdsLabel: "成员管理员", adminIdsHint: "这些成员可以修改房间信息、管理成员、删除文件并指定接任者。房主始终拥有这些权限。", adminIdsEmpty: "房间里暂无其他成员。", newOwnerLabel: "新房主", newOwnerHint: "可以把房间交给房间里的另一个人。只有房主可以操作；Agent 不能成为房主。",
     successorLabel: "房主离开后的接任者", successorNone: "最早加入的成员", successorHint: "房主离开后，此人接任房主；管理员离开后，此人接任管理员。留空则最早加入的成员接任房主。", ownerOnlySettingsNote: "只有房主可以更改管理员 Agent 或移交房间。", adminAgentHint: "被指定的 Agent 可用 admin 工具查看此房间及其历史。只有房主可以更改，留空表示不指定。",
     receptionAgentLabel: "接待 Agent", receptionAgentNone: "无", receptionAgentHint: "本房间的消息会直接发给此成员，无需提及。选择“无”可关闭。",
@@ -695,7 +694,6 @@ export const messages: Record<string, TranslationDictionary> & { en: Translation
     receiptCount: ({ count }) => `已读 ${count} 人`, receiptNone: "尚无人已读", receiptAllRead: "所有人已读", receiptNotLoaded: "尚未加载已读状态", readerPanelTitle: "消息已读情况", close: "关闭", departedMember: "已离开",
     confirmTitle: "请确认", cancel: "取消", confirmAction: "确认",
     receiptEvidence_displayed: "已显示在屏幕上", receiptEvidence_tool: "通过房间工具读取", receiptEvidence_context: "进入上下文",
-    receiptDeliveredCount: ({ count }) => `已投递 ${count} 个 Agent，尚未确认已读`, receiptDeliveredRow: "尚未确认已读",
   },
   ...extraLocales,
 };

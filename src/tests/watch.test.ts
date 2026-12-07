@@ -173,7 +173,7 @@ describe.serial("resident V2 watcher", () => {
   });
 
   test("reclaims a watcher record only after its own process is dead", async () => {
-    const cli = fileURLToPath(new URL("../../cli.ts", import.meta.url));
+    const cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
     const child = Bun.spawn([process.execPath, cli, "watch", "run"], { env: { ...process.env }, stdout: "ignore", stderr: "ignore" });
     const readyBy = Date.now() + 10_000;
     while (Date.now() < readyBy && await watchStatus() !== "running") await new Promise((resolve) => setTimeout(resolve, 50));

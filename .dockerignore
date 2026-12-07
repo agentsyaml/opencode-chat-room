@@ -4,7 +4,6 @@
 .slim
 node_modules
 docs
-skills
 *.md
 CHANGELOG.md
 **/*.test.ts

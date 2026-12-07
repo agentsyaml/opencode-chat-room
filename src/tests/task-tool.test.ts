@@ -133,7 +133,7 @@ test("central task actions use the task routes and keep request bodies", async (
 });
 
 test("v1 and v2 task schemas accept the new fields", async () => {
-  const { roomArgs } = await import("../../plugin");
+  const { roomArgs } = await import("../plugin");
   const { roomSchema } = await import("../runtime/v2-plugin.ts");
   const input = { action: "task_create" as const, roomId: "r", title: "T", dueDate: "2026-12-31", participants: ["dev"], conclusion: "c", steps: ["first", { text: "second", done: true }] };
   for (const schema of [roomArgs, roomSchema()]) {

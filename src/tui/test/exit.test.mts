@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildCommands, filterCommands } from "../palette.mjs";
+import { buildCommands, filterCommands } from "../palette.mts";
 import { apiDouble, makeApp } from "./app-fixture.mts";
 
 function makeQuitApp() {

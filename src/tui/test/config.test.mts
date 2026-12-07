@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { resolveTuiConfig } from "../config.mjs";
-import { loadSession } from "../session.mjs";
+import { resolveTuiConfig } from "../config.mts";
+import { loadSession } from "../session.mts";
 
 const roots: string[] = [];
 

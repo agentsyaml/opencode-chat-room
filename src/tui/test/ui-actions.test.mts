@@ -4,10 +4,10 @@ import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createTestRenderer } from "@opentui/core/testing";
-import type { ChatMessage } from "../messages.mjs";
-import type { Reminder, RoomWire } from "../wire.mjs";
-import { createTui } from "../ui.mjs";
-import { parseReminderSchedule } from "../info-content.mjs";
+import type { ChatMessage } from "../messages.mts";
+import type { Reminder, RoomWire } from "../wire.mts";
+import { createTui } from "../ui.mts";
+import { parseReminderSchedule } from "../info-content.mts";
 import {
   apiDouble,
   firstCall,

@@ -4,11 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after } from "node:test";
-import type { TuiPreferences } from "../prefs.mjs";
-import { resolveTuiConfig } from "../config.mjs";
-import { messageKeys, t } from "../i18n.mjs";
-import { shouldOpenSetup, parseArgs, helpText, HELP } from "../main.mjs";
-import { loadTuiPrefs, resolveTuiPreferences, saveTuiPrefs, tuiPrefsFile } from "../prefs.mjs";
+import type { TuiPreferences } from "../prefs.mts";
+import { resolveTuiConfig } from "../config.mts";
+import { messageKeys, t } from "../i18n.mts";
+import { shouldOpenSetup, parseArgs, helpText, HELP } from "../main.mts";
+import { loadTuiPrefs, resolveTuiPreferences, saveTuiPrefs, tuiPrefsFile } from "../prefs.mts";
 import { apiDouble, itemAt, last, makeApp, paletteOf, promptOf } from "./app-fixture.mts";
 
 const roots: string[] = [];

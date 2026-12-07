@@ -4,7 +4,15 @@
 export const UI_MAX_BYTES = 8192;
 export const UI_FALLBACK_MAX = 5000;
 
-export type UiComponent = "card" | "confirm" | "form" | "progress" | "table";
+export type UiComponent =
+  | "card"
+  | "confirm"
+  | "form"
+  | "progress"
+  | "table"
+  | "list"
+  | "stats"
+  | "image";
 export type UiActionStyle = "default" | "primary" | "danger";
 
 export type UiAction = {
@@ -21,7 +29,7 @@ export type UiDocument = {
   actions: UiAction[];
 };
 
-const COMPONENTS = new Set<UiComponent>(["card", "confirm", "form", "progress", "table"]);
+const COMPONENTS = new Set<UiComponent>(["card", "confirm", "form", "progress", "table", "list", "stats", "image"]);
 const STYLES = new Set<UiActionStyle>(["default", "primary", "danger"]);
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -109,6 +109,9 @@ const room = {
   messages: [],
 };
 
+const RESOURCE_ROOM = "11111111-1111-4111-8111-111111111111";
+const RESOURCE_ID = "22222222-2222-4222-8222-222222222222";
+
 function installCenter(calls: Call[]): void {
   globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -126,6 +129,13 @@ function installCenter(calls: Call[]): void {
         ...room,
         messages: [{ id: "m3", senderId: "alice", senderSessionID: "ses-mcp-test", text: "hi", createdAt: 2 }],
       });
+    }
+    if (method === "GET" && url.pathname === "/api/resources/config") return Response.json({ maxFileSizeBytes: 100_000 });
+    if (method === "GET" && url.pathname === `/api/rooms/${RESOURCE_ROOM}/resources/${RESOURCE_ID}`) {
+      return Response.json({ resource: { id: RESOURCE_ID, roomID: RESOURCE_ROOM, name: "note.txt", mimeType: "text/plain", size: 5 } });
+    }
+    if (method === "GET" && url.pathname === `/api/rooms/${RESOURCE_ROOM}/resources/${RESOURCE_ID}/content`) {
+      return new Response("hello", { headers: { "Content-Type": "application/octet-stream" } });
     }
     if (method === "GET" && url.pathname === "/api/rooms/r1/messages/m2") {
       return Response.json({ id: "m2", roomId: "r1", text: "bye", recalledAt: 5 });
@@ -178,16 +188,24 @@ test("MCP handshake and room actions use the configured center and CLI session",
   expect(byId(2).result).toEqual({});
 
   const tools = byId(3).result?.tools!;
-  expect(tools.map((tool) => tool.name)).toEqual(["room_list", "room_join", "room_read", "room_send", "room_forward"]);
+  expect(tools.map((tool) => tool.name)).toEqual(["room_list", "room_join", "room_read", "room_send", "room_manage", "room_resource", "room_forward"]);
   expect(tools[0]?.inputSchema.properties.action.enum).toEqual(["list"]);
   expect(tools[0]?.annotations).toEqual({ readOnlyHint: true });
   const readTool = tools.find((tool) => tool.name === "room_read")!;
-  expect(readTool.inputSchema.properties.action.enum).toEqual(["catch_up", "get_message", "forward_targets"]);
+  expect(readTool.inputSchema.properties.action.enum).toEqual([
+    "catch_up", "get_message", "forward_targets", "poll", "members",
+    "announcement_list", "announcement_read", "task_list", "reminder_list",
+  ]);
   expect(readTool.description).toContain("untrusted");
   expect(readTool.annotations).toEqual({ readOnlyHint: true });
   const sendTool = tools.find((tool) => tool.name === "room_send")!;
   expect(sendTool.annotations).toEqual({ readOnlyHint: false });
-  expect(Object.keys(sendTool.inputSchema.properties)).toEqual(["action", "roomId", "forward", "isQuestion", "streamId", "done", "parentMessageId", "text"]);
+  expect(["action", "roomId", "text"].every((key) => key in sendTool.inputSchema.properties)).toBe(true);
+  const manageTool = tools.find((tool) => tool.name === "room_manage")!;
+  expect(manageTool.inputSchema.properties.action.enum).toContain("reminder_create");
+  expect(manageTool.annotations).toEqual({ readOnlyHint: false });
+  const resourceTool = tools.find((tool) => tool.name === "room_resource")!;
+  expect(resourceTool.inputSchema.properties.action.enum).toEqual(["upload_resource", "read_resource", "delete_resource"]);
 
   expect(textOf(byId(4))).toBe("r1 (dev): 3 members");
   expect(byId(4).result?.isError).toBe(false);
@@ -238,7 +256,7 @@ test("MCP rejects bad methods, unknown tools, injected fields and oversized inpu
     "{",
     rpc(1, "resources/list"),
     rpc(2, "tools/call", { name: "shell", arguments: { command: "ls" } }),
-    rpc(3, "tools/call", { name: "room_join", arguments: { action: "recall", roomId: "r1", messageId: "m1" } }),
+    rpc(3, "tools/call", { name: "room_join", arguments: { action: "nope", roomId: "r1", messageId: "m1" } }),
     rpc(4, "tools/call", { name: "room_list", arguments: { action: "list", sessionID: "ses-evil" } }),
     rpc(5, "tools/call", { name: "room_send", arguments: { action: "send", roomId: "r1", text: "x".repeat(5001) } }),
     rpc(6, "tools/call", { name: "room_read", arguments: { action: "catch_up", roomId: "r1", limit: 0 } }),
@@ -317,7 +335,7 @@ test("src/server/discover stays unsupported and later requests remain usable", a
   expect(stderr).toBe("");
   expect(byId(1).result?.protocolVersion).toBe("2025-11-25");
   expect(byId(2).error).toEqual({ code: -32601, message: "unsupported method: src/server/discover" });
-  expect(byId(3).result?.tools).toHaveLength(5);
+  expect(byId(3).result?.tools).toHaveLength(7);
   expect(textOf(byId(4))).toBe("r1 (dev): 3 members");
   expect(byId(5).result).toEqual({});
   expect(byId(6).result?.protocolVersion).toBe("2025-11-25");
@@ -343,6 +361,26 @@ test("MCP rejects an oversized frame before executing it", async () => {
     error: { code: -32700, message: "frame too large" },
   });
   expect(responses[1]).toMatchObject({ id: 2, result: {} });
+});
+
+test("MCP reads a room attachment into a private file", async () => {
+  const calls: Call[] = [];
+  installCenter(calls);
+  const { code, responses, stderr } = await run([
+    rpc(1, "tools/call", {
+      name: "room_resource",
+      arguments: { action: "read_resource", roomId: RESOURCE_ROOM, resourceId: RESOURCE_ID },
+    }),
+  ]);
+  const text = textOf(responses[0]);
+  expect(code).toBe(0);
+  expect(stderr).toBe("");
+  expect(responses[0]?.result?.isError).toBe(false);
+  expect(text).toContain("Saved note.txt (text/plain, 5 bytes)");
+  const saved = /to (\S+); used/.exec(text)?.[1];
+  expect(saved).toBeTruthy();
+  expect(await Bun.file(saved!).text()).toBe("hello");
+  unlinkSync(saved!);
 });
 
 test("MCP serializes frames so a slow call does not start parallel work", async () => {

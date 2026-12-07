@@ -2,7 +2,7 @@ import { tool } from "@opencode-ai/plugin";
 import type { ToolContext as V1ToolContext } from "@opencode-ai/plugin";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
-import RoomService, { RoomError, type Message } from "./src/rooms/room-service.ts";
+import RoomService, { RoomError, type Message } from "./rooms/room-service.ts";
 import {
   formatRoom,
   acknowledgeReadWithReceipts,
@@ -17,26 +17,26 @@ import {
   timeOf,
   type Registry,
   type RegistryEntry,
-} from "./src/state/store.ts";
-import { flushReceiptCandidates, receiptDestination } from "./src/agent/agent-receipts.ts";
-import { centerAction, deleteAgentResource } from "./src/center/center-client.ts";
-import { createQueueTransport, type QueueTransport } from "./src/center/queue-transport.ts";
-import { checkCenterInbox, RESTORE_CATCH_UP_MS } from "./src/center/center-inbox.ts";
-import { assertDeliveryLease } from "./src/center/session-delivery.ts";
-import { wakeSessions } from "./src/center/center-wake.ts";
-import { clearPendingAdmission } from "./src/center/queue.ts";
-import { createNotifier } from "./src/runtime/plugin-notifications.ts";
-import { explicitlyAddresses } from "./src/center/mentions.ts";
-import { createV2Setup, type V2Runtime } from "./src/runtime/v2-plugin.ts";
-import { createV1Server } from "./src/runtime/v1-plugin.ts";
-import { runAnnouncementTool } from "./src/agent/announcement-tool.ts";
-import { runTaskTool } from "./src/agent/task-tool.ts";
-import { uploadAgentResource } from "./src/rooms/resource-upload.ts";
-import { readAgentResource, resourceReadFailure } from "./src/rooms/resource-read.ts";
-import { adminTool, adminToolDescription, adminToolSchema } from "./src/agent/admin-client.ts";
-import { runReminderTool } from "./src/center/reminder-client.ts";
-import { loadRoomConfig, resolveClientSettings } from "./src/config/file-config.ts";
-import { configureNotificationDelay } from "./src/center/notification-delay.ts";
+} from "./state/store.ts";
+import { flushReceiptCandidates, receiptDestination } from "./agent/agent-receipts.ts";
+import { centerAction, deleteAgentResource } from "./center/center-client.ts";
+import { createQueueTransport, type QueueTransport } from "./center/queue-transport.ts";
+import { checkCenterInbox, RESTORE_CATCH_UP_MS } from "./center/center-inbox.ts";
+import { assertDeliveryLease } from "./center/session-delivery.ts";
+import { wakeSessions } from "./center/center-wake.ts";
+import { clearPendingAdmission } from "./center/queue.ts";
+import { createNotifier } from "./runtime/plugin-notifications.ts";
+import { explicitlyAddresses } from "./center/mentions.ts";
+import { createV2Setup, type V2Runtime } from "./runtime/v2-plugin.ts";
+import { createV1Server } from "./runtime/v1-plugin.ts";
+import { runAnnouncementTool } from "./agent/announcement-tool.ts";
+import { runTaskTool } from "./agent/task-tool.ts";
+import { uploadAgentResource } from "./rooms/resource-upload.ts";
+import { readAgentResource, resourceReadFailure } from "./rooms/resource-read.ts";
+import { adminTool, adminToolDescription, adminToolSchema } from "./agent/admin-client.ts";
+import { runReminderTool } from "./center/reminder-client.ts";
+import { loadRoomConfig, resolveClientSettings } from "./config/file-config.ts";
+import { configureNotificationDelay } from "./center/notification-delay.ts";
 // ponytail: CHAT_ROOM_SERVER_URL switches to central mode (all state on a
 // central server); unset = standalone local-file mode. A chatroom.json(c)/yaml
 // file is the shared fallback; environment variables still override it.

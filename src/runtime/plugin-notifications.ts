@@ -13,6 +13,7 @@ import {
 import { receptionApplies } from "../center/reception.ts";
 import { backgroundResult, backgroundServiceKey, sendAsyncNotification, sendQueue, type BackgroundResult, type QueueTransport } from "../center/queue-transport.ts";
 import { explicitlyAddresses } from "../center/mentions.ts";
+import { receptionImmediate } from "../center/reception.ts";
 import { withMessageIds } from "../center/message-ids.ts";
 import { notificationPrefix } from "../center/notification-budget.ts";
 import { claimBackgroundAttempt } from "../state/receiver-state.ts";
@@ -192,7 +193,8 @@ export function createNotifier(deps: {
     if (!currentAdmission || currentAdmission.id !== admission.id) {
       return notifyTargetUnlocked(sessionID, batch, transport);
     }
-    const deferred = reception ? undefined : notificationPacing(currentAdmission, delta, currentEntry.name, sessionID);
+    const immediate = reception && receptionImmediate(currentAdmission.items, currentEntry.name, sessionID, currentKind);
+    const deferred = immediate ? undefined : notificationPacing(currentAdmission, delta, currentEntry.name, sessionID);
     if (deferred && "deferAt" in deferred) {
       if (deferred.sampled) void logDefer(batch.roomId, deferred.deferAt - Date.now());
       scheduleNotificationRetry(`notify:${JSON.stringify([sessionID, batch.roomId])}`, deferred.deferAt,

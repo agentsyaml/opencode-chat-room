@@ -51,12 +51,12 @@ const args = process.argv.slice(2);
 if (args[0] === "mcp" || args[0] === "acp") {
   let status = 0;
   if (args[0] === "acp") {
-    const { runAcp } = await import("./src/acp/client.ts");
+    const { runAcp } = await import("./acp/client.ts");
     status = await runAcp(args.slice(1), fileURLToPath(import.meta.url));
   } else if (args.length === 2 && (args[1] === "--help" || args[1] === "-h")) {
     console.log("Usage: opencode-chat-room mcp --session-id <id>");
   } else {
-    const { runMcp } = await import("./src/mcp/server.ts");
+    const { runMcp } = await import("./mcp/server.ts");
     status = await runMcp(args.slice(1));
   }
   await Promise.all([process.stdout, process.stderr].map((stream) =>
@@ -85,8 +85,8 @@ if (args[0] === "cli") {
   relaunchTuiWithBun();
   // Keep the TUI outside dist so bundling cannot hoist OpenTUI into
   // every CLI command. The packaged layout has dist/cli.js beside src/tui.
-  const packaged = new URL("../src/tui/main.mjs", import.meta.url);
-  const source = new URL("./src/tui/main.mjs", import.meta.url);
+  const packaged = new URL("./tui/main.mjs", import.meta.url);
+  const source = new URL("../dist/tui/main.mjs", import.meta.url);
   const entry = existsSync(fileURLToPath(packaged)) ? packaged : source;
   const { main } = await import(entry.href);
   process.exit(await main(args.slice(1)));
@@ -101,7 +101,7 @@ if (args[0] === "watch") {
   if (args.length !== 2 || !["run", "start", "status", "stop"].includes(action ?? "")) {
     fail("Expected watch run, start, status, or stop");
   }
-  const watcher = await import("./src/runtime/watch.ts");
+  const watcher = await import("./runtime/watch.ts");
   try {
     if (action === "run") await watcher.runWatcher();
     else if (action === "start") console.log(await watcher.startWatcher());
@@ -124,11 +124,11 @@ if (args[0] === "migrate") {
   for (const arg of rest) {
     if (arg !== "--to-postgres" && arg !== "--yes") fail(`Unknown migrate option: ${arg}`);
   }
-  const { migrateToPostgres } = await import("./src/state/pg-migrate.ts");
-  const { loadRoomConfig, resolveServerSettings } = await import("./src/config/file-config.ts");
+  const { migrateToPostgres } = await import("./state/pg-migrate.ts");
+  const { loadRoomConfig, resolveServerSettings } = await import("./config/file-config.ts");
   const settings = resolveServerSettings(loadRoomConfig());
   if (!process.env.CHAT_ROOM_STATE_DIR && settings.stateDir) process.env.CHAT_ROOM_STATE_DIR = settings.stateDir;
-  const { databasePath } = await import("./src/state/store.ts");
+  const { databasePath } = await import("./state/store.ts");
   try {
     await migrateToPostgres({ sourcePath: databasePath(), assumeYes: rest.includes("--yes") });
   } catch (error) {
@@ -204,6 +204,6 @@ if (values.token !== undefined) {
   process.env.CHAT_ROOM_SERVER_TOKEN = values.token;
 }
 
-const { default: server } = await import("./src/server/chat-server.ts");
-const { startServer } = await import("./src/platform/http-server.ts");
+const { default: server } = await import("./server/chat-server.ts");
+const { startServer } = await import("./platform/http-server.ts");
 await startServer(server);

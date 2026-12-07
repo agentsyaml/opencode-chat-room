@@ -103,8 +103,9 @@ export async function sendReply(file: string, roomID: string, targetID: string, 
 }
 
 // A reply that came from a UI button spends that action, so reopening the room
-// cannot offer it again. The text form is the contract the web client renders.
-const UI_ACTION_REPLY = /^\[ui\] .*\(([A-Za-z0-9._-]{1,64})\)$/;
+// cannot offer it again. The text form is the contract the web client renders;
+// a form submit appends its field values as JSON after the id.
+const UI_ACTION_REPLY = /^\[ui\] .*?\(([A-Za-z0-9._-]{1,64})\)(?: \{.*\})?$/;
 function consumeUiAction(db: StateDatabase, roomID: string, messageID: string, ui: string | null, text: string): void {
   const actionID = UI_ACTION_REPLY.exec(text)?.[1];
   if (!ui || !actionID) return;
@@ -234,12 +235,27 @@ export async function readUnreadPage(file: string, roomID: string, afterTs: numb
   const db = await openStateDatabase(file);
   const take = Math.min(200, Math.max(1, limit));
   const rows = db.query(`SELECT id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,answered_by FROM messages WHERE room_id=? AND created_at>? AND recalled_at IS NULL AND
+    NOT (sender_id='system' AND text LIKE 'Forwarded to %') AND
     (? IS NULL OR (sender_session_id IS NOT NULL AND sender_session_id!=?) OR (sender_session_id IS NULL AND sender_id!=?))
     ORDER BY created_at ${newest ? "DESC" : "ASC"},seq ${newest ? "DESC" : "ASC"} LIMIT ?`)
     .all(roomID, afterTs, sessionID ?? null, sessionID ?? null, senderName ?? "", take + 1) as Array<Record<string, string | number | null>>;
   const hasMore = rows.length > take;
   const items = rows.slice(0, take).map(rowMessage);
   return { items: newest ? items.reverse() : items, hasMore };
+}
+
+// One count per room for a session's sidebar: everything after its read
+// watermark that did not come from itself.
+export async function countUnreadByRoom(file: string, sessionID: string): Promise<Record<string, number>> {
+  const db = await openStateDatabase(file);
+  const rows = db.query(`SELECT m.room_id AS room_id, count(*) AS unread
+    FROM messages m JOIN registry g ON g.room_id=m.room_id AND g.session_id=?
+    WHERE m.recalled_at IS NULL AND m.created_at > coalesce(g.last_read_ts,0)
+      AND m.sender_id!='system'
+      AND (m.sender_session_id IS NULL OR m.sender_session_id!=g.session_id)
+      AND (m.sender_session_id IS NOT NULL OR m.sender_id!=g.name)
+    GROUP BY m.room_id`).all(sessionID) as Array<{ room_id: string; unread: number }>;
+  return Object.fromEntries(rows.map((row) => [String(row.room_id), Number(row.unread)]));
 }
 
 export async function readInboxPage(file: string, sessionID: string, roomFilter: string | null, excludeSelf: boolean, limit = 100, afterTs?: number) {
@@ -251,6 +267,8 @@ export async function readInboxPage(file: string, sessionID: string, roomFilter:
     FROM messages m JOIN registry g ON g.room_id=m.room_id JOIN rooms r ON r.id=m.room_id LEFT JOIN messages q ON q.room_id=m.room_id AND q.id=m.answer_to AND q.is_question=1 AND q.answered_by=m.id AND q.recalled_at IS NULL
     WHERE g.session_id=? AND (? IS NULL OR m.room_id=?) AND m.recalled_at IS NULL AND
     m.created_at > coalesce(?,CASE WHEN ? THEN max(coalesce(g.last_read_ts,0),coalesce(g.last_queued_ts,0)) ELSE coalesce(g.last_read_ts,0) END) AND
+    -- A forward acknowledgement is a pill on the message, not news: it never wakes a reader.
+    NOT (m.sender_id='system' AND m.text LIKE 'Forwarded to %') AND
     (?=0 OR (m.sender_session_id IS NOT NULL AND m.sender_session_id!=?) OR (m.sender_session_id IS NULL AND m.sender_id!=g.name))
     ORDER BY m.created_at,m.seq LIMIT ?`).all(sessionID, roomFilter, roomFilter, afterTs ?? null, excludeSelf ? 1 : 0,
     excludeSelf ? 1 : 0, sessionID, take + 1) as Array<Record<string, string | number | null>>;

@@ -164,7 +164,7 @@ test("centerAction exposes get_message and catch_up without extra calls", async 
 });
 
 test("V1 and V2 schemas expose get_message, catch_up and the send parent", async () => {
-  const { roomArgs } = await import("../../plugin.ts");
+  const { roomArgs } = await import("../../src/plugin.ts");
   const { roomSchema } = await import("../runtime/v2-plugin.ts");
   for (const schema of [roomArgs, roomSchema()]) {
     expect(schema.safeParse({ action: "get_message", roomId: "r1", messageId: "m1" }).success).toBe(true);
@@ -223,7 +223,7 @@ test("forward preserves 404/409 and never upgrades a queue response", async () =
 });
 
 test("V1 and V2 schemas expose forward_targets and forward", async () => {
-  const { roomArgs } = await import("../../plugin.ts");
+  const { roomArgs } = await import("../../src/plugin.ts");
   const { roomSchema } = await import("../runtime/v2-plugin.ts");
   for (const schema of [roomArgs, roomSchema()]) {
     expect(schema.safeParse({ action: "forward_targets", roomId: "r1" }).success).toBe(true);

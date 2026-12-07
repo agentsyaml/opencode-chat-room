@@ -47,7 +47,7 @@ test("the room tool dispatches delete_resource to the center", async () => {
     return Response.json({});
   }, { preconnect: originalFetch.preconnect });
   try {
-    const { setup, roomArgs } = await import("../../plugin.ts");
+    const { setup, roomArgs } = await import("../plugin.ts");
     const { roomSchema } = await import("../runtime/v2-plugin.ts");
     expect(roomArgs.safeParse({ action: "delete_resource", roomId: "room-1", resourceId: "resource-1" }).success).toBe(true);
     expect(roomSchema().safeParse({ action: "delete_resource", roomId: "room-1", resourceId: "resource-1" }).success).toBe(true);

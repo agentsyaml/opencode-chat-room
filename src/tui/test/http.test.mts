@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { IncomingHttpHeaders, ServerResponse } from "node:http";
 import { test } from "node:test";
-import { ApiError, createApi } from "../http.mjs";
+import { ApiError, createApi } from "../http.mts";
 
 interface RequestCall {
   method: string | undefined;

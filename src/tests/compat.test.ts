@@ -25,7 +25,7 @@ delete process.env.CHAT_ROOM_SERVER_URL;
 delete process.env.CHAT_ROOM_SERVER_TOKEN;
 delete process.env.CHAT_ROOM_WAKE_SERVE_URL;
 process.env.CHAT_ROOM_NOTIFICATION_JITTER_MS = "0";
-const { default: plugin, id, pollKnownSessions, server, setup } = await import("../../plugin");
+const { default: plugin, id, pollKnownSessions, server, setup } = await import("../plugin");
 const { closeReceiverState } = await import("../state/receiver-state.ts");
 
 beforeEach(() => {

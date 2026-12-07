@@ -2,8 +2,8 @@
 // the full ChatApi surface; unused calls throw so a test cannot silently rely
 // on a method it did not provide.
 import assert from "node:assert/strict";
-import { createApp } from "../app.mjs";
-import type { ChatApp } from "../app.mjs";
+import { createApp } from "../app.mts";
+import type { ChatApp } from "../app.mts";
 import type {
   ChatAppOptions,
   CurrentRoom,
@@ -11,8 +11,8 @@ import type {
   PalettePrompt,
   PaletteState,
   Schedule,
-} from "../app-types.mjs";
-import type { ChatApi } from "../http.mjs";
+} from "../app-types.mts";
+import type { ChatApi } from "../http.mts";
 
 export type ApiCall = [string, ...unknown[]];
 // Older adapters answer joinStatus with { status } instead of the string.

@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { ChatMessage } from "../messages.mjs";
-import type { RoomWire } from "../wire.mjs";
-import type { ChatApp } from "../app.mjs";
-import type { PaletteState } from "../app-types.mjs";
+import type { ChatMessage } from "../messages.mts";
+import type { RoomWire } from "../wire.mts";
+import type { ChatApp } from "../app.mts";
+import type { PaletteState } from "../app-types.mts";
 import {
   apiDouble,
   currentOf,

@@ -403,6 +403,7 @@ export function initEvents(app: EventsApp) {
     if (!document.hidden) {
       if (!app.state.resizeScrollAdjusting && !app.state.layoutScrollAdjusting) void app.markActiveRoomRead();
       void app.loadManageableMembers();
+      void app.refreshRoomList?.(true);
     }
   });
   window.addEventListener("focus", () => {
@@ -528,6 +529,9 @@ export function initEvents(app: EventsApp) {
   $<HTMLInputElement>("#inToken").value = LS.token;
   $<HTMLInputElement>("#inTokenChat").value = LS.token;
   void app.seedFromCache?.().finally(() => app.refreshRoomList());
+  // A room created or dissolved elsewhere reaches this sidebar without a manual
+  // refresh; the list replacement also prunes rooms that no longer exist.
+  window.setInterval(() => { if (!document.hidden) void app.refreshRoomList?.(true); }, 30_000);
   if (!$("#joinView").hidden) $<HTMLInputElement>("#inRoomId").focus();
 }
 

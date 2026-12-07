@@ -42,6 +42,10 @@ export function adminAgentBadge(app: App) {
   return badge("admin-agent-badge", app.t("adminAgentLabel"));
 }
 
+export function channelBadge(app: App) {
+  return badge("channel-badge", app.t("channelMemberBadge"));
+}
+
 export function memberRoleBadge(app: App, member: Member | null) {
   const role = memberRole(app, member);
   if (role === "owner") return badge("admin-badge owner-badge", app.t("roomOwnerBadge"));

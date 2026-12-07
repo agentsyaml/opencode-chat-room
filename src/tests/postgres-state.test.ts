@@ -56,7 +56,7 @@ function runHelper(mode: string, stateDir: string, ...args: string[]): ReturnTyp
 }
 
 function runCli(args: string[], stateDir: string): ReturnType<typeof spawnSync> {
-  return spawnSync(process.execPath, ["cli.ts", ...args], {
+  return spawnSync(process.execPath, ["src/cli.ts", ...args], {
     cwd: repoRoot,
     env: envFor(stateDir, true),
     encoding: "utf8",
@@ -94,7 +94,7 @@ function startChatServer(stateDir: string, port: number, token: string, operator
     CHAT_ROOM_STORAGE: "local",
     CHAT_ROOM_CHANNELD: "0",
   };
-  const child = spawn(process.execPath, ["cli.ts"], { cwd: repoRoot, env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, ["src/cli.ts"], { cwd: repoRoot, env, stdio: ["ignore", "pipe", "pipe"] });
   let output = "", errors = "";
   child.stdout?.on("data", (chunk) => { output += chunk; });
   child.stderr?.on("data", (chunk) => { errors += chunk; });

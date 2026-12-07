@@ -22,7 +22,7 @@ if (!childMode) {
   });
 } else {
   test("v1 and v2 reminder schemas preserve naive, UTC, offset, and timezone schedules", async () => {
-    const { roomArgs } = await import("../../plugin");
+    const { roomArgs } = await import("../plugin");
     const { roomSchema } = await import("../runtime/v2-plugin.ts");
     const schemas = [roomArgs, roomSchema()];
     const schedules = [

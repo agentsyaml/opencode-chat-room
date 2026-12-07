@@ -24,6 +24,7 @@
   ],
   "scripts": {
     "build": "rm -rf dist && tsc --ignoreConfig --target es2022 --module nodenext --allowImportingTsExtensions --rewriteRelativeImportExtensions --strict --noUncheckedIndexedAccess --skipLibCheck --declaration --rootDir src --outDir dist src/*.ts src/*/*.ts src/*/*.mts && bun run build:mock",
+    "build:pg": "tsc --ignoreConfig --target es2022 --module nodenext --allowImportingTsExtensions --rewriteRelativeImportExtensions --strict --noUncheckedIndexedAccess --skipLibCheck --rootDir src/pg --outDir dist/pg src/pg/*.mts",
     "build:mock": "bun build src/mock-adapter.ts --target=node --packages external --outfile dist/mock-adapter.js >&2",
     "prepack": "bun run build",
     "test": "bun test tests/*.test.ts"
