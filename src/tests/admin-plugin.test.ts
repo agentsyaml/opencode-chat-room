@@ -15,7 +15,10 @@ test("V2 admin tool passes its native session and verified owner context", async
     location: { directory: "/isolated/project" }, app: {},
     session: { hook: async (name: string, handler: (input: any) => Promise<void>) => { hooks[name] = handler; return { dispose }; }, prompt: async () => ({}) },
     skill: { transform: async (callback: any) => { callback({ get: () => undefined, add: () => {} }); return { dispose }; } },
-    tool: { transform: async (callback: any) => { callback({ add: (tool: Record<string, any>) => { registered.push(tool); } }); return { dispose }; } },
+    tool: {
+      transform: async (callback: any) => { callback({ add: (tool: Record<string, any>) => { registered.push(tool); } }); return { dispose }; },
+      hook: async (name: string, handler: (input: any) => Promise<void>) => { hooks[name] = handler; return { dispose }; },
+    },
     command: { transform: async () => ({ dispose }) }, permission: { assert: async () => {} },
   };
   const stop = await setup(context as never);

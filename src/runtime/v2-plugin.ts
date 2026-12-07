@@ -114,7 +114,8 @@ export function createV2Setup(deps: {
       }));
       // A session that belongs to a room asks there, where the question is
       // recorded and every member sees it; the host dialog reaches one person.
-      toolGuardRegistration = await context.tool.hook("execute.before", async (input) => {
+      const toolHook = (context.tool as { hook?: unknown }).hook;
+      if (typeof toolHook === "function") toolGuardRegistration = await context.tool.hook("execute.before", async (input) => {
         if (input.tool !== "question") return;
         let member = false;
         try {
