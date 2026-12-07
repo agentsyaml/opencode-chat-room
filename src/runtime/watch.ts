@@ -238,7 +238,8 @@ function cliEntryPath(): string {
   }
   const candidates = [
     fileURLToPath(new URL("../../dist/cli.js", import.meta.url)),
-    fileURLToPath(new URL("../../cli.ts", import.meta.url)),
+    // Source checkouts run the TypeScript entry; the built file may not exist yet.
+    fileURLToPath(new URL("../../src/cli.ts", import.meta.url)),
     fileURLToPath(new URL("../cli.js", import.meta.url)),
   ];
   return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0]!;
