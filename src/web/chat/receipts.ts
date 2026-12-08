@@ -149,7 +149,11 @@ export function initReceipts(app: App): void {
   function confirmedReaders(message: Message): ReceiptReaderDetail[] {
     const key = receiptKey(message);
     const senderID = message.senderSessionID || (app.state.room?.kind === "direct" ? message.senderId : "");
-    return (app.state.receipts.get(key)?.readers || []).filter((reader) => reader.sessionID !== senderID);
+    // Older rows recorded a self receipt before the client stopped asking for
+    // one; your own message must not list you as its reader.
+    const mine = message.senderSessionID === app.LS.sessionID;
+    return (app.state.receipts.get(key)?.readers || [])
+      .filter((reader) => reader.sessionID !== senderID && !(mine && reader.sessionID === app.LS.sessionID));
   }
   // A delivery already followed by a read receipt is no longer "read not
   // confirmed"; showing it twice would overstate the weaker evidence.

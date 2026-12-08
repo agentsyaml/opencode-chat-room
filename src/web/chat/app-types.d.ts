@@ -107,6 +107,12 @@ export interface RoomEntry {
   previewAt: number;
   position: number;
   readTs: number;
+  // Set while an optimistic open-room read waits for the server; restored if it
+  // never lands.
+  readTsBeforeAck?: number;
+  // True between the optimistic open-room read and the server's answer: the rail
+  // shows 0 until then instead of the stale server count.
+  readPending?: boolean;
   receivedTs: number;
   recallVersion: number;
   recallStale?: boolean;
@@ -340,7 +346,7 @@ export interface App {
   updateJump: () => void;
   updateBadge: () => void;
   flushReadOnHide: () => void;
-  markActiveRoomRead: (interactive?: boolean) => Promise<void>;
+  markActiveRoomRead: (interactive?: boolean, opened?: boolean) => Promise<void>;
   send: () => Promise<boolean | void>;
   prepareMessage?: (roomId: string, caption: string) => PreparedMessage;
   completeAttachments?: (id: string, resourceIDs: string[]) => void;

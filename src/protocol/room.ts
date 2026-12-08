@@ -28,6 +28,7 @@ export type Message = {
 };
 
 export type JoinPolicy = "open" | "approval";
+export type ChannelSendPolicy = "all" | "reception";
 
 export type Room = {
   id: string;
@@ -37,6 +38,14 @@ export type Room = {
   joinPolicy?: JoinPolicy;
   // One member name that is answered without a mention and without pacing.
   receptionAgent?: string;
+  // Several reception agents; the single field above is the legacy form.
+  receptionAgents?: string[];
+  // "all" (default) lets any member send to a channel; "reception" limits it to
+  // the reception agents and their own account lists below.
+  channelSendPolicy?: ChannelSendPolicy;
+  // Reception agent name → the channel accounts ("platform/account") it may
+  // send to. A reception agent missing here may send to nothing.
+  channelAgentAccounts?: Record<string, string[]>;
   ownerId: string;
   // Server-issued membership binding for the owner and the explicitly chosen successor.
   // Display names remain the public identity; the membership IDs guard against name reuse.
@@ -55,3 +64,20 @@ export type Room = {
   directSessionIDs?: string[];
   directPair?: string;
 };
+/** The room's reception agents in list form; the legacy single name still counts. */
+export function receptionAgentNames(
+  room: Pick<Room, "receptionAgent" | "receptionAgents"> | undefined,
+): string[] {
+  if (!room) return [];
+  if (room.receptionAgents?.length) return room.receptionAgents;
+  return room.receptionAgent ? [room.receptionAgent] : [];
+}
+
+/** Channel account keys a reception agent may send to under the "reception" policy. */
+export function channelAccountsFor(
+  room: Pick<Room, "channelAgentAccounts"> | undefined,
+  agentName: string | undefined,
+): string[] {
+  if (!room?.channelAgentAccounts || !agentName) return [];
+  return room.channelAgentAccounts[agentName] ?? [];
+}

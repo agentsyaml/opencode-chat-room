@@ -210,7 +210,9 @@ export async function pollKnownSessions(
       const entry = registry[room.id]?.[sessionID];
       if (!entry) continue;
       // The room's reception agent is answered without an @ mention.
-      const mentionOnly = owned && !(room.receptionAgent && entry.name === room.receptionAgent);
+      const receptionNames = room.receptionAgents?.length ? room.receptionAgents
+        : room.receptionAgent ? [room.receptionAgent] : [];
+      const mentionOnly = owned && !receptionNames.includes(entry.name);
       if (transport.protocol === "v2" && entry.receiverOwnerID &&
         (entry.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) continue;
       if (mentionOnly && (entry.protocol !== "v2" || entry.receiverOwnerID !== transport.receiverOwnerID)) continue;
@@ -365,8 +367,14 @@ const roomExecute = async (
     }
     try {
       const explicitV2Join = runtime.protocol === "v2" && (args.action === "create" || args.action === "join");
-      const receiverOwnerID = explicitV2Join && runtime.transport.verifySession
-        ? await runtime.transport.verifySession(context.sessionID) : undefined;
+      // A host that cannot verify the session still knows its own receiver
+      // owner; dropping it writes an ownerless membership that no receiver can
+      // ever find again.
+      const receiverOwnerID = explicitV2Join
+        ? (runtime.transport.verifySession
+          ? await runtime.transport.verifySession(context.sessionID).catch(() => undefined)
+          : undefined) ?? runtime.transport.receiverOwnerID
+        : undefined;
       if (runtime.center.center) {
         // ponytail: central mode — self-pull inbox first, then act via HTTP
         // (skipped for poll: poll itself pulls the inbox, so racing the

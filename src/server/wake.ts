@@ -33,13 +33,16 @@ export async function wakeMentionedSessions(
   senderSessionID: string, triggeringMessage: Message,
 ): Promise<void> {
   if (!serveWakeUrl) return;
-  const { roomKind, reg, receptionAgent } = await readState((svc, registry) => ({
-    roomKind: svc.getRoom(roomId).kind ?? "group",
-    receptionAgent: svc.getRoom(roomId).receptionAgent,
-    reg: registry[roomId] ?? {},
-  }));
+  const { roomKind, reg, receptionAgent } = await readState((svc, registry) => {
+    const room = svc.getRoom(roomId);
+    return {
+      roomKind: room.kind ?? "group",
+      receptionAgent: room.receptionAgents?.length ? room.receptionAgents : room.receptionAgent ? [room.receptionAgent] : undefined,
+      reg: registry[roomId] ?? {},
+    };
+  });
   for (const [sid, entry] of Object.entries(reg)) {
-    if (entry.protocol === "v2" || (!explicitlyAddresses(triggeringMessage, entry.name, sid, roomKind) && entry.name !== receptionAgent) || entry.host !== os.hostname() ||
+    if (entry.protocol === "v2" || (!explicitlyAddresses(triggeringMessage, entry.name, sid, roomKind) && !(receptionAgent ?? []).includes(entry.name)) || entry.host !== os.hostname() ||
       (activeSessions.get(sid) ?? 0) > Date.now() - WAKE_INACTIVE_MS ||
       triggeringMessage.createdAt <= (entry.lastReadTs ?? 0) ||
       triggeringMessage.createdAt <= (entry.lastQueuedTs ?? 0) || !claimWake(sid)) continue;

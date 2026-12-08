@@ -9,7 +9,19 @@ const json = (body: unknown, status = 200) =>
   });
 
 // The chat page shows this next to the app title; a missing package must not
-// leave a placeholder behind.
+// leave a placeholder behind. One build label ("v0.9.3-b10") names the release
+// everywhere: the badge, the asset URLs and the worker cache all use it, so a new
+// build is distinguishable without carrying a timestamp around.
+async function readBuildLabel(here: string): Promise<string> {
+  const env = (process.env.CHAT_ROOM_BUILD_LABEL ?? "").trim();
+  if (env) return env;
+  for (const relative of ["../build-label", "../../build-label"]) {
+    const text = await fs.readFile(path.join(here, relative), "utf8").catch(() => null);
+    if (text?.trim()) return text.trim();
+  }
+  return "";
+}
+
 let versionTag: Promise<string> | undefined;
 function chatVersionTag(here: string): Promise<string> {
   // `here` is the asset directory: the repository layout keeps it in
@@ -20,7 +32,10 @@ function chatVersionTag(here: string): Promise<string> {
       if (text === null) continue;
       try {
         const pkg = JSON.parse(text) as { name?: unknown; version?: unknown };
-        if (typeof pkg.version === "string" && pkg.version) return `v${pkg.version}`;
+        if (typeof pkg.version === "string" && pkg.version) {
+          const label = await readBuildLabel(here);
+          return `v${pkg.version}${label ? `-${label}` : ""}`;
+        }
       } catch {
         // try the next location
       }
@@ -33,7 +48,9 @@ function chatVersionTag(here: string): Promise<string> {
 // `v0.8.6-snap`; asset URLs, the worker cache, and the badge tooltip keep the
 // full identifier.
 export function chatVersionLabel(version: string): string {
-  return version.replace(/-snapshot(?:\.[^-]+)?$/i, "-snap");
+  // The badge stays short ("v0.9.3-b9"); the build stamp lives in the tooltip and
+  // in every asset URL, so the badge never needs it.
+  return version.replace(/-snapshot(?:\.[^-]+)?$/i, "-snap").replace(/\+.+$/, "");
 }
 
 export async function pageRoutes(

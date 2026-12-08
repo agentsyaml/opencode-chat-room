@@ -2,6 +2,8 @@ import { receiverOwnerID } from "../state/receiver-owner.ts";
 import { assertDeliveryLease } from "../center/session-delivery.ts";
 import type { BackgroundResult } from "../center/queue-transport.ts";
 
+
+
 type BackgroundHost = NonNullable<Awaited<ReturnType<typeof discoverVerifiedHost>>> & { pid: number; version: string };
 type HostLookup = { host?: BackgroundHost; result?: BackgroundResult };
 const failed = (reason: string): BackgroundResult => ({ status: "failed", reason });
@@ -78,14 +80,26 @@ export async function sessionInboxIDs(sessionID: string, version: string, compat
 }
 
 export async function discoverVerifiedHost(version: string) {
-  const [{ OpenCode }, { Service }] = await Promise.all([
-    import("@opencode/client"), import("@opencode/client/service"),
-  ]);
+  let OpenCode: typeof import("@opencode/client").OpenCode, Service: typeof import("@opencode/client/service").Service;
+  try {
+    [{ OpenCode }, { Service }] = await Promise.all([
+      import("@opencode/client"), import("@opencode/client/service"),
+    ]);
+  } catch (error) {
+    console.warn(`[chat-room] host discovery import failed: ${String(error)}`);
+    return undefined;
+  }
   let timer: ReturnType<typeof setTimeout>;
-  const endpoint = await Promise.race([
-    Service.discover({ version }),
-    new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), 2000); }),
-  ]).finally(() => clearTimeout(timer!));
+  let endpoint: { url: string } | undefined;
+  try {
+    endpoint = await Promise.race([
+      Service.discover({ version }),
+      new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), 2000); }),
+    ]).finally(() => clearTimeout(timer!)) as { url: string } | undefined;
+  } catch (error) {
+    console.warn(`[chat-room] host discovery threw: ${String(error)}`);
+    return undefined;
+  }
   if (!endpoint) return undefined;
   const url = new URL(endpoint.url);
   if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(url.hostname)) return undefined;
@@ -96,10 +110,22 @@ export async function discoverVerifiedHost(version: string) {
 }
 
 export async function discoverCompatibleRegisteredHost() {
-  const [{ OpenCode }, { Service }] = await Promise.all([
-    import("@opencode/client"), import("@opencode/client/service"),
-  ]);
-  const endpoint = await Service.discover({ version: (value) => /^2\./.test(value) });
+  let OpenCode: typeof import("@opencode/client").OpenCode, Service: typeof import("@opencode/client/service").Service;
+  try {
+    [{ OpenCode }, { Service }] = await Promise.all([
+      import("@opencode/client"), import("@opencode/client/service"),
+    ]);
+  } catch (error) {
+    console.warn(`[chat-room] host discovery import failed: ${String(error)}`);
+    return undefined;
+  }
+  let endpoint: { url: string } | undefined;
+  try {
+    endpoint = await Service.discover({ version: (value) => /^2\./.test(value) }) as { url: string } | undefined;
+  } catch (error) {
+    console.warn(`[chat-room] host discovery threw: ${String(error)}`);
+    return undefined;
+  }
   if (!endpoint) return undefined;
   const url = new URL(endpoint.url);
   if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(url.hostname)) return undefined;

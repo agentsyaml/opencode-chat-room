@@ -1,6 +1,6 @@
 {
   "name": "@alexsun-top/chat-room",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "A chat-room server, web client, terminal client, and room library.",
   "license": "MIT",
   "repository": {
@@ -97,7 +97,7 @@
     "test": "bun run build:web && bun run build:runtime && bun scripts/check-web-build.ts && for file in src/tests/*.test.ts src/server/*.test.ts; do bun test \"$file\" || exit; done && bun run test:plugins && bun test src/tui/test --isolate",
     "test:plugins": "for dir in plugins/*/tests; do bun test \"$dir\" || exit; done",
     "typecheck": "bun run build:web && bun run build:runtime && tsc --noEmit",
-    "build:plugin": "bun build src/plugin.ts --target=node --packages external --outfile packages/opencode-chat-room/dist/plugin.js && mkdir -p packages/opencode-chat-room/skills/chatroom && cp -R skills/chatroom/. packages/opencode-chat-room/skills/chatroom/"
+    "build:plugin": "bun build src/plugin.ts --target=node --external @opencode-ai/plugin --external yaml --external zod --outfile packages/opencode-chat-room/dist/plugin.js && mkdir -p packages/opencode-chat-room/skills/chatroom && cp -R skills/chatroom/. packages/opencode-chat-room/skills/chatroom/"
   },
   "engines": {
     "node": ">=24.2.0"

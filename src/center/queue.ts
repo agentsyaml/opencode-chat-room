@@ -12,6 +12,7 @@ export type QueueItem = {
   // The room's designated reception agent; it is not mention-gated for
   // messages that did not come from another agent.
   receptionAgent?: string;
+  receptionAgents?: string[];
   answerQuestionExcerpt?: string;
   recalledAt?: number;
 };

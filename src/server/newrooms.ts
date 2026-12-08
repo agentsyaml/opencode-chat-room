@@ -1,5 +1,5 @@
 import RoomService, { RoomError, type Room } from "../rooms/room-service.ts";
-import { databasePath, writeState } from "../state/store.ts";
+import { databasePath, readState, writeState } from "../state/store.ts";
 import { writeSqliteStateWithDatabase } from "../state/sqlite-state.ts";
 import { binding, enroll, exec, tx, validCurrent } from "./admin-state.ts";
 import { hasAdminCapability } from "./admin-auth.ts";
@@ -7,6 +7,8 @@ import { roomPayload } from "./room-payload.ts";
 import { clearPendingAdmission } from "../center/queue.ts";
 import { removeRoomResources } from "../rooms/resources.ts";
 import { applyOwnerTransfer, isOwnerEntry, isRoomAdmin, isUser } from "./room-owner.ts";
+import { readChannelAccounts } from "../state/sqlite-channels.ts";
+import { receptionAgentNames, type ChannelSendPolicy } from "../protocol/room.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const mutate = <T>(fn: (service: RoomService, registry: import("../state/store.ts").Registry) => T) => writeState(fn);
@@ -91,6 +93,17 @@ export async function roomManagement(req: Request, url: URL): Promise<Response |
     clearPendingAdmission(result.target, roomId, Number.MAX_SAFE_INTEGER);
     return json({ ok: true, createdAt: result.message.createdAt });
   }
+  // Without a channel runtime the account list is still readable (and empty),
+  // so a room settings panel never sees a 404 for a feature this server lacks.
+  const accountList = p.match(/^\/rooms\/([^/]+)\/channel-accounts$/);
+  if (accountList && req.method === "GET") {
+    const roomId = decodeURIComponent(accountList[1]!);
+    const sessionID = (url.searchParams.get("sessionID") ?? "").trim();
+    if (!sessionID || sessionID.length > 128) return json({ error: "sessionID is required" }, 400);
+    const known = await readState((_svc, registry) => Boolean(registry[roomId]?.[sessionID]));
+    if (!known) return json({ error: "room not found" }, 404);
+    return json({ accounts: await readChannelAccounts(databasePath(), roomId), available: [], canManage: false });
+  }
   const edit = p.match(/^\/rooms\/([^/]+)$/);
   if (edit && req.method === "PATCH") {
     const roomId = decodeURIComponent(edit[1]!);
@@ -105,15 +118,33 @@ export async function roomManagement(req: Request, url: URL): Promise<Response |
     if (body.adminIds !== undefined && (!Array.isArray(body.adminIds) || body.adminIds.length > 50 || body.adminIds.some((name) => typeof name !== "string" || !name.trim() || name.trim().length > 64))) return json({ error: "adminIds must be up to 50 member names" }, 400);
     if (body.successorId !== undefined && body.successorId !== null && (typeof body.successorId !== "string" || !body.successorId.trim() || body.successorId.trim().length > 64)) return json({ error: "successorId must be a member name or null" }, 400);
     if (body.receptionAgent !== undefined && body.receptionAgent !== null && (typeof body.receptionAgent !== "string" || !body.receptionAgent.trim() || body.receptionAgent.trim().length > 64)) return json({ error: "receptionAgent must be a member name or null" }, 400);
+    const agentListProblem = receptionAgentListProblem(body.receptionAgents);
+    if (agentListProblem) return json({ error: agentListProblem }, 400);
+    if (body.channelSendPolicy !== undefined && body.channelSendPolicy !== "all" && body.channelSendPolicy !== "reception") return json({ error: "channelSendPolicy must be all or reception" }, 400);
+    if (body.channelAgentAccounts !== undefined && !isAccountMap(body.channelAgentAccounts)) return json({ error: "channelAgentAccounts must map member names to channel account keys (platform/account)" }, 400);
     const successorId = typeof body.successorId === "string" ? body.successorId.trim() : body.successorId === null ? null : undefined;
     const adminIds = Array.isArray(body.adminIds) ? [...new Set(body.adminIds.map((name) => (name as string).trim()))] : undefined;
     const receptionAgent = typeof body.receptionAgent === "string" ? body.receptionAgent.trim() : body.receptionAgent === null ? null : undefined;
+    const receptionAgents = Array.isArray(body.receptionAgents)
+      ? [...new Set(body.receptionAgents.map((name) => (name as string).trim()))]
+      : undefined;
+    const channelSendPolicy = body.channelSendPolicy === "all" || body.channelSendPolicy === "reception"
+      ? body.channelSendPolicy as ChannelSendPolicy : undefined;
+    const channelAgentAccounts = isAccountMap(body.channelAgentAccounts)
+      ? Object.fromEntries(Object.entries(body.channelAgentAccounts as Record<string, string[]>)
+        .map(([name, list]) => [name.trim(), [...new Set(list.map((key) => key.trim()))]]))
+      : undefined;
     const name = typeof body.name === "string" ? body.name.trim() : undefined;
     const description = typeof body.description === "string" ? body.description.trim() : undefined;
     const joinPolicy = body.joinPolicy === "open" || body.joinPolicy === "approval" ? body.joinPolicy : undefined;
     const adminSessionID = typeof body.adminSessionID === "string" ? body.adminSessionID : body.adminSessionID === null ? null : undefined;
     if (body.ownerId !== undefined && (typeof body.ownerId !== "string" || !body.ownerId.trim() || body.ownerId.trim().length > 64)) return json({ error: "ownerId must be 1-64 characters" }, 400);
     const nextOwner = typeof body.ownerId === "string" ? body.ownerId.trim() : undefined;
+    // Account keys are checked against what this room actually has bound, so a
+    // typo or a foreign bot cannot be stored as a sending permission.
+    const boundAccounts = channelAgentAccounts !== undefined
+      ? new Set((await readChannelAccounts(databasePath(), roomId)).map((row) => `${row.platform}/${row.account}`))
+      : undefined;
     const result = await writeSqliteStateWithDatabase(databasePath(), (svc, registry, db) => {
       const room = svc.getRoom(roomId);
       const actor = registry[roomId]?.[sessionID];
@@ -171,6 +202,40 @@ export async function roomManagement(req: Request, url: URL): Promise<Response |
           changes.push(receptionAgent ? `${actor.name} set the reception agent to ${receptionAgent}` : `${actor.name} cleared the reception agent`);
         }
       }
+      if (receptionAgents !== undefined) {
+        for (const name of receptionAgents) {
+          if (![...room.participants.values()].some((participant) => participant.name === name)) {
+            return { status: 409 as const, error: `${name} is not a room member` };
+          }
+        }
+        if (receptionAgentNames(room).join(", ") !== receptionAgents.join(", ")) {
+          if (receptionAgents.length) room.receptionAgents = receptionAgents; else delete room.receptionAgents;
+          // Keep the legacy single field in step so older clients still work.
+          if (receptionAgents.length === 1) room.receptionAgent = receptionAgents[0]!; else delete room.receptionAgent;
+          changes.push(receptionAgents.length
+            ? `${actor.name} set the reception agents to ${receptionAgents.join(", ")}`
+            : `${actor.name} cleared the reception agents`);
+        }
+      }
+      if (channelSendPolicy !== undefined && channelSendPolicy !== (room.channelSendPolicy ?? "all")) {
+        if (channelSendPolicy === "all") delete room.channelSendPolicy; else room.channelSendPolicy = channelSendPolicy;
+        changes.push(channelSendPolicy === "reception"
+          ? `${actor.name} limited sending to channels to the reception agents`
+          : `${actor.name} allowed every member to send to channels`);
+      }
+      if (channelAgentAccounts !== undefined) {
+        const known = receptionAgentNames(room);
+        for (const [name, list] of Object.entries(channelAgentAccounts)) {
+          if (!known.includes(name)) return { status: 409 as const, error: `${name} is not a reception agent` };
+          const unknown = list.find((key) => !boundAccounts?.has(key));
+          if (unknown) return { status: 409 as const, error: `${unknown} is not a channel account bound to this room` };
+        }
+        const next = Object.fromEntries(Object.entries(channelAgentAccounts).filter(([, list]) => list.length));
+        if (JSON.stringify(next) !== JSON.stringify(room.channelAgentAccounts ?? {})) {
+          if (Object.keys(next).length) room.channelAgentAccounts = next; else delete room.channelAgentAccounts;
+          changes.push(`${actor.name} updated the reception agents' channel accounts`);
+        }
+      }
       if (successorId !== undefined) {
         if (successorId === null) {
           if (room.successorId) { delete room.successorId; delete room.successorMembershipID; changes.push(`${actor.name} cleared the room successor`); }
@@ -220,4 +285,24 @@ export async function roomManagement(req: Request, url: URL): Promise<Response |
     return json({ ok: true });
   }
   return undefined;
+}
+
+const ACCOUNT_KEY = /^[^\s/]{1,64}\/[^\s]{1,128}$/;
+function receptionAgentListProblem(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return "receptionAgents must be an array of member names";
+  if (value.length > 50) return "receptionAgents allows up to 50 members";
+  for (const name of value) {
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 64) return "receptionAgents must be member names";
+  }
+  return undefined;
+}
+function isAccountMap(value: unknown): value is Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  if (entries.length > 50) return false;
+  return entries.every(([name, list]) =>
+    name.trim().length > 0 && name.trim().length <= 64 &&
+    Array.isArray(list) && list.length <= 50 &&
+    list.every((key) => typeof key === "string" && ACCOUNT_KEY.test(key.trim())));
 }

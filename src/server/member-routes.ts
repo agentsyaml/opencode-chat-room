@@ -59,7 +59,9 @@ export async function memberRoutes(req: Request, url: URL): Promise<Response | u
     if (actualTs === null) return json({ error: "registry entry not found" }, 404);
     clearPendingAdmission(sessionID, roomId, actualTs);
     touchActive(sessionID);
-    return json({ ok: true });
+    // Echo the clamped timestamp: the client stores what the server accepted
+    // instead of its own clock, which may run ahead of the room's messages.
+    return json({ ok: true, ts: actualTs });
   }
   const receiptRoute = url.pathname.match(/^\/rooms\/([^/]+)\/receipts$/);
   if (req.method === "POST" && receiptRoute) {

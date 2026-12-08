@@ -177,16 +177,21 @@ export function initMessages(app: App): void {
     if (timestamp <= entry.readTs) return;
     void app.api("/read", { method: "POST", keepalive: true, body: JSON.stringify({ roomId: room.id, sessionID: LS.sessionID, ts: timestamp }) }).catch(() => {});
   };
-  app.markActiveRoomRead = async (interactive = false) => {
+  app.markActiveRoomRead = async (interactive = false, opened = false) => {
     const room = app.state.room, entry = room && app.state.rooms.get(room.id);
     const generation = app.state.pollGeneration;
     const thread = $("#thread")!;
-    if (!room || !entry || document.hidden || (!interactive && !document.hasFocus())
-        || thread.scrollHeight - thread.scrollTop - thread.clientHeight >= 80) return;
+    // Opening a room is reading it: the local badge already cleared for the
+    // person, so the server watermark must follow or the next refresh brings the
+    // number back. Every other caller keeps the distance and focus gates.
+    if (!room || !entry || (!opened && (document.hidden || (!interactive && !document.hasFocus())
+        || thread.scrollHeight - thread.scrollTop - thread.clientHeight >= 80))) return;
     // Reaching this point means the room is within the read distance of the bottom,
     // so the restore guard has done its job even without a user scroll.
     if (app.state.readAnchorGuard?.roomId === room.id) app.state.readAnchorGuard = null;
-    const timestamp = readTimestamp(room, entry);
+    // Opening a room reads it even when older history is still loading: the
+    // server clamps this to its newest message, so a short window is enough.
+    const timestamp = opened ? Math.max(readTimestamp(room, entry), Date.now()) : readTimestamp(room, entry);
     const unreadBefore = entry.unreadIds.size, overflowBefore = entry.unreadOverflow;
     let advanced = false;
     app.state.readRequests ||= new Set();
@@ -194,19 +199,39 @@ export function initMessages(app: App): void {
     if (timestamp > entry.readTs && !app.state.readRequests.has(room.id)) {
       app.state.readRequests.add(room.id);
       try {
-        await app.api("/read", {
+        const accepted = await app.api("/read", {
           method: "POST", body: JSON.stringify({ roomId: room.id, sessionID: LS.sessionID, ts: timestamp }),
-        });
-        if (app.state.room?.id !== room.id || app.state.pollGeneration !== generation) return;
-        entry.readTs = timestamp;
-        app.saveReadTs(room.id, timestamp);
-        entry.unreadOverflow = false;
+        }) as { ts?: number } | undefined;
+        // The server clamps to its newest message; keep that value, not ours.
+        const confirmed = typeof accepted?.ts === "number" ? accepted.ts : timestamp;
+        // The acknowledgement belongs to the room it was sent for: switching rooms
+        // mid-flight must not throw the answer away.
+        const settled = app.state.rooms.get(room.id);
+        if (!settled) return;
+        settled.readTs = Math.max(settled.readTs || 0, confirmed);
+        app.saveReadTs(room.id, settled.readTs);
+        delete settled.readTsBeforeAck;
+        settled.readPending = false;
+        settled.unreadOverflow = false;
         advanced = true;
-      } catch { return; /* The next active poll will retry the read watermark. */ }
+      } catch {
+        // Roll the optimistic watermark back: the numbers return rather than the
+        // interface claiming a read the server never recorded.
+        if (entry.readTsBeforeAck !== undefined) {
+          entry.readTs = entry.readTsBeforeAck;
+          delete entry.readTsBeforeAck;
+          entry.readPending = false;
+          entry.unreadOverflow = false;
+          app.saveReadTs(room.id, entry.readTs);
+          app.refreshRoomList?.();
+        }
+        return; /* The next active poll will retry the read watermark. */
+      }
       finally { app.state.readRequests.delete(room.id); }
     }
     // Unread means "not seen": the read watermark clears everything it covers,
     // including questions. Pending answers are surfaced by the Questions panel.
+    const active = app.state.room?.id === room.id;
     const known = new Map<string, Message>(room.messages.map((message): [string, Message] => [message.id, message]));
     for (const [id, message] of entry.unreadIds) {
       const current = known.get(id) || message;
@@ -214,8 +239,8 @@ export function initMessages(app: App): void {
       if (current.createdAt <= entry.readTs || !isUnreadMessage(current, app, room)) entry.unreadIds.delete(id);
       else if (known.has(id)) entry.unreadIds.set(id, current);
     }
-    app.state.unread = entry.unreadIds.size + (entry.unreadOverflow ? 100 : 0);
-    if (advanced || entry.unreadIds.size !== unreadBefore || entry.unreadOverflow !== overflowBefore) {
+    if (active) app.state.unread = entry.unreadIds.size + (entry.unreadOverflow ? 100 : 0);
+    if (advanced || (active && (entry.unreadIds.size !== unreadBefore || entry.unreadOverflow !== overflowBefore))) {
       app.updateBadge();
       app.updateJump();
       app.renderRoomOptions($("#roomList")!, app.state.availableRooms || []);

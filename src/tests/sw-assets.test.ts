@@ -59,8 +59,10 @@ test("the service worker opens from cache without re-downloading the release", a
   // optional gaps must be reported instead of silently claiming a full cache.
   expect(worker).toContain('type: "OC_PRECACHE"');
   expect(worker).toContain('await report("downloading"');
-  expect(worker).toContain('precache: shell unavailable');
-  expect(worker).toContain('precache: module unavailable');
+  // A failed fetch is reported as pending, never thrown: a failed install
+  // would keep the browser on a stale build forever.
+  expect(worker).toContain('pendingPaths.push(url)');
+  expect(worker).toContain('pendingPaths: [SHELL]');
   expect(worker).toContain('await report("ready"');
   expect(worker).toContain('await report("failed")');
 });

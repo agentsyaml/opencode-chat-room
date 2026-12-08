@@ -114,6 +114,22 @@ export async function acknowledgeQueued(file: string, roomID: string, sessionID:
   });
 }
 
+// A v2 member that joined before its host had an owner keeps an empty owner
+// row, which its own receiver can never find again (the membership lookup is
+// keyed by that owner). The receiver claims it once, on its first delivery.
+export async function claimReceiverOwner(file: string, roomID: string, sessionID: string, ownerID: string): Promise<boolean> {
+  if (!ownerID) return false;
+  const db = await openStateDatabase(file);
+  return immediate(db, () => {
+    const row = db.query("SELECT receiver_owner_id,protocol FROM registry WHERE room_id=? AND session_id=?")
+      .get(roomID, sessionID) as { receiver_owner_id: string | null; protocol: string | null } | null;
+    if (!row || row.protocol !== "v2" || row.receiver_owner_id) return false;
+    db.query("UPDATE registry SET receiver_owner_id=? WHERE room_id=? AND session_id=? AND (receiver_owner_id IS NULL OR receiver_owner_id='')")
+      .run(ownerID, roomID, sessionID);
+    return true;
+  });
+}
+
 export async function acknowledgeRead(file: string, roomID: string, sessionID: string, ts: number): Promise<number | null> {
   const db = await openStateDatabase(file);
   return immediate(db, () => {
@@ -139,16 +155,48 @@ export async function writeMessageReceipts(file: string, roomID: string, session
     }, identity.receiverOwnerID)) return { status: "membership", acceptedIDs: [] };
     const found = db.query(`SELECT id FROM messages WHERE room_id=? AND id IN (${ids.map(() => "?").join(",")})`).all(roomID, ...ids) as Array<{ id: string }>;
     if (found.length !== ids.length) return { status: "messageIDs", acceptedIDs: [] };
-    let actualReadThrough: number | undefined;
-    if (readThroughTs !== undefined) {
-      const tail = db.query("SELECT created_at FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 1").get(roomID) as { created_at: number } | null;
-      actualReadThrough = Math.min(readThroughTs, tail?.created_at ?? 0);
-      if (actualReadThrough > 0) db.query("UPDATE registry SET last_read_ts=max(coalesce(last_read_ts,0),?) WHERE room_id=? AND session_id=?").run(actualReadThrough, roomID, sessionID);
+    // A displayed receipt means the reader saw that message, so the room list
+    // unread count must follow it. Without this the badge only clears for a
+    // reader parked at the bottom, which is not how people read a room.
+    let readThrough = readThroughTs;
+    if (readThrough === undefined && evidence === "displayed") {
+      const newest = db.query(`SELECT max(created_at) AS t FROM messages WHERE room_id=? AND id IN (${ids.map(() => "?").join(",")})`)
+        .get(roomID, ...ids) as { t: number | null } | null;
+      readThrough = newest?.t ?? undefined;
     }
     const insert = db.query(`INSERT INTO message_receipts VALUES(?,?,?,?,?,?) ON CONFLICT(room_id,message_id,session_id) DO UPDATE SET
       name=excluded.name,evidence=CASE WHEN message_receipts.evidence='displayed' OR excluded.evidence='displayed' THEN 'displayed' WHEN message_receipts.evidence='tool' OR excluded.evidence='tool' THEN 'tool' ELSE 'context' END,
       read_at=max(message_receipts.read_at,excluded.read_at)`);
     for (const messageID of ids) insert.run(roomID, messageID, sessionID, String(member.name), evidence, readAt);
+    let actualReadThrough: number | undefined;
+    if (readThrough !== undefined) {
+      const tail = db.query("SELECT created_at FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 1").get(roomID) as { created_at: number } | null;
+      const current = db.query("SELECT last_read_ts FROM registry WHERE room_id=? AND session_id=?").get(roomID, sessionID) as { last_read_ts: number | null } | null;
+      const from = current?.last_read_ts ?? 0;
+      let target = Math.min(readThrough, tail?.created_at ?? 0);
+      // Displayed receipts arrive per rendered row, so the newest one can sit
+      // above a message that never rendered. Never step the watermark over a
+      // gap: stop before the first message this reader has seen no evidence for.
+      if (evidence === "displayed" && target > from) {
+        // A gap only matters between messages this reader just proved it saw:
+        // anything older than the oldest acked row was never on screen, and
+        // blocking on it froze the watermark so a visit only ever shrank the
+        // badge by one window (the "enter and leave until it clears" report). Your
+        // own messages and system lines never need a receipt and are not gaps.
+        const lowest = db.query(`SELECT min(created_at) AS t FROM messages WHERE room_id=? AND id IN (${ids.map(() => "?").join(",")})`)
+          .get(roomID, ...ids) as { t: number | null } | null;
+        const floor = Math.max(from, Number(lowest?.t ?? 0));
+        const gap = db.query(`SELECT min(m.created_at) AS t FROM messages m
+          WHERE m.room_id=? AND m.created_at>? AND m.created_at<=? AND m.sender_id!='system'
+            AND (m.sender_session_id IS NULL OR m.sender_session_id!=?)
+            AND m.sender_id!=?
+            AND m.id NOT IN (SELECT message_id FROM message_receipts WHERE room_id=? AND session_id=?)`)
+          .get(roomID, floor, target, sessionID, String(member.name), roomID, sessionID) as { t: number | null } | null;
+        if (gap?.t !== null && gap?.t !== undefined) target = Math.max(from, Number(gap.t) - 1);
+      }
+      actualReadThrough = target;
+      if (actualReadThrough > 0) db.query("UPDATE registry SET last_read_ts=max(coalesce(last_read_ts,0),?) WHERE room_id=? AND session_id=?").run(actualReadThrough, roomID, sessionID);
+    }
     return { status: "ok", acceptedIDs: ids, ...(actualReadThrough !== undefined ? { readThroughTs: actualReadThrough } : {}) };
   });
 }

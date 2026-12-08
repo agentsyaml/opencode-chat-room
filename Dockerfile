@@ -15,7 +15,8 @@ COPY scripts/build-web.ts ./scripts/
 COPY src ./src
 COPY packages/chat-room-channeld ./packages/chat-room-channeld
 RUN bun run build:web && bun run build:cli && bun run build:channeld-mock \
-    && rm -rf src/web
+    && rm -rf src/web \
+    && date -u +%Y%m%d%H%M > /app/build-id
 
 FROM base
 
@@ -27,6 +28,7 @@ ENV NODE_ENV=production \
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/build-id ./build-id
 COPY --from=build /app/packages/chat-room-channeld/dist ./packages/chat-room-channeld/dist
 COPY package.json ./
 COPY skills ./skills

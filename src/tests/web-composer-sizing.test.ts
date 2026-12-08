@@ -179,12 +179,18 @@ test.skipIf(!browserModule)("message composer grows to five wrapped lines before
     // A new message must not yank a reader who is in history.
     expect(await readingAnchor(page)).toMatchObject({ id: historyAnchor.id });
     expect(Math.abs((await readingAnchor(page)).offset - historyAnchor.offset)).toBeLessThan(3);
+    // Opening the room reads it, including a message that arrived while the tab
+    // was away: the watermark reaches the newest message even in history view.
+    await page.waitForFunction(async ({ url, id, ts }: any) => {
+      const { app } = await import(url);
+      return (app.state.rooms.get(id)?.readTs ?? 0) >= ts;
+    }, { url: "/assets/chat/state.js", id: roomId, ts: awayMessage.createdAt }, { timeout: 10000 });
     const unreadState = await page.evaluate(async ({ url, id }: any) => {
       const { app } = await import(url), registry = await app.api(`/rooms/${encodeURIComponent(id)}/registry`);
       return { unread: app.state.unread, readTs: registry[app.LS.sessionID]?.lastReadTs || 0 };
     }, { url: "/assets/chat/state.js", id: roomId });
-    expect(unreadState.unread).toBeGreaterThan(0);
-    expect(unreadState.readTs).toBeLessThan(awayMessage.createdAt);
+    expect(unreadState.unread).toBe(0);
+    expect(unreadState.readTs).toBeGreaterThanOrEqual(awayMessage.createdAt);
     await page.evaluate(async (url: string) => {
       const { app } = await import(url); app.startRoomWatcher = (window as any).__startRoomWatcher; delete (window as any).__startRoomWatcher;
     }, "/assets/chat/state.js");

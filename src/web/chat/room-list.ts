@@ -195,8 +195,12 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
       button.append(name, kind, meta, preview, status);
       // A room this tab never opened has no local unread list; the count comes
       // from the room listing so the number still appears in the sidebar.
-      const unread = entry && app.state.room?.id !== room.id
-        ? (entry.unreadOverflow ? 100 : Math.max(entry.unreadIds.size, Number(room.unread) || 0))
+      // The server owns the count: a tab-local set only ever described what this
+      // tab saw, so keeping the larger of the two left a room at 30 forever
+      // after another device, or this tab's own receipts, had already read it.
+      const serverUnread = Number(room.unread);
+      const unread = entry?.readPending ? 0 : entry && app.state.room?.id !== room.id
+        ? (Number.isFinite(serverUnread) ? serverUnread : entry.unreadOverflow ? 100 : entry.unreadIds.size)
         : 0;
       const openQuestions = Number(shownRoom.openQuestions) || 0;
       // Joined rooms an admin owns may hold requests; the marker shares the badge

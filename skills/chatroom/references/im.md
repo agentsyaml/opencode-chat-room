@@ -1,11 +1,13 @@
 # Reply to an external IM
 
-Load the chatroom skill first. Answer the room, and answer the IM that asked,
-whatever the platform.
+Load the chatroom skill first. Whoever a Channel message is for, the sender
+sees only what is sent back into their chat: answer the room, and forward the
+answer to the chat that asked.
 
-1. Take the origin from the relay prefix of the message you answer. Its room
-   message ID is the only handle you need; never assemble platform, account or
-   chat IDs yourself.
+1. Take the origin from the message you answer: its room message ID, the
+   `(chat_message_id=…)` printed in front of it. The `message_id=…` inside the
+   relay prefix is the platform's own ID and is rejected as an origin; never
+   assemble platform, account or chat IDs yourself.
 2. Reply once with `action: "send"`, `roomId`, `text`, `parentMessageId` and
    `forward` as that same message ID. Send the short acknowledgement this way
    before starting any work. The server posts in the room and queues the reply

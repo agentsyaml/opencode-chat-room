@@ -136,3 +136,76 @@ test("hides a stored delivery once the live owner binding no longer matches", as
   });
   expect((await receipts(roomID, [authorMessageID])).receipts[0]!.deliveredTo).toBeUndefined();
 });
+
+test("a displayed receipt also advances the reader's watermark", async () => {
+  const { roomID, authorMessageID, readerMessageID } = await fixture();
+  const note = (await receipts(roomID, [authorMessageID])).receipts[0]!;
+  expect(note.readers).toEqual([]);
+  const response = await call("POST", `/rooms/${roomID}/receipts`, {
+    sessionID: "reader-session", membershipID: MEMBERSHIP, receiverOwnerID: OWNER, messageIDs: [authorMessageID, readerMessageID], evidence: "displayed",
+  });
+  expect(response.status).toBe(200);
+  const registry = (await store.loadRegistry())[roomID]!["reader-session"]!;
+  // The newest displayed message moves the room-list unread watermark with it.
+  const db = await openStateDatabase(store.databasePath());
+  const newest = db.query("SELECT max(created_at) AS t FROM messages WHERE room_id=? AND id IN (?,?)")
+    .get(roomID, authorMessageID, readerMessageID) as { t: number };
+  expect(registry.lastReadTs).toBe(Math.max(21, Number(newest.t)));
+});
+
+test("a gap between two acknowledged messages still holds the watermark", async () => {
+  const { roomID, authorMessageID, readerMessageID } = await fixture();
+  const db = await openStateDatabase(store.databasePath());
+  const older = db.query("SELECT created_at AS t, seq AS s FROM messages WHERE room_id=? AND id=?").get(roomID, authorMessageID) as { t: number; s: number };
+  // An unacknowledged row arrives between the two rows this reader saw.
+  const middle = await store.appendRoomMessage(roomID, "author-session", "never rendered", false);
+  const middleAt = (await openStateDatabase(store.databasePath()))
+    .query("SELECT created_at AS t FROM messages WHERE room_id=? AND text=?").get(roomID, "never rendered") as { t: number };
+  const response = await call("POST", `/rooms/${roomID}/receipts`, {
+    sessionID: "reader-session", membershipID: MEMBERSHIP, receiverOwnerID: OWNER, messageIDs: [authorMessageID, readerMessageID], evidence: "displayed",
+  });
+  expect(response.status).toBe(200);
+  const registry = (await store.loadRegistry())[roomID]!["reader-session"]!;
+  // The acked rows straddle the unseen one, so the watermark stops before it.
+  expect(Number(registry.lastReadTs)).toBeLessThan(Number(middleAt.t));
+  expect(Number(registry.lastReadTs)).toBeGreaterThanOrEqual(Number(older.t));
+});
+
+test("a message older than every acknowledged row does not hold the watermark", async () => {
+  const { roomID, authorMessageID, readerMessageID } = await fixture();
+  // Only the newest row is acknowledged: the older one was never on screen and
+  // must not freeze the badge (this is the "re-enter until it clears" report).
+  const response = await call("POST", `/rooms/${roomID}/receipts`, {
+    sessionID: "reader-session", membershipID: MEMBERSHIP, receiverOwnerID: OWNER, messageIDs: [readerMessageID], evidence: "displayed",
+  });
+  expect(response.status).toBe(200);
+  const registry = (await store.loadRegistry())[roomID]!["reader-session"]!;
+  const db = await openStateDatabase(store.databasePath());
+  const newest = db.query("SELECT created_at AS t FROM messages WHERE room_id=? AND id=?").get(roomID, readerMessageID) as { t: number };
+  expect(Number(registry.lastReadTs)).toBeGreaterThanOrEqual(Number(newest.t));
+  expect(authorMessageID).toBeTruthy();
+});
+
+test("your own message is not a gap in the read watermark", async () => {
+  const { roomID, laterID, middleID } = await store.writeState((service, registry) => {
+    const room = service.createRoom("OwnGap", "Author");
+    service.joinRoom(room.id, { id: "Author", name: "Author" });
+    service.joinRoom(room.id, { id: "Reader", name: "Reader" });
+    service.sendMessage(room.id, "Reader", "reader says hi", "reader-session");
+    const later = service.sendMessage(room.id, "Author", "later from the author", "author-session");
+    const middle = service.sendMessage(room.id, "Author", "middle from the author", "author-session");
+    registry[room.id] = {
+      "author-session": { serverUrl: "", apiPrefix: "/api", protocol: "v2", receiverOwnerID: OWNER, membershipID: "author-generation", name: "Author" },
+      "reader-session": { serverUrl: "", apiPrefix: "/api", protocol: "v2", receiverOwnerID: OWNER, membershipID: MEMBERSHIP, name: "Reader" },
+    };
+    return { roomID: room.id, laterID: later.id, middleID: middle.id };
+  });
+  const response = await call("POST", `/rooms/${roomID}/receipts`, {
+    sessionID: "reader-session", membershipID: MEMBERSHIP, receiverOwnerID: OWNER, messageIDs: [middleID, laterID], evidence: "displayed",
+  });
+  expect(response.status).toBe(200);
+  const registry = (await store.loadRegistry())[roomID]!["reader-session"]!;
+  const db = await openStateDatabase(store.databasePath());
+  const later = db.query("SELECT created_at AS t FROM messages WHERE room_id=? AND id=?").get(roomID, laterID) as { t: number };
+  expect(Number(registry.lastReadTs)).toBeGreaterThanOrEqual(Number(later.t));
+});

@@ -131,7 +131,11 @@ test.skipIf(!browserModule)("chat messages remain selectable and reopening lands
     expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(12);
     const historySelectionAfterPoll = await dragSelect(page, `#msgList [data-msg-id="${after.id}"] .msg-text`);
     expect(historySelectionAfterPoll).toContain("word");
-    await waitForReader(origin, roomId, before.id, sessionID);
+    // Your own message never gets a receipt from you: the reader list holds
+    // other members only, so a self receipt would be a phantom reader.
+    await page.waitForTimeout(600);
+    const ownHistory = await api(origin, `/rooms/${roomId}/receipts?messageIDs=${before.id}`);
+    expect(ownHistory.receipts[0].readers.some((reader: any) => reader.sessionID === sessionID)).toBe(false);
     const incomingReceipts = await api(origin, `/rooms/${roomId}/receipts?messageIDs=${incomingID}`);
     expect(incomingReceipts.receipts[0].readers.some((reader: any) => reader.sessionID === sessionID)).toBe(false);
     await page.screenshot({ path: path.join(artifactDir, "chat-ux-history-after-incoming.png") });

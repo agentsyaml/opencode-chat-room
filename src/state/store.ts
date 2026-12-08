@@ -5,7 +5,7 @@ import { Buffer } from "node:buffer";
 import path from "node:path";
 import os from "node:os";
 import RoomService, { type Message, type Room } from "../rooms/room-service.ts";
-import { acknowledgeQueued as sqliteAcknowledgeQueued, acknowledgeRead as sqliteAcknowledgeRead, answerQuestion as sqliteAnswerQuestion, appendRoomMessage as sqliteAppendRoomMessage, sendReply as sqliteSendReply, readHistoryPage, readMessage as sqliteReadMessage, readOpenQuestionRefs as sqliteReadOpenQuestionRefs, MAX_OPEN_QUESTION_REFS, readInboxPage as sqliteInboxPage, countUnreadByRoom as sqliteCountUnreadByRoom, readMessageReceipts, readQuestionExcerpt as sqliteQuestionExcerpt, readQuestions as sqliteReadQuestions, countOpenQuestions as sqliteCountOpenQuestions, readSqliteRoomSummaries, readSqliteState, readUnreadPage, recallMessage as sqliteRecallMessage, revealMessageContent as sqliteRevealMessageContent, isMessageRecalled, recalledMessageIDs as sqliteRecalledMessageIDs, updateMessageText as sqliteUpdateMessageText, writeMessageDeliveries, writeMessageReceipts, writePresenceState, writeSqliteState, type HistoryMessage, type JoinRequest, listJoinRequests as sqliteListJoinRequests, readJoinRequest as sqliteReadJoinRequest, type RecallMessageResult, type RevealMessageResult, type RoomSummary } from "./sqlite-state.ts";
+import { acknowledgeQueued as sqliteAcknowledgeQueued, acknowledgeRead as sqliteAcknowledgeRead, claimReceiverOwner as sqliteClaimReceiverOwner, answerQuestion as sqliteAnswerQuestion, appendRoomMessage as sqliteAppendRoomMessage, sendReply as sqliteSendReply, readHistoryPage, readMessage as sqliteReadMessage, readOpenQuestionRefs as sqliteReadOpenQuestionRefs, MAX_OPEN_QUESTION_REFS, readInboxPage as sqliteInboxPage, countUnreadByRoom as sqliteCountUnreadByRoom, readMessageReceipts, readQuestionExcerpt as sqliteQuestionExcerpt, readQuestions as sqliteReadQuestions, countOpenQuestions as sqliteCountOpenQuestions, readSqliteRoomSummaries, readSqliteState, readUnreadPage, recallMessage as sqliteRecallMessage, revealMessageContent as sqliteRevealMessageContent, isMessageRecalled, recalledMessageIDs as sqliteRecalledMessageIDs, updateMessageText as sqliteUpdateMessageText, writeMessageDeliveries, writeMessageReceipts, writePresenceState, writeSqliteState, type HistoryMessage, type JoinRequest, listJoinRequests as sqliteListJoinRequests, readJoinRequest as sqliteReadJoinRequest, type RecallMessageResult, type RevealMessageResult, type RoomSummary } from "./sqlite-state.ts";
 export type { JoinRequest, RecallMessageResult, RevealMessageResult } from "./sqlite-state.ts";
 export type { ChannelMember } from "./sqlite-channels.ts";
 
@@ -56,6 +56,7 @@ export async function readOpenQuestionRefs(roomID: string, limit = MAX_OPEN_QUES
 }
 export async function readQuestions(roomID: string): Promise<Message[]> { return sqliteReadQuestions(databasePath(), roomID); }
 export async function countOpenQuestions(roomID: string): Promise<number> { return sqliteCountOpenQuestions(databasePath(), roomID); }
+export function claimReceiverOwner(roomID: string, sessionID: string, ownerID: string) { return sqliteClaimReceiverOwner(databasePath(), roomID, sessionID, ownerID); }
 export function acknowledgeRead(roomID: string, sessionID: string, ts: number) { return sqliteAcknowledgeRead(databasePath(), roomID, sessionID, ts); }
 export function acknowledgeQueued(roomID: string, sessionID: string, ts: number, membershipID?: string) { return sqliteAcknowledgeQueued(databasePath(), roomID, sessionID, ts, membershipID); }
 export async function answerQuestion(roomID: string, questionID: string, sessionID: string, text: string) { return sqliteAnswerQuestion(databasePath(), roomID, questionID, sessionID, text); }
@@ -183,6 +184,16 @@ export function notificationMessageLine(
   return `- [${timeOf(item.createdAt)}] ${item.senderId}: ${text}`;
 }
 
+// A relayed Channel message is a person waiting for an answer; every one of
+// them carries the same reminder so the reception agent cannot miss the clock.
+// The ids stay on the message line: an agent must forward by message id, never
+// rebuild a platform/account/chat target of its own.
+// The notification renderer prefixes every line with the chat message id, so the
+// relay marker is never at the very start of the text.
+const CHANNEL_RELAY = /^(?:\(chat_message_id=[^)]*\) )?\[([^\]]+)\] message_id=/;
+const CHANNEL_REMINDER = "  Note: a person is waiting for your answer. Reply within 10s with forward set to this message's id.";
+export const isChannelRelay = (text: string): boolean => CHANNEL_RELAY.test(text);
+
 export function formatNotificationLines(
   items: ReadonlyArray<{ createdAt: number; senderId: string; text: string; answerQuestionExcerpt?: string }>,
 ): { lines: string[]; capped: boolean; visibleIndices: number[] } {
@@ -190,7 +201,7 @@ export function formatNotificationLines(
   let lineCount = 0;
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]!;
-    const required = item.answerQuestionExcerpt ? 2 : 1;
+    const required = 1 + (item.answerQuestionExcerpt ? 1 : 0) + (isChannelRelay(item.text) ? 1 : 0);
     if (lineCount + required > MAX_LINES) break;
     visible.unshift({ item, index });
     lineCount += required;
@@ -202,6 +213,7 @@ export function formatNotificationLines(
     return [
       ...(it.answerQuestionExcerpt ? [`  ↳ Answer to: “${it.answerQuestionExcerpt.replace(/[\r\n]+/g, " ")}”`] : []),
       notificationMessageLine(it, notificationPreview(it.text)),
+      ...(isChannelRelay(it.text) ? [CHANNEL_REMINDER] : []),
     ];
   });
   if (countCapped) {

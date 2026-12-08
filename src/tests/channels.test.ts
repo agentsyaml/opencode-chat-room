@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { loadRoomConfig, resolveServerSettings, type ServerSettings } from "../config/file-config.ts";
 import { databasePath, readState, recallMessage, sendReply, writeState } from "../state/store.ts";
 import { findResource, uploadResource } from "../rooms/resources.ts";
+import { openStateDatabase } from "../state/sqlite-database.ts";
 import {
   channelRoutes,
   createChannelController,
@@ -2056,4 +2057,121 @@ test("an explicit autoForward entry publishes the inbound message to its target"
   expect(published[0]![0]).toEqual({ platform: "telegram", account: "test", room: "-100" });
   expect(published[0]![1]).toBe(roomId);
   expect(published[0]![3]).toEqual([{ platform: "telegram", account: "test", room: "-200" }]);
+});
+
+test("the reception-only policy limits a send to the sender's own accounts", async () => {
+  const { roomId, directory } = await makeRoom("channel-policy");
+  const messageId = await sendMessage(roomId, "policy check");
+  const configPath = writeTwoAccountConfig(directory, roomId);
+  const runtime = await startChannels(settings(configPath), { spawnAdapter: fakeAdapter("sent").spawnAdapter });
+  try {
+    const url = new URL(`http://center.test/rooms/${roomId}/forward`);
+    const forward = (sessionID: string) => channelRoutes(new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionID, messageId, target: { platform: "telegram", account: "test", room: "chat" } }),
+    }), url, runtime);
+
+    // Policy off: the room behaves as it always has.
+    expect((await forward("session-alice"))?.status).toBe(202);
+
+    const setPolicy = (agents: string[], policy: "all" | "reception", accounts: Record<string, string[]>) => writeState((svc) => {
+      const room = svc.getRoom(roomId);
+      room.receptionAgents = agents;
+      room.channelSendPolicy = policy;
+      room.channelAgentAccounts = accounts;
+    });
+    await setPolicy(["Alice"], "reception", { Alice: [] });
+    // Receiving is not sending: no accounts ticked means nothing may be sent.
+    const denied = await forward("session-alice");
+    expect(denied?.status).toBe(403);
+    const body = await denied?.json() as { error: string; hint: string; account: string; allowedMembers: string[] };
+    expect(body.account).toBe("telegram/test");
+    expect(body.allowedMembers).toEqual([]);
+    expect(body.hint).toContain("Nobody in this room can send");
+
+    await setPolicy(["Alice"], "reception", { Alice: ["telegram/test"] });
+    expect((await forward("session-alice"))?.status).toBe(202);
+  } finally {
+    if (runtime) await stopChannels(runtime);
+  }
+});
+
+test("a room administrator binds an operator account and an outsider cannot", async () => {
+  const { roomId, directory } = await makeRoom("channel-binding");
+  await writeState((svc, registry) => {
+    svc.joinRoom(roomId, { id: "Bob", name: "Bob" });
+    registry[roomId] = {
+      ...registry[roomId],
+      "session-bob": { serverUrl: "", apiPrefix: "/api", name: "Bob", membershipID: "membership-bob" },
+    };
+  });
+  const configPath = writeTwoAccountConfig(directory, roomId);
+  const runtime = await startChannels(settings(configPath), { spawnAdapter: fakeAdapter("sent").spawnAdapter });
+  try {
+    const url = new URL(`http://center.test/rooms/${roomId}/channel-accounts`);
+    const bind = (sessionID: string, action: string, account: string) => channelRoutes(new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionID, platform: "telegram", account, action }),
+    }), url, runtime);
+
+    // A plain member cannot change the room's accounts.
+    expect((await bind("session-bob", "add", "test"))?.status).toBe(403);
+    // An account the operator does not serve cannot be invented by a room.
+    const unauthorized = await bind("session-alice", "add", "missing");
+    expect(unauthorized?.status).toBe(403);
+    expect((await unauthorized?.json() as { error: string }).error).toContain("not an account this deployment serves");
+
+    const added = await bind("session-alice", "add", "test");
+    expect(added?.status).toBe(200);
+    const listed = await added?.json() as { accounts: Array<{ platform: string; account: string }> };
+    expect(listed.accounts.map((item) => `${item.platform}/${item.account}`)).toEqual(["telegram/test"]);
+
+    const removed = await bind("session-alice", "remove", "test");
+    expect(removed?.status).toBe(200);
+    expect((await removed?.json() as { accounts: unknown[] }).accounts).toEqual([]);
+    // The account also stops being a room member.
+    const gone = await writeState((svc) => svc.getParticipants(roomId).some((item) => item.id === "chanacct_telegram_test"));
+    expect(gone).toBe(false);
+  } finally {
+    if (runtime) await stopChannels(runtime);
+  }
+});
+
+test("an origin reply obeys the reception-only policy", async () => {
+  const { roomId, directory } = await makeRoom("channel-policy-origin");
+  const messageId = await sendMessage(roomId, "origin policy check");
+  const configPath = writeTwoAccountConfig(directory, roomId);
+  let runtime: ChannelsRuntime | undefined;
+  try {
+    runtime = await startChannels(settings(configPath), { spawnAdapter: fakeAdapter("sent").spawnAdapter });
+    // Record a relayed inbound so the reply can be routed by its origin alone.
+    const state = await openStateDatabase(databasePath());
+    state.exec(`CREATE TABLE IF NOT EXISTS channel_inbound_messages(room_id TEXT NOT NULL, message_id TEXT NOT NULL, platform TEXT NOT NULL, account TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(room_id, message_id))`);
+    state.query("INSERT INTO channel_inbound_messages(room_id, message_id, platform, account, chat_id) VALUES(?,?,?,?,?)")
+      .run(roomId, messageId, "telegram", "test", "chat");
+
+    const url = new URL(`http://center.test/rooms/${roomId}/forward`);
+    const reply = (sessionID: string) => channelRoutes(new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionID, messageId, origin: messageId }),
+    }), url, runtime);
+
+    await writeState((svc) => {
+      const room = svc.getRoom(roomId);
+      room.receptionAgents = ["Alice"];
+      room.channelSendPolicy = "reception";
+      room.channelAgentAccounts = { Alice: [] };
+    });
+    const denied = await reply("session-alice");
+    expect(denied?.status).toBe(403);
+    expect((await denied?.json() as { account: string }).account).toBe("telegram/test");
+
+    await writeState((svc) => { svc.getRoom(roomId).channelAgentAccounts = { Alice: ["telegram/test"] }; });
+    expect((await reply("session-alice"))?.status).toBe(202);
+  } finally {
+    if (runtime) await stopChannels(runtime);
+  }
 });

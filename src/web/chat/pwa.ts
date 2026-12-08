@@ -27,6 +27,9 @@ export function initPwa(app: App) {
   let pending = 0;
   let dismissed = false;
   let state = "idle";
+  // The worker's own version, so two separate deploys do not look like one
+  // prompt that keeps asking again.
+  let targetVersion = "";
 
   const render = (next: string, count = pending) => {
     // The first install claims this page too. It is not an upgrade, so it stays silent.
@@ -39,7 +42,8 @@ export function initPwa(app: App) {
       title.textContent = app.t("pwaDownloadingTitle");
       body.textContent = app.t("pwaDownloadingBody");
     } else if (next === "ready") {
-      title.textContent = count > 0 ? app.t("pwaReadyPartialTitle", { count }) : app.t("pwaUpdateTitle");
+      const suffix = targetVersion ? ` (${targetVersion})` : "";
+      title.textContent = (count > 0 ? app.t("pwaReadyPartialTitle", { count }) : app.t("pwaUpdateTitle")) + suffix;
       body.textContent = count > 0 ? app.t("pwaReadyPartialBody", { count }) : app.t("pwaUpdateBody");
     } else {
       title.textContent = app.t("pwaFailedTitle");
@@ -63,7 +67,13 @@ export function initPwa(app: App) {
     const settled = () => {
       if (worker.state === "installed") {
         waiting = worker;
-        render("ready");
+        // Name the build in the prompt; a second deploy then reads as a second
+        // deploy, not as the same prompt refusing to go away.
+        void fetch("/sw.js", { cache: "no-store" })
+          .then((response) => response.text())
+          .then((text) => { targetVersion = /const VERSION = "([^"]+)"/.exec(text)?.[1] ?? ""; })
+          .catch(() => {})
+          .finally(() => render("ready"));
       } else if (worker.state === "redundant" && state === "downloading") {
         fail();
       }
@@ -91,6 +101,14 @@ export function initPwa(app: App) {
     lastCheck = now;
     registration.update().catch(() => {});
   };
+
+  // A deploy should land without a click: apply the new worker while the tab is
+  // hidden, so nothing half-typed is lost and no one keeps a stale cache.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "hidden" || !waiting) return;
+    reloading = true;
+    waiting.postMessage({ type: "SKIP_WAITING" });
+  });
 
   accept.addEventListener("click", () => {
     if (!waiting) return;
@@ -139,7 +157,7 @@ export function initPwa(app: App) {
     // Automated browsers do not model a worker's cache or its extra requests, so they
     // keep the worker out and measure the page itself.
     if (navigator.webdriver) return;
-    navigator.serviceWorker.register("/sw.js").then((next) => {
+    navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((next) => {
       lastCheck = Date.now();
       watchRegistration(next);
     }).catch(() => {});

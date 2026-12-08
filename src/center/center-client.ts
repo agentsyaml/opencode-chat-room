@@ -129,7 +129,10 @@ export async function request(
   });
   const data = (await res.json().catch(() => ({}))) as Json;
   if (!res.ok) {
-    throw Object.assign(new Error(String(data.error ?? `center error ${res.status}`)), { status: res.status });
+    // The server says why and what to do next (a channel send refusal names the
+    // members who may send); dropping it leaves the agent unable to tell anyone.
+    const hint = data.hint === undefined ? "" : ` (${String(data.hint)})`;
+    throw Object.assign(new Error(`${String(data.error ?? `center error ${res.status}`)}${hint}`), { status: res.status });
   }
   return data;
 }

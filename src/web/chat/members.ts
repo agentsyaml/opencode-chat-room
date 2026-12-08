@@ -1,5 +1,6 @@
 import { LS } from "./state.js";
 import { canRemoveMember, channelBadge, memberRoleBadge } from "./admin-badge.js";
+import { isOwnMessage } from "./messages.js";
 import type { App, I18nElement, Member, ReceiptData, Room } from "./app-types.js";
 
 const errorStatus = (error: unknown): number | undefined =>
@@ -23,6 +24,11 @@ export function initMembers(app: App) {
   app.mentionNames = () => {
     const room = app.state.room, members = room && app.state.memberSessions.get(room.id);
     return new Set((members || room?.participants || [])
+      // A channel account speaks for an outside chat; it holds no identity to
+      // mention, so it must never appear in the @ picker. Participant rows carry
+      // no type, so their derived id is the fallback.
+      .filter((person) => (person as { type?: string }).type !== "channel")
+      .filter((person) => !String((person as { id?: string; sessionID?: string }).sessionID ?? (person as { id?: string }).id ?? "").startsWith("chanacct_"))
       .filter((person) => members ? person.sessionID !== LS.sessionID : person.name !== app.state.myName)
       .map((person) => person.name));
   };
@@ -169,7 +175,10 @@ export function initMembers(app: App) {
     const key = `${room.id}\0${self.membershipID}`;
     const acknowledged = app.state.acknowledgedMessages.get(key) || new Set<string>();
     const pending = app.state.pendingAcknowledgements.get(key) || new Set<string>();
-    const ids = visibleMessageIDs(app).filter((id) => !acknowledged.has(id) && !pending.has(id));
+    // Your own message is not something you read, and a self receipt would sit
+    // in the reader list as a phantom reader of your own words.
+    const own = new Set(room.messages.filter((message) => isOwnMessage(message, app, room)).map((message) => message.id));
+    const ids = visibleMessageIDs(app).filter((id) => !own.has(id) && !acknowledged.has(id) && !pending.has(id));
     if (!ids.length) return;
     app.state.pendingAcknowledgements.set(key, pending);
     ids.forEach((id) => pending.add(id));
@@ -178,6 +187,20 @@ export function initMembers(app: App) {
       if (current(app, room.id, generation) && app.state.memberSessions.get(room.id)?.some((member) => member.sessionID === LS.sessionID && member.membershipID === self.membershipID)) {
         const accepted = isRecord(result) && Array.isArray(result.acceptedIDs) ? result.acceptedIDs as string[] : [];
         acknowledgedMessages(app, key, acknowledged, accepted);
+        // A displayed receipt is a read: drop those rows from this tab's unread
+        // set and let the room list re-read the server count, otherwise the
+        // badge keeps counting what the reader just saw.
+        const entry = app.state.rooms.get(room.id);
+        if (entry && accepted.length) {
+          for (const id of accepted) entry.unreadIds.delete(id);
+          // The open room's badge is app.state.unread, not the list count, so
+          // recompute it here instead of waiting for the next message or scroll.
+          if (app.state.room?.id === room.id) {
+            app.state.unread = entry.unreadIds.size + (entry.unreadOverflow ? 100 : 0);
+            app.updateBadge?.();
+          }
+          void app.refreshRoomList?.();
+        }
       }
     } catch (error) { if (errorStatus(error) === 404) app.state.receiptApiUnavailable.add(room.id); }
     finally { ids.forEach((id) => pending.delete(id)); }

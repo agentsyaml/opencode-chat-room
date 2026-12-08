@@ -152,7 +152,7 @@
     letter-spacing: -.03em;
     color: var(--ink);
   }
-  .version-tag { font: 600 10px/1 var(--font-mono); color: var(--ink-3); background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 3px 7px; white-space: nowrap; }
+  .version-tag { font: 600 11.5px/1.2 var(--font-mono); color: var(--ink-3); background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px; white-space: nowrap; flex: 0 0 auto; }
   .version-tag:empty { display: none; }
   .rail-brand .version-tag { align-self: center; }
   /* The rail keeps the mark and the name intact; a long release tag clips itself. */

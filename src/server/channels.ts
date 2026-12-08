@@ -2,6 +2,7 @@
 // IM endpoint through the channeld relay host. The host keeps its own SQLite
 // file, so disabling the feature (or deleting channeld.sqlite) is a full rollback.
 import { randomUUID } from "node:crypto";
+import { channelAccountsFor } from "../protocol/room.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -16,7 +17,9 @@ import { handleIntegrationAdmin } from "./channel-integration.ts";
 import { databasePath, writeState } from "../state/store.ts";
 import { openStateDatabase } from "../state/sqlite-state.ts";
 import { writeSqliteStateWithDatabase } from "../state/sqlite-state.ts";
-import { ensureChannelAccountMember } from "../state/channel-entities.ts";
+import { channelIdentity, ensureChannelAccountMember } from "../state/channel-entities.ts";
+import { readChannelAccounts } from "../state/sqlite-channels.ts";
+import { isRoomAdmin } from "./room-owner.ts";
 import { joinRoomMember } from "./room-join.ts";
 import {
   parseConfig,
@@ -589,6 +592,64 @@ async function isRoomMember(roomId: string, sessionID: string): Promise<boolean>
   return Boolean(await memberName(roomId, sessionID));
 }
 
+type ChannelPolicy = {
+  policy: "all" | "reception";
+  agents: string[];
+  accounts: Record<string, string[]>;
+};
+
+async function readChannelPolicy(roomId: string): Promise<ChannelPolicy | undefined> {
+  const db = await openStateDatabase(databasePath());
+  const row = db.query(
+    "SELECT reception_agent, reception_agents, channel_send_policy, channel_agent_accounts FROM rooms WHERE id=?",
+  ).get(roomId) as {
+    reception_agent: string | null;
+    reception_agents: string | null;
+    channel_send_policy: string | null;
+    channel_agent_accounts: string | null;
+  } | null;
+  if (!row) return undefined;
+  const legacy = row.reception_agent ? [String(row.reception_agent)] : [];
+  const agents = row.reception_agents ? JSON.parse(String(row.reception_agents)) as string[] : legacy;
+  return {
+    policy: row.channel_send_policy === "reception" ? "reception" : "all",
+    agents,
+    accounts: row.channel_agent_accounts ? JSON.parse(String(row.channel_agent_accounts)) as Record<string, string[]> : {},
+  };
+}
+
+/** Members that may send to this exact account key; empty means nobody can. */
+function channelSenders(policy: ChannelPolicy, key: string): string[] {
+  if (policy.policy === "reception") return policy.agents.filter((name) => (policy.accounts[name] ?? []).includes(key));
+  return policy.agents;
+}
+
+/** Why this member may not send to this target, with enough detail to act on it. */
+async function channelSendDenial(
+  roomId: string,
+  sessionID: string,
+  target: { platform: string; account: string },
+): Promise<{ error: string; hint: string; account: string; allowedMembers: string[] } | undefined> {
+  const policy = await readChannelPolicy(roomId);
+  if (!policy || policy.policy === "all") return undefined;
+  const name = await memberName(roomId, sessionID);
+  const key = `${target.platform}/${target.account}`;
+  const allowed = channelSenders(policy, key);
+  if (name && allowed.includes(name)) return undefined;
+  const who = allowed.length
+    ? `Only ${allowed.join(", ")} can send to ${key}.`
+    : `Nobody in this room can send to ${key} yet.`;
+  const next = name && policy.agents.includes(name)
+    ? `Ask a room administrator to tick ${key} for you in the room's reception settings.`
+    : "Ask a room administrator to make you a reception agent with this channel account, or to allow every member to send.";
+  return {
+    error: `only reception agents may send to channels in this room; ${key} is not one of yours`,
+    hint: `${who} ${next}`,
+    account: key,
+    allowedMembers: allowed,
+  };
+}
+
 /** Targets of rules whose source is this room's forward requests and whose account is ready. */
 async function forwardTargets(runtime: ChannelsRuntime, roomId: string, staticOnly = false): Promise<RuleTarget[]> {
   const probe: IngestEvent = {
@@ -648,7 +709,13 @@ export async function publishStream(
 ): Promise<void> {
   // Streaming goes to concrete rule targets only: a wildcard expansion is a
   // guess about which chat a message belongs to, and wildcards are for replies.
-  const targets = await forwardTargets(runtime, args.roomId, true);
+  const policy = await readChannelPolicy(args.roomId);
+  const sender = policy?.policy === "reception" ? await memberName(args.roomId, args.sessionID) : undefined;
+  const allowed = policy?.policy === "reception"
+    ? new Set(channelAccountsFor({ channelAgentAccounts: policy.accounts }, sender ?? ""))
+    : undefined;
+  const targets = (await forwardTargets(runtime, args.roomId, true))
+    .filter((target) => !allowed || allowed.has(`${target.platform}/${target.account}`));
   for (const target of targets) {
     try {
       const result = await runtime.host.runOp(target.account, "message.stream", {
@@ -742,6 +809,9 @@ export async function channelRoutes(
       return json({ error: "forward target is unavailable" }, 409);
     }
 
+    const denial = await channelSendDenial(roomId, sessionID, target);
+    if (denial) return json(denial, 403);
+
     const attachments = await forwardAttachments(roomId, message.text);
 
     const source: Endpoint = { platform: "chatroom", accountId: "center", roomId };
@@ -769,6 +839,69 @@ export async function channelRoutes(
     };
     const result = await runtime.host.ingest(event);
     return json({ eventId: result.eventId ?? event.eventId }, 202);
+  }
+
+  // The room settings panel lists the accounts a reception agent may pick from.
+  // A room owner or administrator binds and unbinds them here; the operator's
+  // channel configuration stays the only place an account can be created.
+  const accounts = url.pathname.match(/^\/rooms\/([^/]+)\/channel-accounts$/);
+  if (accounts) {
+    const roomId = decodeSegment(accounts[1]!);
+    if (!roomId) return json({ error: "room not found" }, 404);
+    if (req.method === "GET") {
+      const sessionID = (url.searchParams.get("sessionID") ?? "").trim();
+      if (!sessionID || sessionID.length > MAX_SESSION) return json({ error: "sessionID is required" }, 400);
+      if (!await isRoomMember(roomId, sessionID)) return json({ error: "room not found" }, 404);
+      const bound = await readChannelAccounts(databasePath(), roomId);
+      const taken = new Set(bound.map((row) => `${row.platform}/${row.account}`));
+      // Only what the operator already serves can be offered for binding.
+      const available = runtime.config.accounts
+        .map((item) => ({ platform: item.platform, account: item.id }))
+        .filter((item) => !taken.has(`${item.platform}/${item.account}`));
+      return json({ accounts: bound, available, canManage: true });
+    }
+    if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+    const body = await jsonObject<Record<string, unknown>>(req);
+    if (!body) return json({ error: "JSON object body is required" }, 400);
+    const sessionID = typeof body.sessionID === "string" ? body.sessionID.trim() : "";
+    const platform = typeof body.platform === "string" ? body.platform.trim() : "";
+    const account = typeof body.account === "string" ? body.account.trim() : "";
+    const action = body.action === "remove" ? "remove" : body.action === "add" ? "add" : "";
+    if (!sessionID || sessionID.length > MAX_SESSION) return json({ error: "sessionID is required" }, 400);
+    if (!platform || !account || !action) return json({ error: "platform, account and action are required" }, 400);
+    const authorized = runtime.config.accounts.some((item) => item.platform === platform && item.id === account);
+    const result = await writeSqliteStateWithDatabase(databasePath(), (svc, registry, db) => {
+      const room = svc.getRoom(roomId);
+      const actor = registry[roomId]?.[sessionID];
+      if (!actor) return { status: 409 as const, error: "actor is not a room member" };
+      const isOwner = actor.name === room.ownerId && (!room.ownerMembershipID || actor.membershipID === room.ownerMembershipID);
+      if (!isOwner && !isRoomAdmin(room, actor)) {
+        return { status: 403 as const, error: "only the room owner or an administrator can manage channel accounts" };
+      }
+      const identity = channelIdentity(platform, account);
+      if (action === "add") {
+        if (!authorized) {
+          return { status: 403 as const, error: `${platform}/${account} is not an account this deployment serves` };
+        }
+        ensureChannelAccountMember(db, svc, { platform, account, roomId });
+        svc.addEvent(roomId, `${identity.name} joined the room`);
+        return { status: 200 as const };
+      }
+      db.query("DELETE FROM channel_account_rooms WHERE channel_account_id=? AND room_id=?").run(identity.accountId, roomId);
+      // A channel account joins under its derived id, not its display name.
+      if (svc.containsParticipant(roomId, identity.accountId)) svc.leaveRoom(roomId, identity.accountId);
+      const key = `${platform}/${account}`;
+      if (room.channelAgentAccounts) {
+        const next = Object.fromEntries(Object.entries(room.channelAgentAccounts)
+          .map(([name, list]) => [name, list.filter((entry) => entry !== key)] as const)
+          .filter(([, list]) => list.length));
+        if (Object.keys(next).length) room.channelAgentAccounts = next; else delete room.channelAgentAccounts;
+      }
+      svc.addEvent(roomId, `${identity.name} left the room`);
+      return { status: 200 as const };
+    });
+    if ("error" in result) return json({ error: result.error }, result.status);
+    return json({ accounts: await readChannelAccounts(databasePath(), roomId) });
   }
 
   const targets = url.pathname.match(/^\/rooms\/([^/]+)\/forward-targets$/);

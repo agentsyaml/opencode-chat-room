@@ -69,6 +69,9 @@ async function ensureRoomColumns(db: StateDatabase): Promise<void> {
     if (!columns.some((column) => column.name === "successor_name")) db.exec("ALTER TABLE rooms ADD COLUMN successor_name TEXT");
     if (!columns.some((column) => column.name === "successor_membership_id")) db.exec("ALTER TABLE rooms ADD COLUMN successor_membership_id TEXT");
     if (!columns.some((column) => column.name === "reception_agent")) db.exec("ALTER TABLE rooms ADD COLUMN reception_agent TEXT");
+    if (!columns.some((column) => column.name === "reception_agents")) db.exec("ALTER TABLE rooms ADD COLUMN reception_agents TEXT");
+    if (!columns.some((column) => column.name === "channel_send_policy")) db.exec("ALTER TABLE rooms ADD COLUMN channel_send_policy TEXT");
+    if (!columns.some((column) => column.name === "channel_agent_accounts")) db.exec("ALTER TABLE rooms ADD COLUMN channel_agent_accounts TEXT");
     const resourceColumns = db.query("PRAGMA table_info(resources)").all() as Array<{ name: string }>;
     if (!resourceColumns.some((column) => column.name === "uploader_session_id")) db.exec("ALTER TABLE resources ADD COLUMN uploader_session_id TEXT");
     if (!resourceColumns.some((column) => column.name === "uploader_name")) db.exec("ALTER TABLE resources ADD COLUMN uploader_name TEXT");

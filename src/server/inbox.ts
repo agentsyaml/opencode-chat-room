@@ -5,6 +5,7 @@ export type InboxItem = Pick<Message, "id" | "roomId" | "senderId" | "senderSess
   roomName: string;
   roomKind?: "group" | "direct";
   receptionAgent?: string;
+  receptionAgents?: string[];
   answerQuestionExcerpt?: string;
   // Only on the sender's own message in an incremental, room-scoped poll.
   clientMessageID?: string;

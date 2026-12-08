@@ -23,7 +23,8 @@ test("V1 adds the packaged skill directory without losing existing skill sources
   expect(chatroomSkill.content).toContain("Do not join a room without explicit user authorization");
   expect(chatroomSkill.content).toContain("references/im.md");
   const im = readFileSync(path.join(path.dirname(chatroomSkill.path), "references", "im.md"), "utf8");
-  expect(chatroomSkill.content).toContain("forward: \"<that message's id>\"");
+  expect(chatroomSkill.content).toContain("Answering into the Channel");
+  expect(chatroomSkill.content).toContain("(chat_message_id=…)");
   expect(im).toContain("forward_targets");
   expect(chatroomSkill.content).toContain("Reply first, work second");
   expect(im).toContain("queued, not delivered");

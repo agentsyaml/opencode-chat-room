@@ -41,7 +41,11 @@ export function joinRoomMember(svc: RoomService, registry: Registry, roomId: str
     serverUrl: "",
     apiPrefix: "/api",
     ...(member.protocol === "v2" ? { protocol: "v2" as const } : {}),
-    ...(member.protocol === "v2" && member.receiverOwnerID ? { receiverOwnerID: member.receiverOwnerID } : {}),
+    // A re-join that cannot resolve the owner must not erase the one already
+    // recorded; the row is the only thing that makes delivery and receipts work.
+    ...(member.protocol === "v2" && (member.receiverOwnerID ?? prevEntry?.receiverOwnerID)
+      ? { receiverOwnerID: member.receiverOwnerID ?? prevEntry?.receiverOwnerID }
+      : {}),
     name: member.name,
     membershipID: prevEntry?.membershipID ?? randomUUID(),
     ...(member.identityID ?? prevEntry?.identityID ? { identityID: member.identityID ?? prevEntry?.identityID } : {}),

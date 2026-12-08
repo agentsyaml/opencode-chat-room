@@ -95,9 +95,14 @@ export function initRooms(app: App) {
     const entry: RoomEntry = existing || { room, name, unreadIds: new Map(), unreadOverflow: false, preview: "", previewAt: 0, position: 0, readTs: 0, receivedTs: room.messages.at(-1)?.createdAt ?? 0, recallVersion: 0 };
     entry.unreadIds ||= new Map();
     entry.unreadOverflow ||= false;
-    const latest = room.messages.at(-1), savedReadTs = app.state.lastReadTs.get(room.id) ?? (typeof room.lastReadTs === "number" ? room.lastReadTs : undefined);
-    if (savedReadTs !== undefined && !app.state.lastReadTs.has(room.id)) app.saveReadTs(room.id, savedReadTs);
-    entry.readTs ||= savedReadTs || 0;
+    const latest = room.messages.at(-1);
+    // The server watermark is the truth: this tab's cache can sit below what a
+    // receipt or another tab already read, which is why refreshing an old tab
+    // used to keep the badge.
+    const serverReadTs = typeof room.lastReadTs === "number" ? room.lastReadTs : undefined;
+    if (serverReadTs !== undefined && serverReadTs > (app.state.lastReadTs.get(room.id) ?? 0)) app.saveReadTs(room.id, serverReadTs);
+    const savedReadTs = Math.max(app.state.lastReadTs.get(room.id) ?? 0, serverReadTs ?? 0);
+    entry.readTs = Math.max(entry.readTs || 0, savedReadTs);
     // A server page only carries the newest window; keep older history already
     // loaded or restored from the local cache instead of dropping it.
     if (existing) {
@@ -145,7 +150,30 @@ export function initRooms(app: App) {
     app.state.previousRoomId = app.state.room?.id;
     app.state.room = entry.room;
     app.state.myName = entry.name;
-    app.state.unread = entry.unreadIds.size + (entry.unreadOverflow ? 100 : 0);
+    // Opening the room is the confirmation: clear the badge at once instead of
+    // waiting for the server round trip, then let the next list refresh reconcile.
+    entry.unreadIds.clear();
+    entry.unreadOverflow = false;
+    app.state.unread = 0;
+    // The watermark moves now, not when the server answers: a refresh that lands
+    // before the read acknowledgement otherwise rebuilds the unread set from the
+    // old watermark and the numbers come back under the person's cursor.
+    // Opening the room reads everything in it, loaded or not; the server clamps
+    // the timestamp to its newest message. Keep the previous value so a failed
+    // acknowledgement can hand the numbers back instead of hiding them.
+    // A server timestamp, never the local clock: a client running ahead would
+    // otherwise treat later messages as already read.
+    const newest = entry.room.messages.at(-1)?.createdAt;
+    if (typeof newest === "number" && newest > (entry.readTs || 0)) {
+      entry.readTsBeforeAck = entry.readTs || 0;
+      entry.readTs = newest;
+      entry.readPending = true;
+      app.saveReadTs(roomId, newest);
+    }
+    // The rail row is drawn from the same entry: redraw it now, or the open
+    // room keeps showing the numbers the person just dismissed.
+    app.renderRoomOptions($("#roomList"), app.state.availableRooms || []);
+    app.renderRoomOptions($("#roomListChat"), app.state.availableRooms || []);
     app.rendered = 0;
     app.firstMessageId = null;
     app.state.pendingAction = null;
@@ -159,6 +187,9 @@ export function initRooms(app: App) {
     // first so switching stays immediate; older rows are prepended on demand.
     app.renderMessages(false, 300);
     app.restoreReadingPosition?.();
+    // Opening a room is reading it: the newest window just rendered, so mark it
+    // read here. Without this the badge only fell when the thread was scrolled.
+    void app.markActiveRoomRead?.(false, true);
     app.state.readAnchorGuard = null;
     app.startPolling();
     if (entry.recallStale) {

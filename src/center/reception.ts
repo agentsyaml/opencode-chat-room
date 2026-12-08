@@ -6,12 +6,13 @@ import type { QueueItem } from "./queue.ts";
 // ordinary message: naming one participant as reception does not make it listen
 // to agent chatter, so such a batch is mention-gated as usual.
 export function receptionApplies(
-  receptionAgent: string | undefined,
+  receptionAgent: string | readonly string[] | undefined,
   memberName: string | undefined,
   items: ReadonlyArray<{ senderSessionID?: string }>,
   isAgentSession: (sessionID: string) => boolean,
 ): boolean {
-  if (!receptionAgent || !memberName || memberName !== receptionAgent) return false;
+  const names = typeof receptionAgent === "string" ? [receptionAgent] : receptionAgent ?? [];
+  if (!names.length || !memberName || !names.includes(memberName)) return false;
   return items.some((item) => !(item.senderSessionID && isAgentSession(item.senderSessionID)));
 }
 

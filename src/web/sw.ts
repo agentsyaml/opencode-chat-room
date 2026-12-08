@@ -95,7 +95,9 @@ self.addEventListener("install", (event: Event) => {
     await report("downloading", { total: targets.length + 1 });
     try {
       const shell = await grab(SHELL);
-      if (!shell) throw new Error("precache: shell unavailable");
+      // Same rule for the shell: install it best-effort. A silent "update failed"
+      // that nobody can clear is worse than one uncached page load.
+      if (!shell) { await report("ready", { pending: 1, pendingPaths: [SHELL] }); return; }
       await cache.put(SHELL, shell).catch(() => {});
       let pending = 0;
       const pendingPaths: string[] = [];
@@ -112,7 +114,10 @@ self.addEventListener("install", (event: Event) => {
         if (seen.has(url)) continue;
         seen.add(url);
         const response = await grab(url);
-        if (!response) throw new Error(`precache: module unavailable: ${url}`);
+        // A module that cannot be fetched must not fail the whole release: failing
+        // the install leaves the person on a stale build forever, while a runtime
+        // miss only costs one network round trip.
+        if (!response) { pending += 1; pendingPaths.push(url); continue; }
         const source = await response.clone().text();
         await cache.put(url, response).catch(() => {});
         for (const match of source.matchAll(/(?:from\s+"|import\(\s*")(\.\.?\/[^"]+\.js)"/g)) {

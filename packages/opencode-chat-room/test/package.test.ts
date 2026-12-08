@@ -27,3 +27,12 @@ test("the package ships only the bundle and skills", () => {
     expect(target).toBe("./dist/plugin.js");
   }
 });
+
+test("the bundle carries the host client instead of importing it", () => {
+  const bundle = readFileSync(path.join(pkgRoot, "dist/plugin.js"), "utf8");
+  // A host upgrade stopped exposing @opencode/client to plugins; an external
+  // import there silently killed discovery, delivery, presence and receipts.
+  expect(/(from\s+"|import\()"@opencode\/client(\/service)?"/.test(bundle)).toBe(false);
+  // The host-provided plugin API stays external, as the host expects.
+  expect(bundle.includes('from "@opencode-ai/plugin"')).toBe(true);
+});

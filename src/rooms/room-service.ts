@@ -101,10 +101,18 @@ export default class RoomService {
     if (!room.participants.delete(participantId)) {
       throw new RoomError("NOT_JOINED", `not joined: ${participantId}`);
     }
-    // Do not leave a reception agent that names nobody.
-    if (removed && room.receptionAgent === removed.name &&
-      ![...room.participants.values()].some((participant) => participant.name === removed.name)) {
-      delete room.receptionAgent;
+    // Do not leave a reception agent that names nobody, and drop the channel
+    // accounts it was allowed to send to.
+    if (removed && ![...room.participants.values()].some((participant) => participant.name === removed.name)) {
+      if (room.receptionAgent === removed.name) delete room.receptionAgent;
+      if (room.receptionAgents?.includes(removed.name)) {
+        const rest = room.receptionAgents.filter((name) => name !== removed.name);
+        if (rest.length) room.receptionAgents = rest; else delete room.receptionAgents;
+      }
+      if (room.channelAgentAccounts && removed.name in room.channelAgentAccounts) {
+        const { [removed.name]: _dropped, ...rest } = room.channelAgentAccounts;
+        if (Object.keys(rest).length) room.channelAgentAccounts = rest; else delete room.channelAgentAccounts;
+      }
     }
   }
 

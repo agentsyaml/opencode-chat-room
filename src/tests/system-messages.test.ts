@@ -25,6 +25,11 @@ const samples: Array<[string, string, string]> = [
   ["Alex set join approval to open", "Alex opened this room to join without approval", "Alex 关闭了加入审核，新成员可以直接加入"],
   ["Alex set the reception agent to Peer", "Alex set the reception agent to Peer", "Alex 将接待 Agent 设为 Peer"],
   ["Alex cleared the reception agent", "Alex cleared the reception agent", "Alex 清除了接待 Agent"],
+  ["Alex set the reception agents to Peer, Bee", "Alex set the reception agents to Peer, Bee", "Alex 将接待 Agent 设为 Peer, Bee"],
+  ["Alex cleared the reception agents", "Alex cleared the reception agents", "Alex 清除了接待 Agent"],
+  ["Alex limited sending to channels to the reception agents", "Alex limited sending to channels to the reception agents", "Alex 改为仅接待 Agent 可发消息给渠道"],
+  ["Alex allowed every member to send to channels", "Alex allowed every member to send to channels", "Alex 改为房间内所有成员可发消息给渠道"],
+  ["Alex updated the reception agents' channel accounts", "Alex updated the reception agents' channel accounts", "Alex 更新了接待 Agent 的渠道账号"],
   ["Forwarded to telegram/test/chat", "Forwarded to telegram/test/chat", "已转发到 telegram/test/chat"],
   ["Forward to telegram/test/chat failed: timeout", "Forward to telegram/test/chat failed: timeout", "转发到 telegram/test/chat 失败：timeout"],
 ];

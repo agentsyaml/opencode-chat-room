@@ -1,4 +1,4 @@
-import { backgroundOwnSession, discoverVerifiedHost } from "./background.ts";
+import { backgroundOwnSession, discoverCompatibleRegisteredHost, discoverVerifiedHost } from "./background.ts";
 import { watchBlockedSession } from "./blocked-watch.ts";
 import { createHash } from "node:crypto";
 import { receiverOwnerID } from "../state/receiver-owner.ts";
@@ -29,6 +29,16 @@ export function groupByCenter<T extends { center: CenterOpts }>(values: readonly
 const attached = new Set<Attachment>();
 let timer: ReturnType<typeof setInterval> | undefined;
 let sweeping = false;
+let sweepStartedAt = 0;
+let lastSweepError = 0;
+// A sweep that never settles would stop delivery, presence and receipts until
+// the host process restarts; the timer keeps ticking but returns immediately.
+const SWEEP_STUCK_MS = 60_000;
+function warnSweep(reason: string): void {
+  if (Date.now() - lastSweepError < 300_000) return;
+  lastSweepError = Date.now();
+  console.warn(`[chat-room] receiver sweep degraded: ${reason}`);
+}
 
 export function receiverState() { return { attachments: attached.size, timerRunning: timer !== undefined }; }
 
@@ -80,16 +90,38 @@ export async function pollAttachmentsByCenter(
 }
 
 async function sweep(): Promise<void> {
-  if (sweeping || !attached.size) return;
+  if (!attached.size) return;
+  if (sweeping) {
+    if (Date.now() - sweepStartedAt < SWEEP_STUCK_MS) return;
+    warnSweep("previous sweep did not finish; starting a new one");
+  }
   sweeping = true;
+  sweepStartedAt = Date.now();
   let values = [...attached];
   let observedPolled = false;
   try {
     values = [...attached];
-    const host = await discoverVerifiedHost(values[0]!.version);
-    if (!host) { await pollObserved(values, new Set()); observedPolled = true; return; }
+    // The captured version goes stale in two ordinary cases: a hot plugin
+    // reload that leaves it empty, and a host upgraded under a running plugin.
+    // Either way the registered service is still this process and the only
+    // place the receiver owner can come from, so fall back to it instead of
+    // going blind. Every delivery still verifies the host pid below.
+    const verified = await discoverVerifiedHost(values[0]!.version).catch(() => undefined);
+    const compatible = verified ? undefined : await Promise.race([
+      discoverCompatibleRegisteredHost().catch(() => undefined),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3000)),
+    ]);
+    // The compatible lookup accepts any 2.x service on this machine, so it can
+    // describe a different host process. Adopt it only when it is this process;
+    // otherwise the receiver would claim memberships for a foreign host and
+    // both hosts would stop delivering to them.
+    const host = verified ?? (compatible && compatible.pid === process.pid ? compatible : undefined);
+    if (!host) { warnSweep(`host not found (version "${values[0]!.version}")`); await pollObserved(values, new Set()); observedPolled = true; return; }
+    // Verification below must use the version the host reports now; the
+    // attachment's captured version can be empty after a reload.
+    const hostVersion = (host as { version?: string | undefined }).version || values[0]!.version;
     const ownerID = await receiverOwnerID(host.origin);
-    if (!ownerID) { await pollObserved(values, new Set()); observedPolled = true; return; }
+    if (!ownerID) { warnSweep("receiver owner did not resolve"); await pollObserved(values, new Set()); observedPolled = true; return; }
     await pollAttachmentsByCenter(values, async (attachment) => {
       if (attachment.center.center) {
         const result = await request(attachment.center, `/receiver/memberships?ownerID=${encodeURIComponent(ownerID)}`, "GET") as { sessionIDs?: string[] };
@@ -100,19 +132,19 @@ async function sweep(): Promise<void> {
     }, async (owned, restored, attachment) => {
       await reportAgentPresence({ host, ownerID, center: attachment.center, sessionIDs: owned,
         current: async () => {
-          const current = await discoverVerifiedHost(attachment.version);
+          const current = await (hostVersion ? discoverVerifiedHost(hostVersion) : discoverCompatibleRegisteredHost());
           if (!current || current.origin !== host.origin) return false;
           const info = await current.client.server.info({ signal: AbortSignal.timeout(1500) });
-          return info.pid === process.pid && info.version === attachment.version;
+          return info.pid === process.pid && (!hostVersion || info.version === hostVersion);
         } });
       const target: QueueTransport = {
         ...attachment.transport, directory: undefined, receiverOwnerID: ownerID,
-        backgroundSession: (id) => backgroundOwnSession(id, attachment.version),
+        backgroundSession: (id) => backgroundOwnSession(id, hostVersion),
         promptQueue: async (sessionID, id, text, delivery) => {
           const info = await host.client.server.info({ signal: AbortSignal.timeout(1500) });
-          if (info.pid !== process.pid || info.version !== attachment.version) throw Error("OpenCode service changed");
+          if (info.pid !== process.pid || (hostVersion && info.version !== hostVersion)) throw Error("OpenCode service changed");
           const result = await host.client.session.prompt({ sessionID, id, text, delivery, resume: true }, { signal: AbortSignal.timeout(1500) });
-          if (delivery === "steer") watchBlockedSession(sessionID, id, attachment.version);
+          if (delivery === "steer") watchBlockedSession(sessionID, id, hostVersion);
           return result;
         }, mentionOnlySessions: restored,
       };

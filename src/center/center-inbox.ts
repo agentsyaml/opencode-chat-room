@@ -9,6 +9,7 @@ import {
   type QueueItem,
 } from "./queue.ts";
 import { request, markQueued, type CenterOpts } from "./center-client.ts";
+import { claimReceiverOwner } from "../state/store.ts";
 import { explicitlyAddresses } from "./mentions.ts";
 import { receptionApplies, receptionImmediate } from "./reception.ts";
 import { withMessageIds } from "./message-ids.ts";
@@ -48,10 +49,19 @@ function scheduleInboxRetry(opts: CenterOpts, sessionID: string, transport: Queu
   });
 }
 
+const IMMEDIATE_HINT = "\nAnswer this now. If a step is blocking you, move it to the background, keep the task id it returns, reply, then continue.";
+// A scheduled reminder has to break into a running tool call. A relayed Channel
+// message already carries the reply reminder as its own line, and membership or
+// answer at all, so neither gets this hint.
+export function needsImmediateReply(item: { id?: string; senderId: string; text: string }): boolean {
+  return item.id?.startsWith("reminder:") ?? false;
+}
+
 function render(roomName: string, roomId: string, roomKind: "group" | "direct", name: string, items: QueueItem[]) {
   const { lines, capped } = formatNotificationLines(items);
   const context = roomKind === "direct" ? `Direct conversation with ${name} in room ${roomName} (chat_room_id=${roomId})` : `New messages in room ${roomName} (chat_room_id=${roomId})`;
-  return { prompt: `<notification>\n${context}:\n${lines.join("\n")}\n</notification>`, capped };
+  const immediate = items.some(needsImmediateReply);
+  return { prompt: `<notification>\n${context}:\n${lines.join("\n")}${immediate ? IMMEDIATE_HINT : ""}\n</notification>`, capped };
 }
 
 export async function checkCenterInbox(
@@ -181,12 +191,30 @@ export async function pushItemsToSession(
     try {
       const registry = await request(opts, `/rooms/${encodeURIComponent(roomId)}/registry`, "GET") as Record<string, Recipient>;
       recipient = registry[sessionID];
+      // A v2 member that joined before its host had an owner carries no owner,
+      // so every delivery and receipt written for it is skipped as a mismatch
+      // and its own receiver never sees it again. Let that receiver claim it.
+      if (recipient && transport.protocol === "v2" && recipient.protocol === "v2" && !recipient.receiverOwnerID
+        && transport.receiverOwnerID) {
+        // The registry lives on the center, so a local claim writes to the wrong
+        // database. Re-join instead of writing here: the join route stores the
+        // owner the receiver reports, and keeps an existing one when absent.
+        const healed = opts.center
+          ? await request(opts, `/rooms/${encodeURIComponent(roomId)}/join`, "POST", {
+            sessionID, participantId: recipient.name ?? sessionID, participantName: recipient.name ?? sessionID,
+            protocol: "v2", receiverOwnerID: transport.receiverOwnerID,
+            ...(recipient.host ? { host: recipient.host } : {}),
+            ...(recipient.directory ? { directory: recipient.directory } : {}),
+          }).then(() => true).catch(() => false)
+          : await claimReceiverOwner(roomId, sessionID, transport.receiverOwnerID);
+        if (healed) recipient.receiverOwnerID = transport.receiverOwnerID;
+      }
       // A room with one agent is bot-manned: mention-gating it leaves the only
       // agent asleep until someone @-mentions it.
       if (roomMentionOnly && Object.values(registry).filter((member) => member.protocol !== undefined).length === 1) roomMentionOnly = false;
       // The room's reception agent answers people, relays and system notices
       // without an @ mention; another agent's message is not addressed to it.
-      if (roomMentionOnly && receptionApplies(batch[0]?.receptionAgent, recipient?.name, batch,
+      if (roomMentionOnly && receptionApplies(batch[0]?.receptionAgents ?? batch[0]?.receptionAgent, recipient?.name, batch,
         (id) => registry[id]?.protocol !== undefined)) roomMentionOnly = false;
     } catch { continue; }
     if (!recipient || (recipient.protocol ?? "v1") !== (transport.protocol ?? "v1")) continue;
@@ -268,7 +296,7 @@ export async function pushItemsToSession(
     }
     // A reception agent answers a system notice (including a relayed IM) or a
     // message that names it at once; an ordinary message waits like the rest.
-    const reception = receptionApplies(batch[0]?.receptionAgent, current.name ?? recipient.name, deliverable,
+    const reception = receptionApplies(batch[0]?.receptionAgents ?? batch[0]?.receptionAgent, current.name ?? recipient.name, deliverable,
       (id) => currentRegistry[id]?.protocol !== undefined);
     const immediate = reception && receptionImmediate(deliverable, current.name ?? recipient.name, sessionID, roomKind);
     const deferred = immediate ? undefined : notificationPacing(currentAdmission, delta, current.name ?? recipient.name, sessionID);

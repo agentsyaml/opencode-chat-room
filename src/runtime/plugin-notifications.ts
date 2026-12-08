@@ -102,7 +102,8 @@ export function createNotifier(deps: {
     // it leaves the only agent asleep until someone @-mentions it.
     const soloAgentRoom = Object.values(registry[batch.roomId] ?? {})
       .filter((member) => member.protocol !== undefined).length === 1;
-    const receptionAgent = rooms.find((room) => room.id === batch.roomId)?.receptionAgent;
+    const room = rooms.find((candidate) => candidate.id === batch.roomId);
+    const receptionAgent = room?.receptionAgents ?? room?.receptionAgent;
     const reception = receptionApplies(receptionAgent, entry.name, batch.messages,
       (id) => registry[batch.roomId]?.[id]?.protocol !== undefined);
     const mentionOnly = !soloAgentRoom && !reception && (transport.mentionOnlySessions?.has(sessionID) ?? false);
