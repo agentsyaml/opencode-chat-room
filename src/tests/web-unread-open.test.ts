@@ -125,15 +125,21 @@ test.skipIf(!browserModule)("a failed read acknowledgement gives the numbers bac
       return { id: app.state.room.id, sessionID: app.LS.sessionID };
     }, "/assets/chat/state.js");
     await api(origin, `/rooms/${room.id}/join`, "POST", { sessionID: "__Test_UnreadFailPeer", participantId: "__Test_UnreadFailPeer", participantName: "__Test_UnreadFailPeer" });
+    await page.locator("#btnNewRoom").click();
+    await page.locator("#inRoomNameChat").fill("__Test_UnreadFailOther");
+    await page.locator("#btnCreateChatRoom").click();
+    await page.waitForFunction((id: string) => [...document.querySelectorAll("#roomListChat [data-room-id]")].some((el) => (el as HTMLElement).dataset.roomId === id), room.id);
     let newestPeerAt = 0;
     for (let index = 0; index < 3; index++) {
       const posted = await api(origin, `/rooms/${room.id}/messages`, "POST", { sessionID: "__Test_UnreadFailPeer", text: `__Test_unread_fail ${index}` }) as { messages?: Array<{ createdAt: number }> };
       newestPeerAt = Math.max(newestPeerAt, Number(posted.messages?.at(-1)?.createdAt ?? 0));
     }
-    await page.locator("#btnNewRoom").click();
-    await page.locator("#inRoomNameChat").fill("__Test_UnreadFailOther");
-    await page.locator("#btnCreateChatRoom").click();
-    await page.waitForFunction((id: string) => [...document.querySelectorAll("#roomListChat [data-room-id]")].some((el) => (el as HTMLElement).dataset.roomId === id), room.id);
+    // The row must show a number before the click, or a rollback has nothing to
+    // give back and the assertion below passes for the wrong reason.
+    await page.waitForFunction((id: string) => {
+      const row = [...document.querySelectorAll("#roomListChat [data-room-id]")].find((el) => (el as HTMLElement).dataset.roomId === id);
+      return Boolean(row?.querySelector(".r-badge:not(.r-badge-question):not(.r-badge-requests)")?.textContent?.trim());
+    }, room.id);
     // Every read acknowledgement fails: the optimistic clear must not stick.
     await page.route("**/read", (route: any) => route.abort());
     await page.locator(`#roomListChat .room-row[data-room-id="${room.id}"]`).click();
