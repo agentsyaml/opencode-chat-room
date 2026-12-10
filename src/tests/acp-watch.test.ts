@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { runAcp } from "../acp/client.ts";
+import { receiverStateDirectory } from "../state/receiver-state.ts";
 
 const directory = mkdtempSync(path.join(tmpdir(), "chat-room-acp-watch-"));
 const agentFile = path.join(directory, "agent.mjs");
@@ -15,6 +16,10 @@ const AGENT = [
   'const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");',
   'const log = (x) => { if (process.env.FAKE_ACP_LOG) appendFileSync(process.env.FAKE_ACP_LOG, JSON.stringify(x) + "\\n"); };',
   'const v2 = process.env.FAKE_ACP_V2 === "1";',
+  'const v1NoLoad = process.env.FAKE_ACP_V1_NO_LOAD === "1";',
+  'const resumeError = process.env.FAKE_ACP_RESUME_ERROR || "";',
+  'const resumeFails = Number(process.env.FAKE_ACP_RESUME_FAILS || (resumeError ? "999" : "0"));',
+  'let resumeCalls = 0;',
   'const hang = process.env.FAKE_ACP_HANG === "1";',
   'const delay = Number(process.env.FAKE_ACP_DELAY_MS || 0);',
   'const exitAfter = Number(process.env.FAKE_ACP_EXIT_AFTER_PROMPTS || 0);',
@@ -27,11 +32,13 @@ const AGENT = [
   '  let msg;',
   '  try { msg = JSON.parse(line); } catch { return; }',
   '  if (msg.method === "initialize") {',
-  '    send({ jsonrpc: "2.0", id: msg.id, result: v2 ? { protocolVersion: 2, capabilities: { session: { mcp: { stdio: {} } } }, info: { name: "watch-fake", version: "2" }, authMethods: [] } : { protocolVersion: 1, agentInfo: { name: "watch-fake", version: "1" }, agentCapabilities: {}, authMethods: [] } });',
+  '    send({ jsonrpc: "2.0", id: msg.id, result: v2 ? { protocolVersion: 2, capabilities: { session: { mcp: { stdio: {} } } }, info: { name: "watch-fake", version: "2" }, authMethods: [] } : { protocolVersion: 1, agentInfo: { name: "watch-fake", version: "1" }, agentCapabilities: v1NoLoad ? {} : { loadSession: true }, authMethods: [] } });',
   '    return;',
   '  }',
-  '  if (msg.method === "session/load") {',
-  '    log({ type: "load", params: msg.params });',
+  '  if (msg.method === "session/load" || msg.method === "session/resume") {',
+  '    log({ type: msg.method === "session/resume" ? "resume" : "load", params: msg.params });',
+  '    resumeCalls += 1;',
+  '    if (resumeError && resumeCalls <= resumeFails) { send({ jsonrpc: "2.0", id: msg.id, error: { code: Number(resumeError), message: "resume refused" } }); return; }',
   '    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: msg.params.sessionId } });',
   '    return;',
   '  }',
@@ -175,6 +182,8 @@ const keys = [
   "CHAT_ROOM_ACP_TURN_TIMEOUT_MS", "FAKE_ACP_LOG", "FAKE_ACP_HANG",
   "FAKE_ACP_DELAY_MS", "FAKE_ACP_EXIT_AFTER_PROMPTS", "FAKE_ACP_EXIT_AFTER_MS",
   "FAKE_ACP_SESSION_ID", "FAKE_ACP_STOP_SEQUENCE", "FAKE_ACP_V2",
+  "FAKE_ACP_V1_NO_LOAD", "FAKE_ACP_RESUME_ERROR", "FAKE_ACP_RESUME_FAILS",
+  "CHAT_ROOM_ACP_RESUME_RETRY_MS",
 ] as const;
 const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 
@@ -622,6 +631,193 @@ test("a later message is delivered to the same ACP session after idle", async ()
     expect(inboxCalls.length).toBeGreaterThan(0);
     expect(inboxCalls.every((call) => call.path.includes("excludeSelf=1") && call.path.includes("roomId=room-1")))
       .toBe(true);
+  } finally {
+    center.stop();
+  }
+});
+
+test("a v2 agent resumes with session/resume and never calls session/load", async () => {
+  const center = startCenter();
+  const firstLog = path.join(directory, "v2-resume-first.jsonl");
+  const secondLog = path.join(directory, "v2-resume-second.jsonl");
+  try {
+    center.state.messages.push(item("m1", 1000, "hello"));
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: firstLog,
+      FAKE_ACP_V2: "1",
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "1",
+      FAKE_ACP_SESSION_ID: "acp-v2-resume",
+    });
+    await runWatch("ses-watch-v2-resume", "room-1");
+    expect(readLog(firstLog).find((event) => event.type === "session")?.id).toBe("acp-v2-resume");
+
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: secondLog,
+      FAKE_ACP_V2: "1",
+      FAKE_ACP_EXIT_AFTER_MS: "600",
+    });
+    await runWatch("ses-watch-v2-resume", "room-1");
+    const events = readLog(secondLog);
+    const resume = events.find((event) => event.type === "resume");
+    expect((resume?.params as { sessionId?: string } | undefined)?.sessionId).toBe("acp-v2-resume");
+    expect(events.filter((event) => event.type === "load")).toHaveLength(0);
+    expect(events.filter((event) => event.type === "session")).toHaveLength(0);
+  } finally {
+    center.stop();
+  }
+});
+
+test("a v1 agent that does not advertise loadSession starts a new session", async () => {
+  const center = startCenter();
+  const firstLog = path.join(directory, "v1-noload-first.jsonl");
+  const secondLog = path.join(directory, "v1-noload-second.jsonl");
+  try {
+    center.state.messages.push(item("m1", 1000, "hello"));
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: firstLog,
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "1",
+      FAKE_ACP_SESSION_ID: "acp-v1-first",
+    });
+    await runWatch("ses-watch-v1-noload", "room-1");
+
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: secondLog,
+      FAKE_ACP_V1_NO_LOAD: "1",
+      FAKE_ACP_EXIT_AFTER_MS: "600",
+      FAKE_ACP_SESSION_ID: "acp-v1-second",
+    });
+    await runWatch("ses-watch-v1-noload", "room-1");
+    const events = readLog(secondLog);
+    expect(events.filter((event) => event.type === "load")).toHaveLength(0);
+    expect(events.find((event) => event.type === "session")?.id).toBe("acp-v1-second");
+  } finally {
+    center.stop();
+  }
+});
+
+test("a permanent resume refusal retires the saved session", async () => {
+  const center = startCenter();
+  const firstLog = path.join(directory, "resume-perm-first.jsonl");
+  const secondLog = path.join(directory, "resume-perm-second.jsonl");
+  const thirdLog = path.join(directory, "resume-perm-third.jsonl");
+  try {
+    center.state.messages.push(item("m1", 1000, "hello"));
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: firstLog,
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "1",
+      FAKE_ACP_SESSION_ID: "acp-gone",
+    });
+    await runWatch("ses-watch-resume-gone", "room-1");
+
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: secondLog,
+      FAKE_ACP_RESUME_ERROR: "-32002",
+      FAKE_ACP_EXIT_AFTER_MS: "600",
+      FAKE_ACP_SESSION_ID: "acp-fresh",
+    });
+    await runWatch("ses-watch-resume-gone", "room-1");
+    const second = readLog(secondLog);
+    const refused = second.find((event) => event.type === "load");
+    expect((refused?.params as { sessionId?: string } | undefined)?.sessionId).toBe("acp-gone");
+    expect(second.find((event) => event.type === "session")?.id).toBe("acp-fresh");
+
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: thirdLog,
+      FAKE_ACP_EXIT_AFTER_MS: "600",
+    });
+    await runWatch("ses-watch-resume-gone", "room-1");
+    // The retired id is gone: the next start resumes the session created in its place.
+    const third = readLog(thirdLog);
+    const resumed = third.find((event) => event.type === "load");
+    expect((resumed?.params as { sessionId?: string } | undefined)?.sessionId).toBe("acp-fresh");
+  } finally {
+    center.stop();
+  }
+});
+
+test("a transient resume failure is retried and keeps the same session", async () => {
+  const center = startCenter();
+  const firstLog = path.join(directory, "resume-retry-first.jsonl");
+  const secondLog = path.join(directory, "resume-retry-second.jsonl");
+  try {
+    center.state.messages.push(item("m1", 1000, "hello"));
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: firstLog,
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "1",
+      FAKE_ACP_SESSION_ID: "acp-retry",
+    });
+    await runWatch("ses-watch-resume-retry", "room-1");
+
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: secondLog,
+      FAKE_ACP_RESUME_ERROR: "-32603",
+      FAKE_ACP_RESUME_FAILS: "2",
+      CHAT_ROOM_ACP_RESUME_RETRY_MS: "0,0,0",
+      FAKE_ACP_EXIT_AFTER_MS: "600",
+    });
+    await runWatch("ses-watch-resume-retry", "room-1");
+    const events = readLog(secondLog);
+    const loads = events.filter((event) => event.type === "load");
+    expect(loads).toHaveLength(3);
+    expect(loads.every((event) => (event.params as { sessionId?: string }).sessionId === "acp-retry")).toBe(true);
+    expect(events.filter((event) => event.type === "session")).toHaveLength(0);
+  } finally {
+    center.stop();
+  }
+});
+
+test("a resume that keeps failing starts a new session and keeps the old id aside", async () => {
+  const center = startCenter();
+  const firstLog = path.join(directory, "resume-lost-first.jsonl");
+  const secondLog = path.join(directory, "resume-lost-second.jsonl");
+  const staleFile = path.join(receiverStateDirectory(), "acp-sessions-stale.json");
+  try {
+    center.state.messages.push(item("m1", 1000, "hello"));
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: firstLog,
+      FAKE_ACP_EXIT_AFTER_PROMPTS: "1",
+      FAKE_ACP_SESSION_ID: "acp-lost",
+    });
+    await runWatch("ses-watch-resume-lost", "room-1");
+
+    setEnv({
+      CHAT_ROOM_SERVER_URL: center.url,
+      CHAT_ROOM_SERVER_TOKEN: "watch-token",
+      FAKE_ACP_LOG: secondLog,
+      FAKE_ACP_RESUME_ERROR: "-32603",
+      FAKE_ACP_RESUME_FAILS: "99",
+      CHAT_ROOM_ACP_RESUME_RETRY_MS: "0,0,0",
+      FAKE_ACP_EXIT_AFTER_MS: "600",
+      FAKE_ACP_SESSION_ID: "acp-replacement",
+    });
+    await runWatch("ses-watch-resume-lost", "room-1");
+    const events = readLog(secondLog);
+    // One attempt plus three retries, then a fresh session.
+    expect(events.filter((event) => event.type === "load")).toHaveLength(4);
+    expect(events.find((event) => event.type === "session")?.id).toBe("acp-replacement");
+    const stale = JSON.parse(readFileSync(staleFile, "utf8")) as Record<string, { sessionId?: string }>;
+    const kept = Object.values(stale).find((entry) => entry.sessionId === "acp-lost");
+    expect(kept).toBeDefined();
   } finally {
     center.stop();
   }
