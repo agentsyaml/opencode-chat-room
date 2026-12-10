@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Database, isBusyError, type StateDatabase } from "./sqlite.ts";
+import { busyDelay, Database, isBusyError, MAX_BUSY_ATTEMPTS, type StateDatabase } from "./sqlite.ts";
 import { PgDatabase } from "./pg-database.ts";
 import { initializeSchema } from "./sqlite-schema.ts";
 import { migrate } from "./sqlite-legacy.ts";
@@ -126,8 +126,8 @@ async function initialize(file: string): Promise<StateDatabase> {
         db.exec("PRAGMA busy_timeout=50;");
         return db;
       } catch (error) {
-        if (!isBusyError(error) || attempt >= 7) throw error;
-        await pause(Math.min(20 * 2 ** attempt, 250));
+        if (!isBusyError(error) || attempt >= MAX_BUSY_ATTEMPTS) throw error;
+        await pause(busyDelay(attempt));
       }
     }
   } catch (error) { db.close(); throw error; }

@@ -1,5 +1,11 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 
+// One retry policy for every writer that meets a busy SQLite: 8 attempts,
+// 20 ms doubling to a 250 ms ceiling. Callers that cannot await (receiver
+// state) use the same numbers with a synchronous wait.
+export const MAX_BUSY_ATTEMPTS = 7;
+export const busyDelay = (attempt: number): number => Math.min(20 * 2 ** attempt, 250);
+
 // The subset of bun:sqlite that this codebase uses, backed by node:sqlite so the
 // same synchronous driver runs on Node, Bun and Deno.
 export type SQLQueryBindings = null | number | bigint | string | boolean | Uint8Array | undefined;

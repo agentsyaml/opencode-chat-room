@@ -14,7 +14,9 @@ test("concurrent startup drops deferred background retry rows and initializes at
   db.close();
   const moduleURL = new URL("../state/receiver-state.ts", import.meta.url).href;
    const source = `const state=await import(${JSON.stringify(moduleURL)});state.claimBackgroundAttempt("session","init-room","init-service",1);state.closeReceiverState();console.log("initialized")`;
-  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, XDG_STATE_HOME: stateHome };
+  // Receiver state now lives beside the room database, so the child needs the
+  // same state directory the fixture wrote. XDG_STATE_HOME alone points nowhere.
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, XDG_STATE_HOME: stateHome, CHAT_ROOM_STATE_DIR: directory };
   try {
     const children = Array.from({ length: 8 }, () => Bun.spawn([process.execPath, "-e", source], {
       env, stdout: "pipe", stderr: "pipe",

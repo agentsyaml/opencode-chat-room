@@ -1,4 +1,5 @@
 import { authHeader } from "../state/store.ts";
+import { isRecord } from "./is-record.ts";
 import { admissionMatches, type QueueBody } from "./queue.ts";
 import { assertDeliveryLease } from "./session-delivery.ts";
 
@@ -33,10 +34,6 @@ export function backgroundServiceKey(transport: QueueTransport, serviceURL = tra
 export function createQueueTransport(input: { directory?: string; serverUrl?: URL | string } = {}): QueueTransport {
   const serverUrl = String(input.serverUrl ?? "").trim();
   return { serverUrl: serverUrl || undefined, protocol: "v1", directory: input.directory };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 function statusOf(value: unknown): number | undefined {

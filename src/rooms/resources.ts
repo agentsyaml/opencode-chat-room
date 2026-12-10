@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { databasePath, readState } from "../state/store.ts";
 import { getResource, listResources, putResource, removeResource, type StoredResource } from "../state/sqlite-state.ts";
-import { resourceStorage, resourceStorageKey, StorageConflictError, type ResourceStorage } from "./storage.ts";
+import { defaultLocalRoot, resourceStorage, resourceStorageKey, StorageConflictError, type ResourceStorage } from "./storage.ts";
 
 export type Resource = StoredResource;
 export class ResourceError extends Error {
@@ -11,8 +11,7 @@ export class ResourceError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const storageDir = () => path.join(path.dirname(databasePath()), "resources");
-const roomDirectory = (roomID: string) => path.join(storageDir(), roomID);
+const roomDirectory = (roomID: string) => path.join(defaultLocalRoot(), roomID);
 
 export function maxResourceBytes(): number {
   const mb = Number(process.env.CHAT_ROOM_MAX_FILE_SIZE_MB ?? "500");

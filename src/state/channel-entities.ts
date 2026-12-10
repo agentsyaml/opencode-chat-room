@@ -17,7 +17,7 @@ export function channelIdentity(platform: string, account: string): ChannelIdent
   return {
     channelId: `chan_${platform}_${account}`,
     accountId: `chanacct_${platform}_${account}`,
-    name: `${platform} ${account}`,
+    name: `${platform}/${account}`,
   };
 }
 
@@ -56,9 +56,16 @@ export function ensureChannelAccountMember(
     `INSERT OR IGNORE INTO channel_accounts (id, channel_id, platform, account, display_name, created_at)
      VALUES (?, ?, ?, ?, ?, ?)`,
   ).run(identity.accountId, identity.channelId, input.platform, input.account, identity.name, now);
+  // Rows written before the handle format changed keep their display name; the
+  // edit-room list reads this column, so it heals with the participant above.
+  db.query("UPDATE channel_accounts SET display_name=? WHERE id=? AND display_name<>?")
+    .run(identity.name, identity.accountId, identity.name);
   db.query(
     "INSERT OR IGNORE INTO channel_account_rooms (channel_account_id, room_id, joined_at) VALUES (?, ?, ?)",
   ).run(identity.accountId, input.roomId, now);
-  svc.joinRoom(input.roomId, { id: identity.accountId, name: identity.name });
+  const member = svc.joinRoom(input.roomId, { id: identity.accountId, name: identity.name });
+  // Rooms joined before the handle changed still carry the old display name;
+  // the next event heals them instead of showing two formats side by side.
+  if (member.name !== identity.name) member.name = identity.name;
   return identity;
 }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { deletePendingAdmission, readPendingAdmission, savePendingAdmission } from "../state/receiver-state.ts";
+import { isRecord } from "./is-record.ts";
 import { assertDeliveryLease } from "./session-delivery.ts";
 
 export type QueueItem = {
@@ -207,6 +208,3 @@ export function admissionMatches(
     : false;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}

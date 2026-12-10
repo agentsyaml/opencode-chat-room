@@ -89,7 +89,8 @@ describe.serial("resident V2 watcher", () => {
     expect((await Promise.all([startWatcher(), startWatcher()])).sort()).toEqual(["watcher already running", "watcher started"]);
     expect(await watchStatus()).toBe("running");
     expect(await startWatcher()).toBe("watcher already running");
-    const directory = path.join(process.env.XDG_STATE_HOME!, "opencode", "chat-room");
+    // Receiver state lives beside the database, not under the XDG state home.
+    const directory = path.dirname(watcherStatePath());
     const stateFile = (await fs.readdir(directory)).find((name) => /^watch-.*\.json$/.test(name))!;
     const file = path.join(directory, stateFile);
     const record = JSON.parse(await fs.readFile(file, "utf8")) as { port: number; token: string; pid: number; instanceID: string; nonce: string };
@@ -155,7 +156,8 @@ describe.serial("resident V2 watcher", () => {
     let second: Promise<string> | undefined;
     try {
       await atTemp;
-      const directory = path.join(process.env.XDG_STATE_HOME!, "opencode", "chat-room");
+      // Receiver state lives beside the database, not under the XDG state home.
+    const directory = path.dirname(watcherStatePath());
       expect((await fs.readdir(directory)).filter((name) => name.startsWith("watch-") && name.endsWith(".json"))).toHaveLength(0);
       second = startWatcher().then((result) => { secondResult = result; return result; });
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -178,7 +180,8 @@ describe.serial("resident V2 watcher", () => {
     const readyBy = Date.now() + 10_000;
     while (Date.now() < readyBy && await watchStatus() !== "running") await new Promise((resolve) => setTimeout(resolve, 50));
     expect(await watchStatus()).toBe("running");
-    const directory = path.join(process.env.XDG_STATE_HOME!, "opencode", "chat-room");
+    // Receiver state lives beside the database, not under the XDG state home.
+    const directory = path.dirname(watcherStatePath());
     const file = path.join(directory, (await fs.readdir(directory)).find((name) => /^watch-.*\.json$/.test(name))!);
     const previous = JSON.parse(await fs.readFile(file, "utf8")) as { pid: number; instanceID: string };
     expect(previous.pid).toBe(child.pid);
@@ -236,7 +239,8 @@ describe.serial("resident V2 watcher", () => {
   });
 
   test("a generic HTTP 200 is not a watcher and cannot receive stop", async () => {
-    const directory = path.join(process.env.XDG_STATE_HOME!, "opencode", "chat-room");
+    // Receiver state lives beside the database, not under the XDG state home.
+    const directory = path.dirname(watcherStatePath());
     const file = watcherStatePath();
     const record: { phase: "running"; token: string; nonce: string; instanceID: string; pid: number; port: number } = {
       phase: "running", token: "private-control-token", nonce: "nonce-good", instanceID: "instance-good", pid: process.pid, port: 0,

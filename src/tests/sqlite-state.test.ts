@@ -23,6 +23,29 @@ function directory(name: string) {
 }
 
 describe("SQLite local state", () => {
+  test("a corrupt JSON column does not break listing the room", async () => {
+    const dir = directory("corrupt-column");
+    process.env.CHAT_ROOM_STATE_DIR = dir;
+    const { DatabaseSync } = await import("node:sqlite");
+    const roomID = await store.writeState((service) => {
+      const room = service.createRoom("corrupt json", "owner");
+      service.joinRoom(room.id, { id: "owner", name: "Owner" });
+      return room.id;
+    });
+    // Every room listing reads these columns; one bad row used to fail them all.
+    const db = new DatabaseSync(store.databasePath());
+    try {
+      db.prepare("UPDATE rooms SET admin_names = ?, reception_agents = ? WHERE id = ?").run("{bad", "[1,2", roomID);
+    } finally {
+      db.close();
+    }
+    const room = await store.readState((service) => service.getRoom(roomID));
+    expect(room?.name).toBe("corrupt json");
+    // Unreadable reads as absent, which every caller already handles.
+    expect(room?.adminIds ?? []).toEqual([]);
+    expect(room?.receptionAgents ?? []).toEqual([]);
+  });
+
   test("retention trims oldest messages beyond the per-room bound", async () => {
     const dir = directory("retention");
     process.env.CHAT_ROOM_STATE_DIR = dir;

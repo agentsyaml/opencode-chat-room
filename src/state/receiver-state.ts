@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { Database, isBusyError } from "./sqlite.ts";
+import { busyDelay, Database, isBusyError, MAX_BUSY_ATTEMPTS } from "./sqlite.ts";
+import { databasePath } from "./store.ts";
 
 const databases = new Map<string, Database>();
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -15,8 +15,8 @@ function initialize(db: Database): void {
       return;
     } catch (error) {
       try { db.exec("ROLLBACK"); } catch { /* No transaction remained open. */ }
-      if (!isBusyError(error) || attempt >= 7) throw error;
-      pause(Math.min(20 * 2 ** attempt, 250));
+      if (!isBusyError(error) || attempt >= MAX_BUSY_ATTEMPTS) throw error;
+      pause(busyDelay(attempt));
     }
   }
 }
@@ -56,18 +56,22 @@ function saveBackgroundWatermark(db: Database, sessionID: string, roomID: string
 }
 
 export function receiverStateDirectory(): string {
-  const configured = process.env.XDG_STATE_HOME;
-  const base = configured && path.isAbsolute(configured) ? configured : path.join(os.homedir(), ".local", "state");
-  return path.join(base, "opencode", "chat-room");
+  // Receiver state lives beside the room database: one placement rule, so a
+  // container with HOME=/ can never send it to an unwritable root.
+  return path.dirname(databasePath());
 }
 function database(): Database {
   const file = path.join(receiverStateDirectory(), "receiver.sqlite");
   let db = databases.get(file);
   if (db) return db;
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  chmodSync(path.dirname(file), 0o700);
+  const directory = path.dirname(file);
+  const hint = "Make that directory writable by the process user; in Docker use a named volume or chown it to uid 10001.";
+  try { mkdirSync(directory, { recursive: true, mode: 0o700 }); }
+  catch (error) { throw new Error(`cannot create the receiver state directory ${directory}: ${(error as Error).message}. ${hint}`); }
+  // A bind mount may belong to another user; tightening its mode is best effort.
+  try { chmodSync(directory, 0o700); } catch { /* keep the mounted permissions */ }
   db = new Database(file, { create: true });
-  chmodSync(file, 0o600);
+  try { chmodSync(file, 0o600); } catch { /* best effort, same reason */ }
   try { db.exec("PRAGMA busy_timeout=100"); initialize(db); }
   catch (error) { db.close(); throw error; }
   databases.set(file, db);
@@ -78,8 +82,8 @@ function immediate<T>(fn: (db: Database) => T): T {
   for (let attempt = 0; ; attempt++) {
     try { return db.transaction(() => fn(db)).immediate(); }
     catch (error) {
-      if (!isBusyError(error) || attempt >= 7) throw error;
-      pause(Math.min(20 * 2 ** attempt, 250));
+      if (!isBusyError(error) || attempt >= MAX_BUSY_ATTEMPTS) throw error;
+      pause(busyDelay(attempt));
     }
   }
 }

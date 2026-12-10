@@ -63,7 +63,7 @@ test("pending admission identity and admitted state survive a separate process",
   test("pending admission reads do not contend with an unrelated SQLite writer", async () => {
     const item = { senderId: "alice", senderSessionID: "sender", text: "hello", createdAt: 200 };
     const expected = queue.getOrCreatePendingAdmission("read-session", "read-room", [item], "prompt", 200, false);
-    const file = path.join(stateHome, "opencode", "chat-room", "receiver.sqlite");
+    const file = path.join(stateHome, "rooms", "receiver.sqlite");
     const script = `const {Database}=await import("bun:sqlite");const db=new Database(${JSON.stringify(file)});db.exec("PRAGMA busy_timeout=50;BEGIN IMMEDIATE;UPDATE delivery_leases SET expires_at=expires_at WHERE session_id='read-lock'");console.log("LOCKED");await new Promise(r=>setTimeout(r,1200));db.exec("ROLLBACK");db.close();`;
     const child = Bun.spawn([process.execPath, "-e", script], { env: { ...process.env }, stdout: "pipe", stderr: "pipe" });
     const reader = child.stdout.getReader(), decoder = new TextDecoder();
@@ -109,8 +109,7 @@ test("pending admission identity and admitted state survive a separate process",
   });
 
   test("a real SQLite lock during heartbeat loses the lease without an unhandled error", async () => {
-    const directory = path.join(stateHome, "opencode", "chat-room");
-    const file = path.join(directory, "receiver.sqlite");
+    const file = path.join(stateHome, "rooms", "receiver.sqlite");
     const script = `const {Database}=await import("bun:sqlite"); const db=new Database(${JSON.stringify(file)}); db.exec("PRAGMA busy_timeout=50; BEGIN IMMEDIATE; UPDATE delivery_leases SET expires_at=expires_at WHERE session_id='lease-contention'"); console.log("LOCKED"); await new Promise(r=>setTimeout(r,12000)); db.exec("ROLLBACK"); db.close();`;
     let unhandled: unknown;
     const onUnhandled = (reason: unknown) => { unhandled = reason; };

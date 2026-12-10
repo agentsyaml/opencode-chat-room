@@ -39,7 +39,7 @@ test("an inbound account becomes one stable room member and is reused", async ()
     }));
   expect(counts).toEqual({
     members: 2,
-    memberName: "feishu feishu-main",
+    memberName: "feishu/feishu-main",
     channels: 1,
     accounts: 1,
     links: 1,
@@ -52,7 +52,7 @@ test("channel account members are readable for member-type labelling", async () 
   const channels = await store.readChannelMembers(roomId);
   expect(channels).toEqual([{
     id: "chanacct_feishu_feishu-main",
-    name: "feishu feishu-main",
+    name: "feishu/feishu-main",
     platform: "feishu",
     account: "feishu-main",
   }]);
@@ -74,7 +74,28 @@ test("the channel account also gets a registry entry for member lists", async ()
   });
   const registry = await store.loadRegistry();
   const entry = registry[roomId]?.[identity.accountId];
-  expect(entry?.name).toBe("feishu feishu-main");
+  expect(entry?.name).toBe("feishu/feishu-main");
   expect(entry?.host).toBe("channeld");
-  expect((await store.readChannelMembers(roomId)).map((channel) => channel.name)).toEqual(["feishu feishu-main"]);
+  expect((await store.readChannelMembers(roomId)).map((channel) => channel.name)).toEqual(["feishu/feishu-main"]);
+});
+
+test("a room bound before the handle changed shows the new name after the next event", async () => {
+  const roomId = await store.writeState((service) => service.createRoom("Legacy channel room", "Owner").id);
+  const id = "chanacct_feishu_feishu-main";
+  await writeSqliteStateWithDatabase(store.databasePath(), (service, _registry, db) => {
+    // The shape an earlier release wrote: name and channel row both use a space.
+    const room = service.getRoom(roomId);
+    room.participants.set(id, { id, name: "feishu feishu-main", joinedAt: Date.now() });
+    db.query("INSERT OR IGNORE INTO channels (id, name, created_at) VALUES ('chan_feishu_feishu-main', 'feishu', 1)").run();
+    db.query(
+      `INSERT OR IGNORE INTO channel_accounts (id, channel_id, platform, account, display_name, created_at)
+       VALUES (?, 'chan_feishu_feishu-main', 'feishu', 'feishu-main', 'feishu feishu-main', 1)`,
+    ).run(id);
+    db.query("UPDATE channel_accounts SET display_name='feishu feishu-main' WHERE id=?").run(id);
+    ensureChannelAccountMember(db, service, { platform: "feishu", account: "feishu-main", roomId });
+  });
+  const room = await store.readState((service) => service.getRoom(roomId));
+  expect(room.participants.get(id)?.name).toBe("feishu/feishu-main");
+  const channels = await store.readChannelMembers(roomId);
+  expect(channels.map((channel) => channel.name)).toContain("feishu/feishu-main");
 });

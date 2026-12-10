@@ -1,3 +1,4 @@
+import { parseStringList } from "./json-parse.ts";
 import { presenceOwnerMatches, receiptOwnerMatches } from "./member-state.ts";
 import { isRoomAdmin, type RoleEntry } from "./roles.ts";
 import type { DeliveryIdentity, MessageDelivery, MessageReceipt, PresenceReport, ReceiptEvidence, ReceiptIdentity, ReceiptWriteResult, RegistryEntry } from "./store.ts";
@@ -61,8 +62,8 @@ export async function pendingJoinRequestRoomIDs(file: string, sessionID: string)
   return rows.filter((row) => isRoomAdmin({
     ownerId: row.owner_id,
     ownerMembershipID: row.owner_membership_id ?? undefined,
-    adminIds: row.admin_names ? JSON.parse(row.admin_names) as string[] : undefined,
-    adminMembershipIDs: row.admin_membership_ids ? JSON.parse(row.admin_membership_ids) as string[] : undefined,
+    adminIds: row.admin_names ? parseStringList(row.admin_names) : undefined,
+    adminMembershipIDs: row.admin_membership_ids ? parseStringList(row.admin_membership_ids) : undefined,
   }, row)).map((row) => row.id);
 }
 
