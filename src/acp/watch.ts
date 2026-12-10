@@ -7,15 +7,23 @@ import os from "node:os";
 import path from "node:path";
 
 import { request, type CenterOpts } from "../center/center-client.ts";
-import { withMessageIds } from "../center/message-ids.ts";
 import {
   claimBackgroundAttempt,
   hasAcpWatchCompletion,
   receiverStateDirectory,
   saveAcpWatchCompletion,
 } from "../state/receiver-state.ts";
-import { formatNotificationLines } from "../state/store.ts";
 import { mcpServer, negotiate, resolveAcpCenter, safeAgentText } from "./client.ts";
+import {
+  acknowledgeCompletion,
+  joinRoom,
+  parseInbox,
+  readRoomInbox,
+  renderNotification,
+} from "./watch-center.ts";
+import { parseWatchArgs, type WatchOptions } from "./watch-args.ts";
+import { record } from "./json.ts";
+import { sleep } from "./watch-util.ts";
 import { AcpConnection, AcpTimeoutError } from "./protocol.ts";
 
 // A cold agent may spend ~30s fetching its model config before session/new
@@ -24,58 +32,23 @@ const SETUP_TIMEOUT_MS = 60_000;
 const DEFAULT_TURN_TIMEOUT_MS = 600_000;
 const MIN_TIMEOUT_MS = 500;
 const MAX_TIMEOUT_MS = 3_600_000;
-const POLL_TIMEOUT_MS = 5_000;
 const RETRY_MS = 1_000;
 const MAX_IDLE_ERRORS = 30;
+// A resume can fail for a reason that clears in seconds (a cold agent still
+// starting, a network blip). Retrying is what protects the agent's context, so
+// one attempt plus three retries; the saved id survives even when they run out.
+function resumeRetryDelays(): number[] {
+  const raw = process.env.CHAT_ROOM_ACP_RESUME_RETRY_MS ?? "1000,2000,4000";
+  const delays = raw.split(",").map((value) => Number(value.trim())).filter((value) => Number.isFinite(value) && value >= 0);
+  return delays.length ? delays : [1_000, 2_000, 4_000];
+}
 const STOP_REASONS = new Set([
   "end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error",
 ]);
 const TERMINAL_STOP_REASONS = new Set(["end_turn", "max_tokens", "max_turn_requests", "refusal"]);
-const ACK_RETRY_DELAYS_MS = [0, 100, 250, 500, 1_000];
 // Repeat deliveries happen after a crash; the agent decides from its history.
 const REPEAT_NOTICE =
   "(This message may have reached you before the watcher restarted. If you already handled it, reply briefly that it is handled and do not repeat the work.)";
-
-type InboxItem = {
-  id: string;
-  roomId: string;
-  roomName: string;
-  roomKind?: "group" | "direct";
-  senderId: string;
-  text: string;
-  createdAt: number;
-  answerQuestionExcerpt?: string;
-};
-
-type InboxResult = {
-  member?: boolean;
-  membershipID?: string;
-  items?: InboxItem[];
-  queuedTs?: Record<string, number>;
-  hasMore?: boolean;
-};
-
-type WatchOptions = {
-  sessionId: string;
-  roomId: string;
-  prompt?: string;
-  cwd: string;
-  command: string;
-  args: string[];
-  // Steer: send a new message while a turn is still running instead of
-  // waiting for it, so a long task cannot hold reception.
-  steer: boolean;
-  // Display name to join the room with when the session is not a member yet.
-  joinName?: string;
-};
-
-function isDirectory(directory: string): boolean {
-  try {
-    return statSync(directory).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 function isFile(file: string): boolean {
   try {
@@ -94,69 +67,12 @@ function turnTimeout(): number {
   return DEFAULT_TURN_TIMEOUT_MS;
 }
 
-function parseWatchArgs(args: readonly string[]): WatchOptions | string {
-  if (args.some((arg) => typeof arg !== "string")) return "arguments must be strings";
-  let sessionId = "";
-  let roomId = "";
-  let prompt: string | undefined;
-  let cwd = process.cwd();
-  let steer = false;
-  let joinName: string | undefined;
-  let command: string[] | undefined;
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!;
-    if (arg === "--") {
-      command = args.slice(index + 1);
-      break;
-    }
-    if (arg === "--steer") {
-      steer = true;
-      continue;
-    }
-    if (arg === "--join") {
-      const value = args[index + 1];
-      index += 1;
-      if (value === undefined || value.trim() === "") return "missing value for --join";
-      if (value.length > 64) return "--join must be at most 64 characters";
-      joinName = value.trim();
-      continue;
-    }
-    if (arg === "--session-id" || arg === "--room-id" || arg === "--prompt" || arg === "--cwd") {
-      const value = args[index + 1];
-      index += 1;
-      if (value === undefined || value === "") return `missing value for ${arg}`;
-      if (arg === "--session-id") sessionId = value;
-      else if (arg === "--room-id") roomId = value;
-      else if (arg === "--prompt") prompt = value;
-      else cwd = path.resolve(value);
-      continue;
-    }
-    return `unknown option: ${arg}`;
-  }
-  if (!command || command.length === 0) return "usage: acp watch ... -- <command> [args...]";
-  if (!/^\S{1,200}$/.test(sessionId)) return "--session-id must be 1-200 characters without spaces";
-  if (!/^\S{1,200}$/.test(roomId)) return "--room-id must be 1-200 characters without spaces";
-  if (prompt !== undefined && prompt.length > 1_000_000) return "--prompt must be at most 1000000 characters";
-  if (!isDirectory(cwd)) return "--cwd must be an existing directory";
-  return { sessionId, roomId, prompt, cwd, command: command[0]!, args: command.slice(1), steer, joinName };
-}
-
 function writeOut(text: string): void {
   if (text) process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
 }
 
 function diagnostic(text: string): void {
   process.stderr.write(`acp watch: ${text}\n`);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
 }
 
 // The agent's own session is what carries context. Persist its id per room and
@@ -186,6 +102,34 @@ function writeSavedSession(key: string, value: SavedSession): void {
   const temp = `${file}.${process.pid}.tmp`;
   writeFileSync(temp, JSON.stringify(parsed), { mode: 0o600 });
   renameSync(temp, file);
+}
+
+// Only a refusal that cannot change by retrying retires the saved session:
+// the agent no longer has it (-32002), or it does not implement the method /
+// rejects the parameters (-32601 / -32602). A timeout or a dead child may work
+// on the next restart, so the saved id stays.
+const PERMANENT_RESUME_CODES = new Set(["-32002", "-32601", "-32602"]);
+export function isPermanentResumeFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  const code = /JSON-RPC error (-?\d+)/.exec(message)?.[1];
+  return code !== undefined && PERMANENT_RESUME_CODES.has(code);
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// A session this run gave up on is still the agent's context; keep its id in a
+// side file so a person can resume it by hand instead of it being overwritten.
+function keepStaleSession(key: string, value: SavedSession): void {
+  try {
+    const file = path.join(receiverStateDirectory(), "acp-sessions-stale.json");
+    let parsed: Record<string, SavedSession & { at?: number }> = {};
+    try { parsed = JSON.parse(readFileSync(file, "utf8")) as typeof parsed; } catch { parsed = {}; }
+    parsed[key] = { ...value, at: Date.now() };
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, JSON.stringify(parsed), { mode: 0o600 });
+  } catch { /* keeping a stale id is best effort; the run must continue */ }
 }
 
 function forgetSavedSession(key: string): void {
@@ -235,27 +179,54 @@ export async function runAcpWatch(args: readonly string[], cliEntry: string): Pr
   process.on("SIGTERM", onSignal);
   try {
     connection.armTimeout(SETUP_TIMEOUT_MS);
-    const { version } = await negotiate(connection);
+    const { version, initialize } = await negotiate(connection);
     const server = mcpServer(options.sessionId, cliEntry, center.env);
     const mcpServers = [version === 2 ? { type: "stdio", ...server } : server];
     const key = `${center.center}|${options.sessionId}|${options.roomId}`;
     const saved = readSavedSession(key);
     let acpSessionId: string | undefined;
-    if (saved && saved.cwd === options.cwd) {
+    // v2 removed session/load: it always resumes through session/resume. A v1
+    // agent may omit loadSession, and asking anyway only earns an error.
+    const canResume = version === 2 || record(record(initialize)?.agentCapabilities)?.loadSession === true;
+    if (saved && saved.cwd === options.cwd && !canResume) {
+      // Nothing to resume with, and a stale entry would be retried on every
+      // restart, so retire it once here.
+      forgetSavedSession(key);
+    }
+    if (saved && saved.cwd === options.cwd && canResume) {
+      const resumeMethod = version === 2 ? "session/resume" : "session/load";
       // Resuming keeps the agent's own context; the replay arrives as updates
       // and must not leak into the next turn's stdout.
-      try {
-        const loaded = record(await connection.request("session/load", {
-          sessionId: saved.sessionId,
-          cwd: options.cwd,
-          mcpServers,
-        }));
-        const resumed = typeof loaded?.sessionId === "string" && loaded.sessionId ? loaded.sessionId : saved.sessionId;
-        connection.resetOutput();
-        acpSessionId = resumed;
-      } catch {
-        diagnostic("could not resume the previous agent session; starting a new one");
-        forgetSavedSession(key);
+      const retryDelays = resumeRetryDelays();
+      for (let attempt = 0; attempt <= retryDelays.length && !acpSessionId; attempt += 1) {
+        try {
+          const loaded = record(await connection.request(resumeMethod, {
+            sessionId: saved.sessionId,
+            cwd: options.cwd,
+            mcpServers,
+          }));
+          const resumed = typeof loaded?.sessionId === "string" && loaded.sessionId ? loaded.sessionId : saved.sessionId;
+          connection.resetOutput();
+          acpSessionId = resumed;
+        } catch (error) {
+          // Only the agent saying it no longer has that session retires the id;
+          // a timeout or a dead child says nothing about the session.
+          if (isPermanentResumeFailure(error)) {
+            diagnostic(`could not resume the previous agent session (${describeError(error)}); starting a new one`);
+            forgetSavedSession(key);
+            break;
+          }
+          const wait = retryDelays[attempt];
+          if (wait === undefined || connection.isClosed) {
+            // Staying offline would stop reception entirely: keep the old id
+            // where a person can find it, and serve with a fresh session.
+            keepStaleSession(key, saved);
+            diagnostic(`resume failed after ${attempt + 1} attempts (${describeError(error)}); context lost, starting a new session, previous id kept in acp-sessions-stale.json`);
+            break;
+          }
+          diagnostic(`could not resume the previous agent session (${describeError(error)}); retrying in ${wait}ms`);
+          await sleep(wait);
+        }
       }
     }
     if (!acpSessionId) {
@@ -337,57 +308,6 @@ function exitForStop(stopReason: string): number {
   return stopReason === "cancelled" ? 3 : stopReason === "end_turn" ? 0 : 1;
 }
 
-type AckOutcome = "ok" | "stopped" | "stale" | "failed";
-
-async function postAck(opts: CenterOpts, body: unknown, signal: AbortSignal): Promise<void> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
-  const response = await fetch(`${opts.center}/queued/member`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    redirect: "manual",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-  });
-  if (response.status >= 300 && response.status < 400) {
-    throw Object.assign(new Error("ack redirect refused"), { status: response.status, permanent: true });
-  }
-  if (!response.ok) throw Object.assign(new Error("ack failed"), { status: response.status });
-  const data = await response.json().catch(() => null);
-  if (record(data)?.ok !== true) {
-    throw Object.assign(new Error("ack response is not confirmed"), { permanent: true });
-  }
-}
-
-async function acknowledgeCompletion(
-  opts: CenterOpts,
-  sessionID: string,
-  roomID: string,
-  membershipID: string,
-  throughTs: number,
-  stopping: () => boolean,
-  signal: AbortSignal,
-): Promise<AckOutcome> {
-  for (let attempt = 0; attempt < ACK_RETRY_DELAYS_MS.length; attempt += 1) {
-    if (stopping()) return "stopped";
-    try {
-      await postAck(opts, { roomId: roomID, sessionID, membershipID, ts: throughTs }, signal);
-      return "ok";
-    } catch (error) {
-      if (stopping()) return "stopped";
-      const details = record(error);
-      if (details?.permanent) return "failed";
-      const status = details?.status;
-      if (status === 409) return "stale";
-      const transient = status === undefined || status === 408 || status === 425 || status === 429 ||
-        (typeof status === "number" && status >= 500);
-      if (!transient || attempt === ACK_RETRY_DELAYS_MS.length - 1) return "failed";
-      await sleep(ACK_RETRY_DELAYS_MS[attempt + 1]!);
-    }
-  }
-  return "failed";
-}
-
 // One ACK path for recovered completion and fresh terminal result.
 async function finishDelivery(
   connection: AcpConnection, opts: CenterOpts, options: WatchOptions, membershipID: string,
@@ -403,87 +323,6 @@ async function finishDelivery(
   if (ack === "stopped") return 0;
   diagnostic(ack === "stale" ? "membership changed; not acknowledging" : "queue acknowledgement failed");
   return 1;
-}
-
-// Join with the watcher's own session id; the reply says whether the room
-// accepted it now or queued a request for an administrator.
-async function joinRoom(opts: CenterOpts, options: WatchOptions, name: string): Promise<string> {
-  try {
-    const data = await request(opts, `/rooms/${encodeURIComponent(options.roomId)}/join`, "POST", {
-      sessionID: options.sessionId,
-      participantId: name,
-      participantName: name,
-      // The owning host is what makes this an agent membership, not a person's.
-      host: os.hostname(),
-      directory: options.cwd,
-    });
-    // A room with approval answers 202 and { status: "pending" }: no membership yet.
-    return data.pending === true || data.status === "pending"
-      ? `join request for room ${options.roomId} waits for approval`
-      : `joined room ${options.roomId} as ${name}`;
-  } catch (error) {
-    return `join failed: ${error instanceof Error ? error.message : "unknown error"}`;
-  }
-}
-
-async function readRoomInbox(opts: CenterOpts, chatSessionId: string, roomId: string): Promise<unknown> {
-  const query = new URLSearchParams({
-    sessionID: chatSessionId,
-    roomId,
-    excludeSelf: "1",
-    timeout: String(POLL_TIMEOUT_MS),
-  });
-  return await request(opts, `/inbox?${query.toString()}`, "GET");
-}
-
-function renderNotification(items: InboxItem[]): { text: string; omitted: boolean } {
-  const { lines, visibleIndices } = formatNotificationLines(withMessageIds(items));
-  const first = items[0]!;
-  const context = first.roomKind === "direct"
-    ? `Direct conversation in room ${first.roomName} (chat_room_id=${first.roomId})`
-    : `New messages in room ${first.roomName} (chat_room_id=${first.roomId})`;
-  return {
-    text: `<notification>\n${context}:\n${lines.join("\n")}\n</notification>`,
-    omitted: visibleIndices.length !== items.length,
-  };
-}
-
-function parseInbox(value: unknown): InboxResult | string {
-  const input = record(value);
-  if (!input || typeof input.member !== "boolean") return "inbox response invalid";
-  if (input.member && (typeof input.membershipID !== "string" || !input.membershipID)) {
-    return "center does not provide membershipID; upgrade the center";
-  }
-  if (input.hasMore !== undefined && typeof input.hasMore !== "boolean") return "inbox response invalid";
-  const items = input.items === undefined ? [] : input.items;
-  if (!Array.isArray(items)) return "inbox response invalid";
-  const parsed: InboxItem[] = [];
-  for (const entry of items) {
-    const item = record(entry);
-    if (!item || typeof item.id !== "string" || !item.id ||
-      typeof item.roomId !== "string" || typeof item.roomName !== "string" ||
-      typeof item.senderId !== "string" || typeof item.text !== "string" ||
-      !Number.isSafeInteger(item.createdAt) || (item.createdAt as number) <= 0 ||
-      (item.roomKind !== undefined && item.roomKind !== "group" && item.roomKind !== "direct") ||
-      (item.answerQuestionExcerpt !== undefined && typeof item.answerQuestionExcerpt !== "string")) {
-      return "inbox response invalid";
-    }
-    parsed.push(item as unknown as InboxItem);
-  }
-  const queuedInput = input.queuedTs === undefined ? {} : record(input.queuedTs);
-  if (!queuedInput) return "inbox response invalid";
-  const queuedTs: Record<string, number> = {};
-  for (const [key, value] of Object.entries(queuedInput)) {
-    if (!Number.isSafeInteger(value) || (value as number) < 0) return "inbox response invalid";
-    queuedTs[key] = value as number;
-  }
-  return {
-    member: input.member,
-    membershipID: typeof input.membershipID === "string" ? input.membershipID : undefined,
-    items: parsed,
-    queuedTs,
-    hasMore: input.hasMore === true,
-  };
 }
 
 async function watchLoop(

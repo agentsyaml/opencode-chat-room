@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { loadRoomConfig, resolveClientSettings } from "../config/file-config.ts";
 import { AcpConnection, AcpTimeoutError, MAX_OUTPUT_CHARS } from "./protocol.ts";
+import { record } from "./json.ts";
 
 const DEFAULT_RUN_TIMEOUT_MS = 600_000;
 const DEFAULT_CHECK_TIMEOUT_MS = 15_000;
@@ -49,11 +50,6 @@ export function safeAgentText(value: string): string {
     .slice(0, MAX_OUTPUT_CHARS);
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-}
 
 export async function runAcp(args: readonly string[], cliEntry: string): Promise<number> {
   if (active > 0) {

@@ -2,6 +2,7 @@
 // one trusted local child and enforces frame, output and lifetime bounds.
 import type { ChildProcess } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { record } from "./json.ts";
 
 export const MAX_FRAME_CHARS = 8 * 1024 * 1024;
 export const MAX_OUTPUT_CHARS = 2 * 1024 * 1024;
@@ -23,11 +24,6 @@ type RpcMessage = {
   params?: unknown;
 };
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-}
 
 function waitClose(child: ChildProcess, ms: number): Promise<boolean> {
   return new Promise((resolve) => {
