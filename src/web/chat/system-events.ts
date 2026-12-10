@@ -47,7 +47,8 @@ export function renderSystemRow(row: HTMLElement, message: Message, app: App) {
   mark.append(iconNode(icons[kind] ?? noticeIcon, "sys-icon-glyph"));
   text.className = "sys-text";
   if (kind === "relay") renderResourceText(text, formatRelayMessage(message, app), app);
-  else renderMarkdown(text, formatSystemMessage(message, app), app);
+  else if (kind === "notice" || kind === "reminder") renderMarkdown(text, formatSystemMessage(message, app), app);
+  else text.textContent = formatSystemMessage(message, app);
   time.className = "sys-time";
   time.dateTime = new Date(message.createdAt).toISOString();
   // Notices and relays both put a full, muted date first; a bare clock is

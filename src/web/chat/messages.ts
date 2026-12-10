@@ -213,6 +213,14 @@ export function initMessages(app: App): void {
         delete settled.readTsBeforeAck;
         settled.readPending = false;
         settled.unreadOverflow = false;
+        // The cached listing still carries the count from before this read, and an
+        // inactive row renders that number. Look up freshly by room id: a listing
+        // that landed while this request was in flight is the one to patch. Only
+        // clear a listing whose newest message the confirmation covers; a listing
+        // that already saw newer messages has real unread left.
+        const listed = app.state.availableRooms?.find((item) => item.id === room.id);
+        const listedNewest = listed?.messages.at(-1)?.createdAt;
+        if (listed && typeof listedNewest === "number" && listedNewest <= confirmed) listed.unread = 0;
         advanced = true;
       } catch {
         // Roll the optimistic watermark back: the numbers return rather than the

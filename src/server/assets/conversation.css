@@ -112,7 +112,10 @@
   }
   .panel h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
   .panel .btn { margin-top: 10px; }
-  #memberList { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+  /* One scroll area covers people and channel accounts, so a bound account
+     can never sit below the fold. */
+  .member-scroll { max-height: 260px; overflow-y: auto; }
+  #memberList { list-style: none; margin: 0; padding: 0; }
   #memberList li {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

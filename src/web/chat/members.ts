@@ -91,7 +91,9 @@ export function initMembers(app: App) {
             const row = document.createElement("li"), identity = document.createElement("span");
             row.dataset.memberSessionId = member.sessionID; row.dataset.memberName = member.name; row.dataset.memberType = member.type;
             identity.className = "member-identity";
-            identity.append(document.createTextNode(member.name), channelBadge(app));
+            // Existing rooms stored "platform account"; the identity reads as
+            // one handle now, so an old row shows platform/account as well.
+            identity.append(document.createTextNode(member.name.includes("/") ? member.name : member.name.replace(" ", "/")), channelBadge(app));
             row.append(identity); nextChannels.append(row);
             continue;
           }

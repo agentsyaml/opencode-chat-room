@@ -276,7 +276,8 @@ export function initAttachments(app: App) {
   async function uploadItem(id: string, item: DraftAttachment) {
     try {
       let max: number | null = null;
-      try { max = await getLimit(item.refreshLimit); } catch {}
+      // A failed limit lookup keeps the server-side check authoritative.
+      try { max = await getLimit(item.refreshLimit); } catch { max = null; }
       item.refreshLimit = false;
       if (item.cancelled) return;
       if (max !== null && item.file.size > max) { releaseBuffer(item); item.errorKey = "fileTooLarge"; item.status = "failed"; if (roomId() === id) setStatus(item.errorKey, true, id); return; }

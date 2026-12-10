@@ -126,13 +126,17 @@ test.skipIf(!browserModule)("recently viewed images survive offline within an id
       return !items.some((item: any) => item.url === url);
     }, imageURL, { timeout: 10000 });
     // Under load the body can be evicted just after the index drops it; wait for both.
+    // Bodies are stored under `${url}?__media_identity__=…`, so this must match a prefix.
     await page.waitForFunction(async (url: string) => {
       const cache = await caches.open("oc-chat-media");
       const keys = await cache.keys();
-      return !keys.some((key: Request) => key.url === url);
+      return !keys.some((key: Request) => key.url.startsWith(url));
     }, imageURL, { timeout: 10000 });
     await context.unroute(routePattern);
-    expect((await fetchImage(page, imageURL)).cache).toBe("miss");
+    // The browser's own HTTP cache must not answer for the worker here: this
+    // asserts what the worker does when the entry is gone, not what the page
+    // remembers from before the eviction.
+    expect((await fetchImage(page, imageURL, { noStore: true })).cache).toBe("miss");
     expect((await fetchImage(page, imageURL)).cache).toBe("hit");
 
     // Switching the browser identity clears A's bytes before B can use the same URL.
@@ -242,9 +246,12 @@ async function postIdentity(page: any) {
   }, undefined, { timeout: 10000 });
 }
 
-async function fetchImage(page: any, url: string) {
-  return page.evaluate(async ({ url, token }: any) => {
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+async function fetchImage(page: any, url: string, init: { noStore?: boolean } = {}) {
+  return page.evaluate(async ({ url, token, noStore }: any) => {
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      ...(noStore ? { cache: "no-store" as RequestCache } : {}),
+    });
     const bytes = [...new Uint8Array(await response.arrayBuffer())];
     return {
       status: response.status,
@@ -254,7 +261,7 @@ async function fetchImage(page: any, url: string) {
       csp: response.headers.get("content-security-policy"),
       bytes,
     };
-  }, { url, token });
+  }, { url, token, noStore: init.noStore === true });
 }
 
 async function readIndex(page: any) {

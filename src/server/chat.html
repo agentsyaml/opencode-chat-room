@@ -743,12 +743,14 @@
               <ul id="joinRequestList" class="join-request-list" aria-label="Join requests" data-i18n-aria-label="joinRequestsTitle"></ul>
               <p id="joinRequestsEmpty" class="hint" data-i18n="joinRequestsEmpty" hidden>No pending requests.</p>
             </section>
-            <ul id="memberList"></ul>
-            <p id="memberEmpty" class="hint" data-i18n="noMembers" hidden>No members yet.</p>
-            <section id="channelMembers" class="channel-members" hidden>
-              <h3 data-i18n="channelMembersTitle">Channel accounts</h3>
-              <ul id="channelMemberList"></ul>
-            </section>
+            <div class="member-scroll">
+              <ul id="memberList"></ul>
+              <p id="memberEmpty" class="hint" data-i18n="noMembers" hidden>No members yet.</p>
+              <section id="channelMembers" class="channel-members" hidden>
+                <h3 data-i18n="channelMembersTitle">Channel accounts</h3>
+                <ul id="channelMemberList"></ul>
+              </section>
+            </div>
           </div>
         </div>
         <div class="anchor room-options-anchor">

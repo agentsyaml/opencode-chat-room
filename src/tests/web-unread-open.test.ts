@@ -42,6 +42,13 @@ test.skipIf(!browserModule)("opening a room clears its unread badge and a refres
       (await import(url)).app.state.room?.id !== id, { url: "/assets/chat/state.js", id: room.id });
     await api(origin, `/rooms/${room.id}/join`, "POST", { sessionID: "__Test_UnreadPeer", participantId: "__Test_UnreadPeer", participantName: "__Test_UnreadPeer" });
     for (let index = 0; index < 4; index++) await api(origin, `/rooms/${room.id}/messages`, "POST", { sessionID: "__Test_UnreadPeer", text: `__Test_unread ${index}` });
+    // A sidebar refresh caches the server count for A while it is inactive. The
+    // regression only exists when the row carries that cached number: without it
+    // the row falls back to this tab's unread set, which the click always clears.
+    await page.evaluate(async (url: string) => { await (await import(url)).app.refreshRoomList(true); }, "/assets/chat/state.js");
+    await page.waitForFunction(async ({ url, id }: { url: string; id: string }) =>
+      (Number((await import(url)).app.state.availableRooms?.find((item: any) => item.id === id)?.unread) || 0) > 0,
+    { url: "/assets/chat/state.js", id: room.id });
     // The rail list drawn by room-list.ts is #roomListChat; #roomList belongs to
     // the start screen. The unread count is the plain .r-badge, never the
     // question or join-request marker that shares the corner.
@@ -63,6 +70,10 @@ test.skipIf(!browserModule)("opening a room clears its unread badge and a refres
     let releaseRead!: () => void;
     const readGate = new Promise<void>((resolve) => { releaseRead = resolve; });
     await page.route("**/read", async (route: any) => { await readGate; await route.continue(); });
+    // Display receipts advance the server watermark and then refresh the whole
+    // listing, which would mask the stale cached count this test is about. The
+    // plain read acknowledgement has to clear it on its own.
+    await page.route("**/receipts", (route: any) => route.abort());
     await page.locator(`#roomListChat .room-row[data-room-id="${room.id}"]`).click();
     // app.state.unread is the count updateBadge puts in the title. It must be 0
     // by the time the click returns: the clear belongs to the click, not to the
@@ -79,6 +90,25 @@ test.skipIf(!browserModule)("opening a room clears its unread badge and a refres
     releaseRead();
     // The server watermark follows the click; the refreshes below must find it.
     await waitForReadWatermark(room, origin);
+    // The acknowledgement must also patch the cached listing the inactive row
+    // draws from. Wait for the client side of the answer, then switch to B with no
+    // refresh: the row has to stay clean, which is the case that regressed.
+    await page.waitForFunction(async ({ url, id }: { url: string; id: string }) => {
+      const { app } = await import(url), entry = app.state.rooms.get(id);
+      return Boolean(entry && !entry.readPending);
+    }, { url: "/assets/chat/state.js", id: room.id });
+    const roomB = await page.evaluate(async ({ url, id }: { url: string; id: string }) => {
+      const { app } = await import(url);
+      return [...app.state.rooms.keys()].find((key: string) => key !== id) as string;
+    }, { url: "/assets/chat/state.js", id: room.id });
+    await page.locator(`#roomListChat .room-row[data-room-id="${roomB}"]`).click();
+    await page.waitForFunction(async ({ url, id }: { url: string; id: string }) =>
+      (await import(url)).app.state.room?.id === id, { url: "/assets/chat/state.js", id: roomB });
+    const cachedUnread = await page.evaluate(async ({ url, id }: { url: string; id: string }) =>
+      Number((await import(url)).app.state.availableRooms?.find((item: any) => item.id === id)?.unread) || 0,
+    { url: "/assets/chat/state.js", id: room.id });
+    expect(cachedUnread).toBe(0);
+    expect(await badgeText(room.id)).toBe("");
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt) await page.waitForTimeout(2000);
       await page.evaluate(async (url: string) => { await (await import(url)).app.refreshRoomList(true); }, "/assets/chat/state.js");
