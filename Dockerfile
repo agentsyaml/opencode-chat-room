@@ -24,7 +24,8 @@ WORKDIR /app
 ENV NODE_ENV=production \
     CHAT_ROOM_SERVER_HOST=0.0.0.0 \
     CHAT_ROOM_SERVER_PORT=4399 \
-    CHAT_ROOM_STATE_DIR=/data
+    CHAT_ROOM_STATE_DIR=/data \
+    HOME=/data
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

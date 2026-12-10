@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.4 — 2026-12-10
+
+- The sidebar no longer restores an old unread count when switching away from a room after marking it read. A successful acknowledgement clears the cached count only if it covers the latest message in that listing; newer unread messages remain visible.
+- `acp watch` resumes a saved session on protocol v2 with `session/resume`; v2 removed `session/load`, so the old call failed every restart and silently started a fresh session. A resume failure now counts as permanent only when the agent answers `-32002`, `-32601` or `-32602`; anything else is retried three times (1 s, 2 s, 4 s) so a cold agent or a blip does not cost the agent its context. When the retries run out the watcher stays online with a fresh session and copies the old id to `acp-sessions-stale.json`, so reception never stops silently and the abandoned context is still recoverable.
+- One corrupt JSON column no longer takes down a listing. A room's administrators, reception agents, channel accounts and direct-chat columns, a member's admin ids and the operator console's room rows treat unparseable JSON as absent — the state every caller already handles — instead of failing the whole room list or the console with a 500.
+- Channel D is four modules instead of one 851-line file: policy, inbound relay, forwarding and account routes, and host lifecycle. The server reaches the host only through the channeld `public.ts` surface, and `acp watch` splits its center calls, argument parsing and turn engine, so a change to acknowledgement retries cannot disturb session resumption.
+- Three checks now run as part of `bun run test`, each proven to fail on a real violation: an empty `catch` must say why it is safe, imports may not point from a shared layer into a host (static `from`, dynamic `import()` and `require()` all count), and `docs/design/capabilities.md` must match what the adapters actually declare.
+- The capability vocabulary is written down in `docs/design/capabilities.md`: platform, feature, version, direction and limits, with the current adapter coverage generated from source rather than copied by hand.
+- Receiver state — the background watermark, the pending-delivery queue and the receipt journal — now lives beside `chat-room.sqlite` instead of under `$XDG_STATE_HOME` or `~/.local/state`. A container with `HOME=/` therefore can no longer try to create `/.local`: reading a room or removing a member used to answer 500 after the write had already happened. Upgrading moves that file, so a host that kept receiver state under its home directory resets the watermark and the pending queue once, and may deliver one notification twice.
+- The image sets `HOME=/data`. With `HOME=/`, every path that writes below "home" pointed at the read-only root, so an operation could complete and still answer 500; it now returns its real result.
+
 ## 0.9.3 — 2026-12-08
 
 - Opening a room marks it read at once: the badge clears before the server answers, the room row keeps showing zero until the acknowledgement lands, and a failed acknowledgement rolls the watermark back and retries instead of claiming a read that never happened. The server clamps the acknowledgement to its newest message and returns the accepted timestamp, so a client clock that runs ahead cannot mark later messages read.
