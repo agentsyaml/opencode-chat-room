@@ -13,15 +13,15 @@ import {
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import { AdapterProcess } from "../../packages/chat-room-channeld/src/adapter.ts";
-import type { AccountCapabilities } from "../../packages/chat-room-channeld/src/protocol.ts";
+import { AdapterProcess } from "../../packages/chat-room-channeld/src/public.ts";
+import type { AccountCapabilities } from "../../packages/chat-room-channeld/src/public.ts";
 import {
   parseConfig,
+  validateTargets,
   type AccountConfig,
   type ChannelConfig,
   type RuleConfig,
-} from "../../packages/chat-room-channeld/src/config.ts";
-import { validateTargets } from "../../packages/chat-room-channeld/src/host-helpers.ts";
+} from "../../packages/chat-room-channeld/src/public.ts";
 import { databasePath } from "../state/store.ts";
 import { adminMessage } from "./channel-settings.ts";
 

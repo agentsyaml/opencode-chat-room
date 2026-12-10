@@ -43,7 +43,7 @@ test("chat.channels lists the room's Channel accounts and nothing else", async (
   expect(listed.status).toBe(200);
   expect(listed.body).toEqual({
     ok: true,
-    data: { channels: [{ id: "chanacct_feishu_feishu-main", name: "feishu feishu-main", platform: "feishu", account: "feishu-main" }] },
+    data: { channels: [{ id: "chanacct_feishu_feishu-main", name: "feishu/feishu-main", platform: "feishu", account: "feishu-main" }] },
   });
 
   const missing = await op({ op: "chat.channels", sessionID: "s1", params: { roomId: "no-such-room" } });

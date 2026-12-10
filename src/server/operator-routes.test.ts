@@ -376,4 +376,24 @@ test("database failures become an opaque no-store 500", async () => {
     process.env.CHAT_ROOM_STATE_DIR = previous;
   }
 });
+
+test("a participant stored under a slug id can still be removed", async () => {
+  // Older rows keep a slug id (`qwen-omni`) next to the display name, and have
+  // no live session. The removal used to answer 404 on "no session" and never
+  // reach the cleanup, so the row survived every attempt.
+  await dbState.withStateTransaction(store.databasePath(), (db) => {
+    db.query("INSERT INTO participants(room_id,id,name,joined_at) VALUES(?,?,?,?)").run(G1, "qwen-omni", "Qwen Omni", 9);
+  });
+  const removed = await call("POST", `/system/rooms/${G1}/members/remove`, { name: "Qwen Omni" }, op);
+  expect(removed.status).toBe(200);
+  const rows = await dbState.withStateTransaction(store.databasePath(), (db) =>
+    db.query("SELECT id,name FROM participants WHERE room_id=? AND id=?").all(G1, "qwen-omni"),
+  );
+  expect(rows).toEqual([]);
+});
+
+test("removing an unknown member stays a 404", async () => {
+  const missing = await call("POST", `/system/rooms/${G1}/members/remove`, { name: "Nobody Here", }, op);
+  expect(missing.status).toBe(404);
+});
 }

@@ -1,6 +1,6 @@
 // ChatRoom's own platform capabilities. The same versioned feature vocabulary
 // adapters declare, so a ChatRoom center can be driven like any other IM.
-import type { FeatureDeclaration } from "../../packages/chat-room-channeld/src/protocol.ts";
+import type { FeatureDeclaration } from "../../packages/chat-room-channeld/src/public.ts";
 import { centerAction } from "../center/center-client.ts";
 import { isForwardTarget } from "../center/forward-client.ts";
 import { readChannelMembers, readState } from "../state/store.ts";

@@ -87,9 +87,12 @@ test("the server package lists channel runtime modules", async () => {
   expect(manifest.files.some((file) => file.includes("@alexsun-top/chat-room-adapter-feishu"))).toBe(false);
   expect(manifest.dependencies ?? {}).not.toHaveProperty("@alexsun-top/chat-room-adapter-feishu");
   const source = await Bun.file(path.join(root, "src/server/channels.ts")).text();
-  // A bare specifier would become an undeclared runtime dependency.
-  expect(source).toContain('from "../../packages/chat-room-channeld/src/host.ts"');
+  // A bare specifier would become an undeclared runtime dependency. The whole
+  // host surface comes through public.ts, so the center never imports a deep
+  // file that a replacement host would not have.
+  expect(source).toContain('from "../../packages/chat-room-channeld/src/public.ts"');
   expect(source).not.toContain('from "@alexsun-top/chat-room-channeld');
+  expect(source).not.toContain("/chat-room-channeld/src/host.ts");
 });
 
 test("the channeld mock adapter has one build path", async () => {

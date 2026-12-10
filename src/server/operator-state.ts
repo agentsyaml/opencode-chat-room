@@ -1,3 +1,4 @@
+import { parseStringList } from "../state/json-parse.ts";
 import { randomUUID } from "node:crypto";
 import { isUser } from "../state/roles.ts";
 import type { StateDatabase } from "../state/sqlite.ts";
@@ -46,7 +47,7 @@ export function listOperatorMembers(db: StateDatabase, roomId: string): Operator
   const room = db.query("SELECT owner_id AS ownerId,admin_names AS adminNames FROM rooms WHERE id=?").get(roomId) as
     { ownerId: string; admin_names?: string; adminNames: string | null } | null;
   if (!room) return [];
-  const admins = new Set<string>(room.adminNames ? JSON.parse(String(room.adminNames)) as string[] : []);
+  const admins = new Set<string>(parseStringList(room.adminNames) ?? []);
   const rows = db.query(`SELECT p.name AS name, g.protocol AS protocol, g.last_seen_at AS lastSeenAt
     FROM participants p LEFT JOIN registry g ON g.room_id=p.room_id AND (g.name=p.name OR g.name=p.id)
     WHERE p.room_id=? ORDER BY p.joined_at, p.name`).all(roomId) as Array<{
@@ -92,7 +93,7 @@ export function getOperatorRoom(db: StateDatabase, roomId: string): Omit<Operato
     ownerId: String(row.ownerId), kind: "group" as const,
     memberCount: Number(row.memberCount), agentCount: Number(row.agentCount),
     lastActiveAt: row.lastActiveAt === null ? null : Number(row.lastActiveAt),
-    adminIds: row.adminNames ? JSON.parse(String(row.adminNames)) : [],
+    adminIds: parseStringList(row.adminNames) ?? [],
   };
 }
 

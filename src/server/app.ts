@@ -55,6 +55,12 @@ export function createApp(options: AppOptions): (req: Request) => Promise<Respon
     }
     const page = await pageRoutes(req, url, options.here, options.channeld()?.enabled ?? false);
     if (page) return page;
+    // Liveness must not require the bearer token: a monitor that gets `401`
+    // cannot tell "healthy" from "broken", and treating it as broken is what
+    // restarts the center in a loop.
+    if (url.pathname === "/health" || url.pathname === "/healthz") {
+      return json({ ok: true }, 200);
+    }
     // ponytail: F1 — reject non-JSON POSTs; a text/plain simple request from a
     // malicious page would otherwise mutate rooms cross-origin (no preflight)
     if (
@@ -122,6 +128,12 @@ export function createApp(options: AppOptions): (req: Request) => Promise<Respon
           err.code === "ROOM_NOT_FOUND" ? 404 : err.code === "NOT_OWNER" ? 403 : 409,
         );
       }
+      // A 500 must leave a trace. Without this line a failed write is invisible:
+      // the error only reaches the caller, and the operator sees "it failed"
+      // with no stack, no route and no time.
+      process.stderr.write(
+        `[chat-room] ${req.method} ${url.pathname} failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`,
+      );
       return json({ error: err instanceof Error ? err.message : String(err) }, 500);
     }
   };

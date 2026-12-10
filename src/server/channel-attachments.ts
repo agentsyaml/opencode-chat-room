@@ -7,8 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { AdapterCapabilities, AttachmentRef, IngestEvent } from "../../packages/chat-room-channeld/src/protocol.ts";
-import { platformLabel } from "../../packages/chat-room-channeld/src/inbound.ts";
+import { platformLabel, type AdapterCapabilities, type AttachmentRef, type IngestEvent } from "../../packages/chat-room-channeld/src/public.ts";
 import { findResource, maxResourceBytes, openResource, uploadResource } from "../rooms/resources.ts";
 
 /**

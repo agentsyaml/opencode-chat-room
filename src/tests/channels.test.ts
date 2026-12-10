@@ -2097,6 +2097,77 @@ test("the reception-only policy limits a send to the sender's own accounts", asy
   }
 });
 
+test("a corrupted policy column refuses sends instead of breaking the route", async () => {
+  const { roomId, directory } = await makeRoom("channel-policy-corrupt");
+  const messageId = await sendMessage(roomId, "policy corrupt");
+  const configPath = writeTwoAccountConfig(directory, roomId);
+  const runtime = await startChannels(settings(configPath), { spawnAdapter: fakeAdapter("sent").spawnAdapter });
+  try {
+    const url = new URL(`http://center.test/rooms/${roomId}/forward`);
+    const forward = (sessionID: string) => channelRoutes(new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionID, messageId, target: { platform: "telegram", account: "test", room: "chat" } }),
+    }), url, runtime);
+    await writeState((svc) => {
+      const room = svc.getRoom(roomId);
+      room.receptionAgents = ["Alice"];
+      room.channelSendPolicy = "reception";
+      room.channelAgentAccounts = { Alice: ["telegram/test"] };
+    });
+    expect((await forward("session-alice"))?.status).toBe(202);
+
+    // The policy is read on every send: an unreadable row must deny, not throw.
+    const raw = new DatabaseSync(databasePath());
+    try {
+      raw.prepare("UPDATE rooms SET channel_agent_accounts = ? WHERE id = ?").run("{not json", roomId);
+    } finally {
+      raw.close();
+    }
+    const denied = await forward("session-alice");
+    expect(denied?.status).toBe(403);
+    const body = await denied?.json() as { allowedMembers: string[] };
+    expect(body.allowedMembers).toEqual([]);
+  } finally {
+    if (runtime) await stopChannels(runtime);
+  }
+});
+
+test("a corrupted agent column falls back to the room's legacy reception agent", async () => {
+  const { roomId, directory } = await makeRoom("channel-agents-corrupt");
+  const messageId = await sendMessage(roomId, "agents corrupt");
+  const configPath = writeTwoAccountConfig(directory, roomId);
+  const runtime = await startChannels(settings(configPath), { spawnAdapter: fakeAdapter("sent").spawnAdapter });
+  try {
+    const url = new URL(`http://center.test/rooms/${roomId}/forward`);
+    const forward = (sessionID: string) => channelRoutes(new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionID, messageId, target: { platform: "telegram", account: "test", room: "chat" } }),
+    }), url, runtime);
+    await writeState((svc) => {
+      const room = svc.getRoom(roomId);
+      room.receptionAgent = "Alice";
+      room.receptionAgents = ["Alice"];
+      room.channelSendPolicy = "reception";
+      room.channelAgentAccounts = { Alice: ["telegram/test"] };
+    });
+    expect((await forward("session-alice"))?.status).toBe(202);
+
+    // An unreadable list falls back to the legacy field, the same authority the
+    // room had before multi-agent lists existed - never a wider one.
+    const raw = new DatabaseSync(databasePath());
+    try {
+      raw.prepare("UPDATE rooms SET reception_agents = ? WHERE id = ?").run("{not json", roomId);
+    } finally {
+      raw.close();
+    }
+    expect((await forward("session-alice"))?.status).toBe(202);
+  } finally {
+    if (runtime) await stopChannels(runtime);
+  }
+});
+
 test("a room administrator binds an operator account and an outsider cannot", async () => {
   const { roomId, directory } = await makeRoom("channel-binding");
   await writeState((svc, registry) => {

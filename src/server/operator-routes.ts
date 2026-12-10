@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { matchesParticipant } from "./participant-identity.ts";
 import type { Room } from "../rooms/room-service.ts";
 import { isUser } from "../state/roles.ts";
 import type { StateDatabase } from "../state/sqlite.ts";
@@ -280,9 +281,15 @@ async function removeMember(req: Request, roomId: string): Promise<Response> {
     try { room = svc.getRoom(roomId); } catch { return { status: 404 as const }; }
     if (name === room.ownerId) return { status: 409 as const, error: "the owner cannot be removed; transfer the room first" };
     const sessions = Object.entries(registry[roomId] ?? {}).filter(([, entry]) => entry.name === name).map(([sid]) => sid);
-    if (!sessions.length) return { status: 404 as const };
+    // A stale participant has no registry entry at all (`Qwen Omni` was stored
+    // as the slug `qwen-omni` by an older version). Returning 404 on "no
+    // session" is why such a row could never be removed.
+    const participantIDs = [...room.participants.entries()]
+      .filter(([id, participant]) => participant.name === name || matchesParticipant(id, name))
+      .map(([id]) => id);
+    if (!sessions.length && !participantIDs.length) return { status: 404 as const };
     for (const sid of sessions) delete registry[roomId]![sid];
-    for (const [id, participant] of [...room.participants]) if (participant.name === name) svc.leaveRoom(roomId, id);
+    for (const id of participantIDs) svc.leaveRoom(roomId, id);
     if (room.adminIds) { room.adminIds = room.adminIds.filter((admin) => admin !== name); if (!room.adminIds.length) delete room.adminIds; }
     insertOperatorAction(db, roomId, "remove-member", name, `${sessions.length} sessions`);
     return { sessions };
