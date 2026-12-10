@@ -6,6 +6,7 @@ import { getResource, listResources, putResource, removeResource, type StoredRes
 import { defaultLocalRoot, resourceStorage, resourceStorageKey, StorageConflictError, type ResourceStorage } from "./storage.ts";
 
 export type Resource = StoredResource;
+export type StagedResource = { resource: Resource; key: string };
 export class ResourceError extends Error {
   readonly status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
@@ -133,6 +134,71 @@ export async function uploadResource(roomID: string, filename: string, body: Rea
     await fs.rm(temp, { force: true }).catch(() => {});
     if (stored) await store.delete(key).catch(() => {});
     throw error;
+  }
+}
+
+/**
+ * Write bytes to their final storage key without inserting a resources row.
+ * The catalog row is published in the caller's transaction, so a crash or a
+ * failed authorization leaves no listable/downloadable resource metadata.
+ */
+export async function stageResource(
+  roomID: string,
+  filename: string,
+  body: ReadableStream<Uint8Array>,
+  limitBytes: number,
+  requestedID: string,
+  storage?: ResourceStorage,
+): Promise<StagedResource> {
+  if (!uuid.test(roomID)) throw new ResourceError(404, "room not found");
+  if (!uuid.test(requestedID)) throw new ResourceError(400, "invalid resource id (retryable)");
+  if (!Number.isSafeInteger(limitBytes) || limitBytes <= 0) throw new Error("limitBytes must be a positive safe integer");
+  if (!await readState((service) => service.listRooms().some((room) => room.id === roomID))) throw new ResourceError(404, "room not found");
+  const name = safeName(filename);
+  const store = storage ?? resourceStorage();
+  const dir = roomDirectory(roomID);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const key = resourceStorageKey(roomID, requestedID);
+  const temp = path.join(dir, `${requestedID}.${randomUUID()}.staged`);
+  let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+  let stored = false;
+  try {
+    handle = await fs.open(temp, "wx", 0o600);
+    const reader = body.getReader();
+    let size = 0;
+    const prefix = new Uint8Array(32);
+    let prefixSize = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > limitBytes) throw new ResourceError(413, "file exceeds maximum size");
+        const copy = value.subarray(0, Math.min(value.length, prefix.length - prefixSize));
+        prefix.set(copy, prefixSize); prefixSize += copy.length;
+        let offset = 0;
+        while (offset < value.length) {
+          const result = await handle.write(value, offset, value.length - offset, size - value.length + offset);
+          if (!result.bytesWritten) throw new Error("file write made no progress");
+          if (size > limitBytes) throw new ResourceError(413, "file exceeds maximum size");
+          offset += result.bytesWritten;
+        }
+      }
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
+    } finally { reader.releaseLock(); }
+    const resource: Resource = { id: requestedID, roomID, name, mimeType: mime(prefix.subarray(0, prefixSize)), size, createdAt: Date.now() };
+    await handle.close(); handle = undefined;
+    await store.put(key, temp, resource.mimeType);
+    stored = true;
+    return { resource, key };
+  } catch (error) {
+    if (stored) await store.delete(key).catch(() => undefined);
+    throw error;
+  } finally {
+    await handle?.close().catch(() => undefined);
+    await fs.rm(temp, { force: true }).catch(() => undefined);
   }
 }
 

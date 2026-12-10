@@ -82,6 +82,11 @@ async function ensureRoomColumns(db: StateDatabase): Promise<void> {
     if (!registry.some((column) => column.name === "last_seen_at")) db.exec("ALTER TABLE registry ADD COLUMN last_seen_at INTEGER");
     db.exec("DROP TABLE IF EXISTS read_receipts");
     db.exec("CREATE TABLE IF NOT EXISTS message_receipts(room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,session_id TEXT NOT NULL,name TEXT NOT NULL,evidence TEXT NOT NULL,read_at INTEGER NOT NULL,PRIMARY KEY(room_id,message_id,session_id))");
+    // Deleting a room cascades message -> child rows one message at a time. The
+    // primary key starts with room_id, so a delete without these indexes scans
+    // the whole child table per message (8.4k messages took 18.6s on 39k rows).
+    db.exec("CREATE INDEX IF NOT EXISTS message_receipts_message ON message_receipts(message_id)");
+    db.exec("CREATE INDEX IF NOT EXISTS message_deliveries_message ON message_deliveries(message_id)");
     db.exec("CREATE TABLE IF NOT EXISTS presence_sequences(owner_id TEXT PRIMARY KEY,last_sequence INTEGER NOT NULL)");
     const missing = db.query("SELECT room_id,session_id FROM registry WHERE membership_id IS NULL OR membership_id=''").all() as Array<{ room_id: string; session_id: string }>;
     const assign = db.query("UPDATE registry SET membership_id=? WHERE room_id=? AND session_id=? AND (membership_id IS NULL OR membership_id='')");

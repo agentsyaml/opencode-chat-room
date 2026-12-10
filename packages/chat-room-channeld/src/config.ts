@@ -27,10 +27,14 @@ export interface RuleConfig {
   onUnsupported: "text_with_notice" | "drop";
 }
 
+export type AccountAdapter =
+  | { command: string[]; runtime?: string }
+  | { native: "chatroom" };
+
 export interface AccountConfig {
   id: string;
   platform: string;
-  adapter: { command: string[]; runtime?: string };
+  adapter: AccountAdapter;
   /** Extra environment variables passed only to this account's adapter process. */
   env?: Record<string, string>;
 }
@@ -170,13 +174,24 @@ function parseAccountEnv(value: unknown, where: string): Record<string, string> 
 
 function parseAccount(value: unknown, where: string): AccountConfig {
   const raw = record(value, where);
+  const id = identifierValue(raw.id, `${where}.id`);
+  const platform = identifierValue(raw.platform, `${where}.platform`);
   const adapter = record(raw.adapter, `${where}.adapter`);
+  const native = optionalString(adapter.native, `${where}.adapter.native`);
+  if (native !== undefined) {
+    // A native adapter runs in the center, so it has no command.
+    if (native !== "chatroom") throw new ConfigError(`config: ${where}.adapter.native must be chatroom`);
+    if ("command" in adapter) throw new ConfigError(`config: ${where}.adapter cannot have both command and native`);
+    if (adapter.runtime !== undefined) throw new ConfigError(`config: ${where}.adapter.runtime is only valid with command`);
+    if (platform !== native) throw new ConfigError(`config: ${where}.platform must be ${native} for this native adapter`);
+    return { id, platform, adapter: { native }, env: parseAccountEnv(raw.env, `${where}.env`) };
+  }
   const command = arrayValue(adapter.command, `${where}.adapter.command`).map((item, index) =>
     stringValue(item, `${where}.adapter.command[${index}]`),
   );
   return {
-    id: identifierValue(raw.id, `${where}.id`),
-    platform: identifierValue(raw.platform, `${where}.platform`),
+    id,
+    platform,
     adapter: { command, runtime: optionalString(adapter.runtime, `${where}.adapter.runtime`) },
     env: parseAccountEnv(raw.env, `${where}.env`),
   };

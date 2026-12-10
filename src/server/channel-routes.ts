@@ -39,7 +39,7 @@ function parseTarget(value: unknown): RuleTarget | undefined {
   return { platform: raw.platform, account: raw.account, room: raw.room };
 }
 
-type ForwardableMessage = { text: string; createdAt: number; parentMessageId?: string };
+type ForwardableMessage = { text: string; createdAt: number; parentMessageId?: string; ui?: unknown };
 
 /** A malformed percent escape must not become a 500. */
 function decodeSegment(segment: string): string | undefined {
@@ -68,18 +68,24 @@ async function readForwardableMessage(
 ): Promise<ForwardableMessage | undefined> {
   if (!await memberName(roomId, sessionID)) return undefined;
   const db = await openStateDatabase(databasePath());
-  const row = db.query("SELECT text, created_at, answer_to, recalled_at FROM messages WHERE room_id = ? AND id = ?")
+  const row = db.query("SELECT text, created_at, answer_to, recalled_at, ui FROM messages WHERE room_id = ? AND id = ?")
     .get(roomId, messageId) as {
       text: string;
       created_at: number;
       answer_to: string | null;
       recalled_at: number | null;
+      ui: string | null;
     } | null;
   if (!row || row.recalled_at !== null) return undefined;
+  let ui: unknown;
+  if (row.ui) {
+    try { ui = JSON.parse(row.ui) as unknown; } catch { ui = undefined; }
+  }
   return {
     text: row.text,
     createdAt: Number(row.created_at),
     ...(row.answer_to ? { parentMessageId: row.answer_to } : {}),
+    ...(ui ? { ui } : {}),
   };
 }
 
@@ -272,7 +278,11 @@ export async function channelRoutes(
       ...(parent ? { parent } : {}),
       occurredAt: new Date(message.createdAt).toISOString(),
       receivedAt: new Date().toISOString(),
-      content: { text: plainMentions(message.text), ...(attachments.length ? { attachments } : {}) },
+      content: {
+        text: plainMentions(message.text),
+        ...(attachments.length ? { attachments } : {}),
+        ...(message.ui ? { ui: message.ui } : {}),
+      },
     };
     const result = await runtime.host.ingest(event);
     return json({ eventId: result.eventId ?? event.eventId }, 202);

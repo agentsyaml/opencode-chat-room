@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { JoinPolicy, Message, Participant, Room } from "../protocol/room.ts";
+import type { UiDocument } from "../protocol/ui.ts";
 
 export type { JoinPolicy, Message, Participant, Room };
 
@@ -122,6 +123,7 @@ export default class RoomService {
     text: string,
     senderSessionID?: string,
     isQuestion = false,
+    ui?: UiDocument,
   ): Message {
     const room = this.getRoom(roomId);
     if (!room.participants.has(senderId)) {
@@ -139,6 +141,7 @@ export default class RoomService {
       text: trimmed,
       createdAt: Math.max(Date.now(), (room.messages.at(-1)?.createdAt ?? 0) + 1),
       ...(isQuestion ? { isQuestion: true } : {}),
+      ...(ui ? { ui } : {}),
     };
     room.messages.push(message);
     this.trimMessages(room);

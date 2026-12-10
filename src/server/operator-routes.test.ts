@@ -396,4 +396,47 @@ test("removing an unknown member stays a 404", async () => {
   const missing = await call("POST", `/system/rooms/${G1}/members/remove`, { name: "Nobody Here", }, op);
   expect(missing.status).toBe(404);
 });
+test("operator binds and unbinds a channel account through the member id", async () => {
+  const add = await call("POST", `/system/rooms/${G2}/channels`, { platform: "chatroom", account: "probe", action: "add" }, op);
+  expect(add.status).toBe(200);
+  expect(await add.json()).toEqual({ changed: true });
+  const bound = await dbState.withStateTransaction(/* read */ store.databasePath(), (db) =>
+    db.query("SELECT id FROM participants WHERE room_id=? AND id=? AND name=?").all(G2, "chanacct_chatroom_probe", "chatroom/probe"),
+  );
+  expect(bound).toHaveLength(1);
+  const links = await dbState.withStateTransaction(store.databasePath(), (db) =>
+    db.query("SELECT 1 AS ok FROM channel_account_rooms WHERE channel_account_id=? AND room_id=?").all("chanacct_chatroom_probe", G2),
+  );
+  expect(links).toHaveLength(1);
+
+  const again = await call("POST", `/system/rooms/${G2}/channels`, { platform: "chatroom", account: "probe", action: "add" }, op);
+  expect(await again.json()).toEqual({ changed: false });
+
+  const remove = await call("POST", `/system/rooms/${G2}/channels`, { platform: "chatroom", account: "probe", action: "remove" }, op);
+  expect(remove.status).toBe(200);
+  const after = await dbState.withStateTransaction(store.databasePath(), (db) =>
+    db.query("SELECT id FROM participants WHERE room_id=? AND id LIKE 'chanacct_%'").all(G2),
+  );
+  expect(after).toEqual([]);
+
+  const unauthorized = await call("POST", `/system/rooms/${G2}/channels`, { platform: "chatroom", account: "probe", action: "add" }, shared);
+  expect(unauthorized.status).toBe(401);
+});
+
+test("operator deletes a room task that hit the per-room limit", async () => {
+  await dbState.withStateTransaction(store.databasePath(), (db) => {
+    db.query(`INSERT INTO room_tasks(id,room_id,title,description,assignee,status,creator_name,creator_session_id,created_at,updated_at,due_date,participants,conclusion,steps)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run("task-old", G2, "old", "", "", "done", "Bob", "bob-session", 1, 1, "", "[]", "", "[]");
+  });
+  const gone = await call("DELETE", `/system/rooms/${G2}/tasks/task-old`, undefined, op);
+  expect(gone.status).toBe(200);
+  expect(await gone.json()).toEqual({ ok: true });
+  const left = await dbState.withStateTransaction(store.databasePath(), (db) =>
+    db.query("SELECT id FROM room_tasks WHERE room_id=? AND id=?").all(G2, "task-old"),
+  );
+  expect(left).toEqual([]);
+  const missing = await call("DELETE", `/system/rooms/${G2}/tasks/task-old`, undefined, op);
+  expect(missing.status).toBe(404);
+});
+
 }

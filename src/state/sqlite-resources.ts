@@ -1,7 +1,15 @@
 import { openStateDatabase } from "./sqlite-database.ts";
+import type { StateDatabase } from "./sqlite.ts";
 import { immediate } from "./sqlite-transaction.ts";
 
 export type StoredResource = { id: string; roomID: string; name: string; mimeType: string; size: number; createdAt: number; uploaderSessionID?: string | null; uploaderName?: string | null };
+export function insertResourceRow(db: StateDatabase, resource: StoredResource): boolean {
+  if (!db.query("SELECT 1 FROM rooms WHERE id=?").get(resource.roomID)) return false;
+  db.query("INSERT INTO resources(id,room_id,name,mime_type,size,created_at,uploader_session_id,uploader_name) VALUES(?,?,?,?,?,?,?,?)")
+    .run(resource.id, resource.roomID, resource.name, resource.mimeType, resource.size, resource.createdAt, resource.uploaderSessionID ?? null, resource.uploaderName ?? null);
+  return true;
+}
+
 export async function putResource(file: string, resource: StoredResource): Promise<boolean> {
   const db = await openStateDatabase(file);
   return immediate(db, () => {

@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Message } from "../rooms/room-service.ts";
 import {
   formatNotificationLines,
+  isChannelRelay,
   loadRegistry,
   loadRooms,
   readQuestionExcerpt,
@@ -175,7 +176,12 @@ export function createNotifier(deps: {
       await deps.bumpQueued(batch.roomId, sessionID, admission.maxTs);
       return { url, status: entry.protocol === "v2" ? 200 : 204 };
     }
-    const addressedTs = admission.items.filter((message) => explicitlyAddresses(message, entry.name, sessionID, roomKind))
+    // Only the room's reception agent answers a channel: its work moves to the
+    // background the moment a relay lands, with no @ needed. Every other agent
+    // keeps the ordinary rule and is interrupted only when someone names it.
+    const addressedTs = admission.items
+      .filter((message) => explicitlyAddresses(message, entry.name, sessionID, roomKind)
+        || (reception && isChannelRelay(message.text)))
       .reduce((max, message) => Math.max(max, message.createdAt), 0);
     const [currentRegistry, currentRooms] = await Promise.all([loadRegistry(), loadRooms()]);
     const currentEntry = currentRegistry[batch.roomId]?.[sessionID];

@@ -1,11 +1,22 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { formatRoomPreview, formatSystemMessage, systemMessageKind } from "../../src/server/assets/chat/system-messages.js";
+import { formatRelayMessage, formatRoomPreview, formatSystemMessage, systemMessageKind } from "../../src/server/assets/chat/system-messages.js";
 import { app } from "../../src/server/assets/chat/state.js";
 
 const say = (text: string) => formatSystemMessage({ senderId: "system", text }, app);
 const t = (app as unknown as { t: (key: string, values?: Record<string, string>) => string }).t;
+
+test("a relay card hides provider ids and keeps the body", () => {
+  const feishu = "[Feishu feishu-main] message_id=om_x room_id=oc_y open_id=ou_z: 在吗";
+  const local = "[Chatroom inner] message_id=abc room_id=def:\n\n状态汇报";
+  expect(systemMessageKind({ text: feishu })).toBe("relay");
+  expect(systemMessageKind({ text: local })).toBe("relay");
+  const body = formatRelayMessage({ text: feishu }, app);
+  expect(body).toBe("在吗");
+  expect(body).not.toContain("message_id");
+  expect(formatRelayMessage({ text: local }, app)).toBe("状态汇报");
+});
 
 // One natural EN and ZH line per pattern in system-messages.js. Add a row here
 // whenever the server starts emitting a new system message.

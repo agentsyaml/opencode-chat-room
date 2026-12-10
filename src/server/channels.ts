@@ -36,8 +36,10 @@ import {
   isTerminalDeliveryState,
   type DeliveryRow,
   type ReceiptRow,
+  AdapterProcess,
 } from "../../packages/chat-room-channeld/src/public.ts";
 import { forwardAttachments, inboundAttachments, prepareSendPayload } from "./channel-attachments.ts";
+import { createLocalChatroomAdapter } from "./local-chatroom-adapter.ts";
 import { channelRoutes } from "./channel-routes.ts";
 import { createInboundRelay } from "./channel-inbound.ts";
 
@@ -163,6 +165,11 @@ function loadValidChannelConfig(settings: ServerSettings): ChannelConfig {
   return config;
 }
 
+/** External accounts keep the injected or default child-process adapter. */
+function depsSafeSpawn(deps: ChannelDeps): SpawnAdapter {
+  return deps.spawnAdapter ?? ((account, context) => new AdapterProcess({ ...context, account }));
+}
+
 async function activateRuntime(
   config: ChannelConfig,
   deps: ChannelDeps,
@@ -172,8 +179,10 @@ async function activateRuntime(
     publish: (origin: RuleTarget, roomId: string, message: { id: string; text: string; createdAt: number }, targets: RuleTarget[]) => Promise<void>;
   } = { publish: async () => {} };
   const inbound = createInboundRelay(config, autoSink);
+  const external: SpawnAdapter = depsSafeSpawn(deps);
   const host = createHost(config, {
-    spawnAdapter: deps.spawnAdapter,
+    spawnAdapter: (account, context) =>
+      "native" in account.adapter ? createLocalChatroomAdapter(account) : external(account, context),
     deliveryIntervalMs: deps.deliveryIntervalMs,
     onDeliveryResult: createDeliveryResultHandler(),
     prepareSendPayload,

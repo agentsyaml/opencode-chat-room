@@ -36,6 +36,7 @@ import { readAgentResource, resourceReadFailure } from "./rooms/resource-read.ts
 import { adminTool, adminToolDescription, adminToolSchema } from "./agent/admin-client.ts";
 import { runReminderTool } from "./center/reminder-client.ts";
 import { loadRoomConfig, resolveClientSettings } from "./config/file-config.ts";
+import { request } from "./center/center-client.ts";
 import { configureNotificationDelay } from "./center/notification-delay.ts";
 // ponytail: CHAT_ROOM_SERVER_URL switches to central mode (all state on a
 // central server); unset = standalone local-file mode. A chatroom.json(c)/yaml
@@ -627,6 +628,20 @@ export const server = createV1Server({
   observe: refreshSelf,
   checkInbox: (runtime, sessionID) => checkCenterInbox(runtime.center, sessionID, runtime.transport),
   wake: (runtime, sessions) => wakeSessions(runtime.center, runtime.transport, serveWakeUrl, sessions),
+  // Only a room's reception agent keeps the live conversation; its long tasks
+  // are moved to the background after ten seconds instead of blocking a reply.
+  receptionOf: async (runtime, sessionID) => {
+    if (!centerUrl) return false;
+    const name = loadRoomConfig()?.client?.participant;
+    if (!name) return false;
+    const rooms = await request(runtime.center, "/rooms?sessionID=" + encodeURIComponent(sessionID), "GET") as unknown as Array<{
+      joined?: unknown; receptionAgent?: unknown; receptionAgents?: string[];
+    }> | undefined;
+    if (!Array.isArray(rooms)) return false;
+    return rooms.some((room) => room.joined === true && (
+      room.receptionAgent === name || (Array.isArray(room.receptionAgents) && room.receptionAgents.includes(name))
+    ));
+  },
   central: Boolean(centerUrl),
 });
 export const setup = createV2Setup({

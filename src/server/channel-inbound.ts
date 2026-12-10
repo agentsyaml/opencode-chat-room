@@ -64,7 +64,9 @@ export function createInboundRelay(config: ChannelConfig, auto?: {
             name: channel.name,
             host: "channeld",
           });
-          const message = svc.addEvent(route.to.room, body);
+          // The account is the sender: the web client shows its name on the
+          // relay card, so a channel message never looks like a system event.
+          const message = svc.sendMessage(route.to.room, channel.accountId, body, channel.accountId);
           // The room message id is the only handle a reply needs: it resolves
           // back to the exact chat this message came from.
           db.exec(

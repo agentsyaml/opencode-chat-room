@@ -361,6 +361,9 @@ export class ChannelHost {
     for (const rule of rules) {
       for (const target of rule.to) {
         let endpoint = toEndpoint(this.#config, rule.id, target);
+        const targetAccount = this.#config.accounts.find((item) => item.id === endpoint.accountId);
+        // A local forward must explicitly select one destination.
+        if (targetAccount && "native" in targetAccount.adapter && (automatic || !requestedTarget)) continue;
         if (target.room === "*") {
           // A wildcard rule delivers to the requested chat on the same platform
           // and account; without a requested target it has nowhere to go.
@@ -370,6 +373,12 @@ export class ChannelHost {
         }
         if (requestedTarget && !sameEndpoint(endpoint, requestedTarget)) continue;
         const plan = planPayload(rule, event, endpoint);
+        if (!("dropped" in plan) && targetAccount && "native" in targetAccount.adapter) {
+          plan.payload.source = event.source;
+          const sourceMessageID = event.selectedMessage?.nativeMessageId;
+          if (typeof sourceMessageID === "string" && sourceMessageID) plan.payload.sourceMessageId = sourceMessageID;
+          if (event.content?.ui) plan.payload.ui = event.content.ui;
+        }
         if ("dropped" in plan) {
           log.warn(
             `rule ${rule.id}@${rule.version} dropped delivery to ${targetKey(endpoint)}: ${plan.dropped}`,
@@ -487,7 +496,9 @@ export class ChannelHost {
       let cleanup: (() => Promise<void>) | undefined;
       try {
         const stored = JSON.parse(row.payload) as unknown;
-        if (this.#prepareSendPayload) {
+        const accountConfig = this.#config.accounts.find((item) => item.id === accountId);
+        const native = accountConfig ? "native" in accountConfig.adapter : false;
+        if (this.#prepareSendPayload && !native) {
           const prepared = await this.#prepareSendPayload(stored, adapter.capabilities);
           cleanup = prepared.cleanup;
           receipt = await adapter.send(row.deliveryId, attemptId, row.idempotencyKey, target, prepared.payload);

@@ -11,6 +11,12 @@ export type DeliveryPayload = {
   degraded?: "empty" | "unthreaded";
   parent?: MessageRef;
   attachments?: AttachmentRef[];
+  /** Set for an in-process local target, which has no provider. */
+  source?: Endpoint;
+  /** Source room message id, so a local target can anchor replies like a native message. */
+  sourceMessageId?: string;
+  /** Local-only declarative UI; external adapters never receive it. */
+  ui?: unknown;
 };
 
 export type PayloadPlan = { payload: DeliveryPayload } | { dropped: string };

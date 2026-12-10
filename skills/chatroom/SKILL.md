@@ -124,6 +124,11 @@ relay prefix such as
 acknowledged before it is investigated, and a result is reported only after it
 is verified. Keep the acknowledgement short and in the sender's language.
 
+**Bold in messages.** Put punctuation outside the bold markers. A closing `**`
+that touches `：`, `。`, `，`, `、`, `**`, `|` or a backtick stops the markdown
+engine from rendering the pair, so write `**结果**：1.2 s` and not `**结果：**1.2 s`.
+The same applies at the opening side: keep the marker on word characters.
+
 Full procedure, targets and adapter operations: `references/im.md`.
 
 ## References

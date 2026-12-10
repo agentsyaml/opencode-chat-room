@@ -1,6 +1,7 @@
 import { parseStringList, parseStringMap } from "./json-parse.ts";
 import { randomUUID } from "node:crypto";
 import type { Message, Participant, Room } from "../rooms/room-service.ts";
+import type { UiDocument } from "../protocol/ui.ts";
 import type { Registry, RegistryEntry } from "./store.ts";
 import { type SQLQueryBindings, type StateDatabase } from "./sqlite.ts";
 
@@ -9,7 +10,7 @@ export type State = { rooms: Room[]; registry: Registry };
 const ROOM_COLUMNS = "name,owner_id,created_at,kind,direct_sessions,direct_pair,description,admin_names,admin_membership_ids,owner_membership_id,successor_name,successor_membership_id,join_policy,reception_agent,reception_agents,channel_send_policy,channel_agent_accounts";
 const ROOM_FIELDS = ROOM_COLUMNS.split(",");
 const ROOM_INSERT = `INSERT INTO rooms(id,${ROOM_COLUMNS}) VALUES(?,${ROOM_FIELDS.map(() => "?").join(",")})`;
-const MESSAGE_COLUMNS = "id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,answered_by,recalled_at,recalled_by";
+const MESSAGE_COLUMNS = "id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,answered_by,recalled_at,recalled_by,ui";
 const MESSAGE_FIELDS = MESSAGE_COLUMNS.split(",");
 const MESSAGE_INSERT = `INSERT INTO messages(${MESSAGE_COLUMNS}) VALUES(${MESSAGE_FIELDS.map(() => "?").join(",")})`;
 const MESSAGE_UPSERT = `${MESSAGE_INSERT} ON CONFLICT(id) DO UPDATE SET is_question=excluded.is_question,answer_to=excluded.answer_to,answered_by=excluded.answered_by,recalled_at=excluded.recalled_at,recalled_by=excluded.recalled_by`;
@@ -37,7 +38,8 @@ function roomValues(room: Room): SQLQueryBindings[] {
 function messageValues(message: Message): SQLQueryBindings[] {
   return [message.id, message.roomId, message.senderId, message.senderSessionID ?? null, message.text,
     message.createdAt, message.isQuestion ? 1 : 0, message.answerToMessageID ?? null,
-    message.answeredByMessageID ?? null, message.recalledAt ?? null, message.recalledBy ?? null];
+    message.answeredByMessageID ?? null, message.recalledAt ?? null, message.recalledBy ?? null,
+    message.ui ? JSON.stringify(message.ui) : null];
 }
 
 function mutableMessageValues(message: Message): SQLQueryBindings[] {
@@ -171,6 +173,15 @@ export function readRoomSummaries(db: StateDatabase): RoomSummary[] {
   return rows.map((row) => ({ id: String(row.id), name: String(row.name), latestMsgTs: Number(row.latestMsgTs) }));
 }
 
+function parseUiColumn(raw: unknown): UiDocument | undefined {
+  try {
+    const parsed = JSON.parse(String(raw)) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as UiDocument : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function readState(db: StateDatabase): State {
   const roomRows = db.query("SELECT id,name,owner_id,created_at,kind,direct_sessions,direct_pair,description,admin_names,admin_membership_ids,owner_membership_id,successor_name,successor_membership_id,join_policy,reception_agent,reception_agents,channel_send_policy,channel_agent_accounts FROM rooms ORDER BY created_at,id").all() as Array<Record<string, string | number | null>>;
   const rooms = roomRows.map((r): Room => {
@@ -178,13 +189,13 @@ export function readState(db: StateDatabase): State {
     for (const p of db.query("SELECT id,name,joined_at FROM participants WHERE room_id=?").all(String(r.id)) as Array<Record<string, string | number>>) {
       participants.set(String(p.id), { id: String(p.id), name: String(p.name), joinedAt: Number(p.joined_at) });
     }
-    const messages = db.query("SELECT id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,answered_by,recalled_at,recalled_by FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 500").all(String(r.id)) as Array<Record<string, string | number | null>>;
+    const messages = db.query("SELECT id,room_id,sender_id,sender_session_id,text,created_at,is_question,answer_to,answered_by,recalled_at,recalled_by,ui FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 500").all(String(r.id)) as Array<Record<string, string | number | null>>;
     return { id: String(r.id), name: String(r.name), ownerId: String(r.owner_id), createdAt: Number(r.created_at), kind: r.kind === "direct" ? "direct" : "group", ...(r.description ? { description: String(r.description) } : {}), ...(r.admin_names ? { adminIds: parseStringList(r.admin_names as string | null) ?? [] } : {}), ...(r.admin_membership_ids ? { adminMembershipIDs: parseStringList(r.admin_membership_ids as string | null) ?? [] } : {}), ...(r.owner_membership_id ? { ownerMembershipID: String(r.owner_membership_id) } : {}), ...(r.successor_name ? { successorId: String(r.successor_name) } : {}), ...(r.successor_membership_id ? { successorMembershipID: String(r.successor_membership_id) } : {}), ...(r.join_policy ? { joinPolicy: String(r.join_policy) as Room["joinPolicy"] } : {}), ...(r.reception_agent ? { receptionAgent: String(r.reception_agent) } : {}),
       ...(r.reception_agents ? { receptionAgents: parseStringList(r.reception_agents as string | null) ?? [] } : {}),
       ...(r.channel_send_policy ? { channelSendPolicy: String(r.channel_send_policy) as Room["channelSendPolicy"] } : {}),
       ...(r.channel_agent_accounts ? { channelAgentAccounts: parseStringMap(r.channel_agent_accounts as string | null) ?? {} } : {}), ...(r.direct_sessions ? { directSessionIDs: parseStringList(r.direct_sessions as string | null) ?? [] } : {}), ...(r.direct_pair ? { directPair: String(r.direct_pair) } : {}), participants,
       messages: messages.reverse().map((m) => ({ id: String(m.id), roomId: String(m.room_id), senderId: String(m.sender_id),
-         text: String(m.text), createdAt: Number(m.created_at), ...(m.sender_session_id ? { senderSessionID: String(m.sender_session_id) } : {}), ...(m.is_question ? { isQuestion: true } : {}), ...(m.answer_to ? { answerToMessageID: String(m.answer_to) } : {}), ...(m.answered_by ? { answeredByMessageID: String(m.answered_by) } : {}), ...(m.recalled_at !== null ? { recalledAt: Number(m.recalled_at), ...(m.recalled_by ? { recalledBy: String(m.recalled_by) } : {}) } : {}) })) };
+         text: String(m.text), createdAt: Number(m.created_at), ...(m.sender_session_id ? { senderSessionID: String(m.sender_session_id) } : {}), ...(m.is_question ? { isQuestion: true } : {}), ...(m.answer_to ? { answerToMessageID: String(m.answer_to) } : {}), ...(m.answered_by ? { answeredByMessageID: String(m.answered_by) } : {}), ...(m.ui ? { ui: parseUiColumn(m.ui) } : {}), ...(m.recalled_at !== null ? { recalledAt: Number(m.recalled_at), ...(m.recalled_by ? { recalledBy: String(m.recalled_by) } : {}) } : {}) })) };
   });
   const registry: Registry = Object.create(null);
   const rows = db.query("SELECT * FROM registry").all() as Array<Record<string, string | number | null>>;

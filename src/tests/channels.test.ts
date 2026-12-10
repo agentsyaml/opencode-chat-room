@@ -1332,7 +1332,8 @@ test("integration PUT creates managed accounts and GET hides env values and path
       enabled: true,
       accounts: [{ id: "acct", platform: "telegram", pluginId, envKeys: ["API_TOKEN"] }],
     });
-    expect(controller.runtime?.config.accounts[0]?.adapter.command[0]).toBe("node");
+    const adapter = controller.runtime?.config.accounts[0]?.adapter;
+    expect(adapter && "command" in adapter ? adapter.command[0] : undefined).toBe("node");
 
     const targetsUrl = new URL(`http://center.test/rooms/${roomId}/forward-targets?sessionID=session-alice`);
     expect((await controller.handle(new Request(targetsUrl), targetsUrl))?.status).toBe(200);

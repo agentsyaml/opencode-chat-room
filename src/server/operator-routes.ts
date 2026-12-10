@@ -13,6 +13,8 @@ import { applyOwnerTransfer } from "./room-owner.ts";
 import { clearPendingAdmission } from "../center/queue.ts";
 import { removeRoomResources } from "../rooms/resources.ts";
 import { findJoinRequest, removeJoinRequest } from "../state/sqlite-state.ts";
+import { channelIdentity, ensureChannelAccountMember } from "../state/channel-entities.ts";
+import { deleteRoomTask } from "../state/sqlite-tasks.ts";
 import { joinRoomMember } from "./room-join.ts";
 
 type RoomId = string;
@@ -112,6 +114,16 @@ export async function operatorRoutes(req: Request, url: URL, options: OperatorOp
     if (owner) {
       if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
       return await transferOwner(req, decodeSegment(owner[1]!));
+    }
+    const channels = p.match(/^\/system\/rooms\/([^/]+)\/channels$/);
+    if (channels) {
+      if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return await bindChannel(req, decodeSegment(channels[1]!));
+    }
+    const task = p.match(/^\/system\/rooms\/([^/]+)\/tasks\/([^/]+)$/);
+    if (task) {
+      if (req.method !== "DELETE") return json({ error: "method not allowed" }, 405);
+      return await removeTask(decodeSegment(task[1]!), decodeSegment(task[2]!));
     }
     return json({ error: "not found" }, 404);
   } catch (error) {
@@ -346,4 +358,67 @@ async function reviewJoin(roomId: string, requestSessionID: string, approve: boo
     return { ok: true as const };
   });
   return "ok" in result ? json({ ok: true }) : json({ error: result.error }, result.status);
+}
+
+/** A name that can be stored as platform or account: no separator of its own. */
+function accountPart(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 && value.length <= 64 && !/[\s/]/.test(value) ? value : undefined;
+}
+
+/**
+ * Bind or unbind a channel account without the room-owner click: this is the
+ * operator's copy of the owner-only room route, and it writes through the same
+ * member id, participant row and event so the member list stays truthful.
+ */
+async function bindChannel(req: Request, roomId: string): Promise<Response> {
+  const body = await readJson(req);
+  if (!body) return json({ error: "invalid request" }, 400);
+  const platform = accountPart(body.platform);
+  const account = accountPart(body.account);
+  const action = body.action !== "add" && body.action !== "remove" ? undefined : body.action;
+  if (!accountPart(roomId) || !platform || !account || !action) {
+    return json({ error: "platform, account and action are required" }, 400);
+  }
+  const result = await writeSqliteStateWithDatabase(databasePath(), (svc, _registry, db) => {
+    let room: Room;
+    try { room = svc.getRoom(roomId); } catch { return { status: 404 as const, error: "not found" }; }
+    if ((room.kind ?? "group") !== "group") return { status: 409 as const, error: "channel accounts bind to group rooms" };
+    const identity = channelIdentity(platform, account);
+    if (action === "add") {
+      const existed = svc.containsParticipant(roomId, identity.accountId);
+      ensureChannelAccountMember(db, svc, { platform, account, roomId });
+      // ensureChannelAccountMember silently drops a room that vanished between
+      // the bind check and the write; report it instead of claiming success.
+      if (!svc.containsParticipant(roomId, identity.accountId)) return { status: 409 as const, error: "room is not writable" };
+      if (!existed) svc.addEvent(roomId, `${identity.name} joined the room`);
+      insertOperatorAction(db, roomId, "bind-channel", identity.name, existed ? "already bound" : "");
+      return { changed: !existed };
+    }
+    const tables = db.query("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='channel_account_rooms'").get();
+    if (tables) db.query("DELETE FROM channel_account_rooms WHERE channel_account_id=? AND room_id=?").run(identity.accountId, roomId);
+    if (svc.containsParticipant(roomId, identity.accountId)) svc.leaveRoom(roomId, identity.accountId);
+    const key = `${platform}/${account}`;
+    if (room.channelAgentAccounts) {
+      const next = Object.fromEntries(Object.entries(room.channelAgentAccounts)
+        .map(([name, list]) => [name, list.filter((entry) => entry !== key)] as const)
+        .filter(([, list]) => list.length));
+      if (Object.keys(next).length) room.channelAgentAccounts = next; else delete room.channelAgentAccounts;
+    }
+    svcAddEvent(svc, roomId, `${identity.name} left the room`);
+    insertOperatorAction(db, roomId, "unbind-channel", identity.name, "");
+    return { changed: true };
+  });
+  if ("status" in result) return json({ error: result.error }, result.status);
+  return json({ changed: result.changed });
+}
+
+/** Operator task delete: the room task limit is the reason this exists. */
+async function removeTask(roomId: string, taskId: string): Promise<Response> {
+  if (!accountPart(roomId) || !accountPart(taskId)) return json({ error: "not found" }, 404);
+  const removed = await writeSqliteStateWithDatabase(databasePath(), (_svc, _registry, db) => {
+    const gone = deleteRoomTask(db, roomId, taskId);
+    if (gone) insertOperatorAction(db, roomId, "delete-task", taskId, "");
+    return gone;
+  });
+  return removed ? json({ ok: true }) : json({ error: "task not found" }, 404);
 }

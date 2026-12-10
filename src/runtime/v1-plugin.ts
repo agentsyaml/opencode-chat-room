@@ -3,6 +3,7 @@ import type { V2Runtime } from "./v2-plugin.ts";
 import type { QueueTransport } from "../center/queue-transport.ts";
 import { fileURLToPath } from "node:url";
 import { request } from "../center/center-client.ts";
+import { backgroundAtCompatibleRegisteredHost, discoverCompatibleRegisteredHost } from "./background.ts";
 
 const bundledSkillsPath = fileURLToPath(new URL("../../skills", import.meta.url));
 
@@ -16,6 +17,8 @@ export function createV1Server(deps: {
   wake(runtime: V2Runtime, sessions: ReadonlySet<string>): Promise<void>;
   central: boolean;
   hasRooms?(runtime: V2Runtime, sessionID: string): Promise<boolean>;
+  /** True when this session is the reception agent of a joined room. */
+  receptionOf?(runtime: V2Runtime, sessionID: string): Promise<boolean>;
 }) : Plugin {
   return async (input) => {
     const sessions = new Set<string>();
@@ -31,6 +34,9 @@ export function createV1Server(deps: {
       // Only a session that actually belongs to a room stops using the host dialog.
       return Array.isArray(rooms) && rooms.some((room) => (room as { joined?: unknown }).joined === true);
     });
+    // A reception agent must never hold a live conversation behind a long tool.
+    // Ten seconds is the agreed ceiling; past it the host moves the work aside.
+    const slowRuns = new Map<string, ReturnType<typeof setTimeout>>();
     let timer: ReturnType<typeof setInterval> | undefined;
     if (deps.central) {
       const sweep = (pollInbox: boolean) => void deps.run(runtime, async () => {
@@ -64,10 +70,28 @@ export function createV1Server(deps: {
           template: "Use the room tool to handle the chat room command. Arguments: $ARGUMENTS",
         };
       },
-      dispose: async () => { if (timer) clearInterval(timer); },
+      dispose: async () => {
+        if (timer) clearInterval(timer);
+        for (const slow of slowRuns.values()) clearTimeout(slow);
+        slowRuns.clear();
+      },
       // A session that belongs to a room must ask there, where the question is recorded
       // and every member sees it. Questions asked through the host dialog reach one person.
       "tool.execute.before": async (hook: { tool: string; sessionID: string }) => {
+        if (hook.tool !== "room" && hook.tool !== "admin" && deps.receptionOf) {
+          try {
+            if (await deps.run(runtime, () => deps.receptionOf!(runtime, hook.sessionID))) {
+              const previous = slowRuns.get(hook.sessionID);
+              if (previous) clearTimeout(previous);
+              slowRuns.set(hook.sessionID, setTimeout(() => {
+                slowRuns.delete(hook.sessionID);
+                void discoverCompatibleRegisteredHost()
+                  .then((host) => host ? backgroundAtCompatibleRegisteredHost(hook.sessionID, host) : undefined)
+                  .catch(() => {});
+              }, 10_000));
+            }
+          } catch { /* a host that cannot answer must not block the tool */ }
+        }
         if (hook.tool !== "question") return;
         let member = false;
         try {
@@ -76,6 +100,12 @@ export function createV1Server(deps: {
           return; // A center that cannot answer must not block the agent's tooling.
         }
         if (member) throw new Error("Do not ask through the host dialog while this session belongs to a room. Send the question in the room instead: room tool, action send, isQuestion true, with the room ID and enough context for the human to answer.");
+      },
+      "tool.execute.after": async (hook: { sessionID: string }) => {
+        const running = slowRuns.get(hook.sessionID);
+        if (!running) return;
+        clearTimeout(running);
+        slowRuns.delete(hook.sessionID);
       },
       "chat.message": async (event: { sessionID: string }) => {
         sessions.add(event.sessionID);

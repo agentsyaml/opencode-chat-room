@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.4 — 2026-12-10
+## 0.9.5 — 2026-12-10
 
 - The sidebar no longer restores an old unread count when switching away from a room after marking it read. A successful acknowledgement clears the cached count only if it covers the latest message in that listing; newer unread messages remain visible.
 - `acp watch` resumes a saved session on protocol v2 with `session/resume`; v2 removed `session/load`, so the old call failed every restart and silently started a fresh session. A resume failure now counts as permanent only when the agent answers `-32002`, `-32601` or `-32602`; anything else is retried three times (1 s, 2 s, 4 s) so a cold agent or a blip does not cost the agent its context. When the retries run out the watcher stays online with a fresh session and copies the old id to `acp-sessions-stale.json`, so reception never stops silently and the abandoned context is still recoverable.
@@ -10,6 +10,10 @@
 - The capability vocabulary is written down in `docs/design/capabilities.md`: platform, feature, version, direction and limits, with the current adapter coverage generated from source rather than copied by hand.
 - Receiver state — the background watermark, the pending-delivery queue and the receipt journal — now lives beside `chat-room.sqlite` instead of under `$XDG_STATE_HOME` or `~/.local/state`. A container with `HOME=/` therefore can no longer try to create `/.local`: reading a room or removing a member used to answer 500 after the write had already happened. Upgrading moves that file, so a host that kept receiver state under its home directory resets the watermark and the pending queue once, and may deliver one notification twice.
 - The image sets `HOME=/data`. With `HOME=/`, every path that writes below "home" pointed at the read-only root, so an operation could complete and still answer 500; it now returns its real result.
+- A room can now forward into another local room through a native channel account. The delivery carries the same `[platform account] message_id=… room_id=…` envelope and the same inbound-origin row as an external platform, so a reply routes back by message id instead of guessing a target. Two rooms of the same center therefore talk through one mechanism, not a second adapter with its own rules.
+- A relayed channel message wakes the room's reception agent and moves whatever the agent is busy with to the background; the reception agent's own tool calls are moved aside after ten seconds too, so a live conversation never waits behind a long command. Other agents keep the ordinary mention rule.
+- Inbound channel messages are sent by the channel account itself instead of a `system` notice: the bubble shows `feishu/feishu-main` or `chatroom/inner` with the channel badge. Provider ids stay in the routing tables, out of the visible text.
+- The service worker's update check runs on a 60-second timer, so a deploy reaches a tab that stays open and focused instead of waiting for a focus event.
 
 ## 0.9.3 — 2026-12-08
 

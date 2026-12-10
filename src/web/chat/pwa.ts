@@ -2,7 +2,9 @@
 // hold a draft or a reply in progress, so the person decides when to apply it.
 import type { App } from "./app-types.js";
 
-const UPDATE_CHECK_MS = 30 * 60 * 1000;
+// A deploy must show up in a tab that stays open: 30-minute event-only checks
+// meant a release during a work session never prompted at all.
+const UPDATE_CHECK_MS = 60 * 1000;
 
 interface PrecacheMessage {
   type?: unknown;
@@ -99,8 +101,12 @@ export function initPwa(app: App) {
     const now = Date.now();
     if (now - lastCheck < UPDATE_CHECK_MS) return;
     lastCheck = now;
-    registration.update().catch(() => {});
+    // A failed check must not start the cooldown over: offline must retry.
+    registration.update().catch(() => { lastCheck = 0; });
   };
+  // A tab left open and focused fires no focus/visibility event, so check on a
+  // timer too; otherwise a deploy during a session never prompts.
+  window.setInterval(checkForUpdate, UPDATE_CHECK_MS);
 
   // A deploy should land without a click: apply the new worker while the tab is
   // hidden, so nothing half-typed is lost and no one keeps a stale cache.

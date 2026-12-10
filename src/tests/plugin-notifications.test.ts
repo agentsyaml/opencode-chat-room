@@ -88,6 +88,30 @@ describe.serial("local V2 notification admission", () => {
     expect(bumps).toBe(1);
   });
 
+  test("only the reception agent backgrounds on a relayed channel message", async () => {
+    const run = async (withReception: boolean, label: string) => {
+      const room = `room-${crypto.randomUUID()}`;
+      const session = `${label}-session`;
+      await setRegistry({ [room]: { [session]: {
+        serverUrl: "", apiPrefix: "/api", protocol: "v2", name: label, lastReadTs: 0,
+      } } });
+      if (withReception) await store.writeState((service) => { service.getRoom(room).receptionAgent = label; });
+      let backgrounds = 0;
+      const target = notifier({
+        protocol: "v2",
+        backgroundSession: async () => { backgrounds++; return true; },
+        promptQueue: async (_sid, id, _text, delivery) => ({ id, sessionID: session, delivery }),
+      }, async () => true);
+      const relay = { ...msg, id: `relay-${label}`, roomId: room, senderSessionID: "chanacct_feishu_feishu-main",
+        senderId: "chanacct_feishu_feishu-main",
+        text: "[Feishu feishu-main] message_id=om_1 room_id=oc_1 open_id=ou_1: 在吗", createdAt: 700 };
+      await target.notifyTarget(session, { roomId: room, roomName: "dev", messages: [relay] });
+      return backgrounds;
+    };
+    expect(await run(true, "bob")).toBe(1);
+    expect(await run(false, "eve")).toBe(0);
+  });
+
   test("steers ordinary notifications and identifies the originating room", async () => {
     const room = `room-${crypto.randomUUID()}`;
     await setRegistry({ [room]: { [sessionID]: {

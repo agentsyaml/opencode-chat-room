@@ -51,6 +51,8 @@ type ManagedAccount = {
   platform: string;
   pluginId: string;
   env?: Record<string, string>;
+  /** Local in-process account, preserved across managed saves. */
+  native?: boolean;
 };
 
 const IDENTIFIER = /^[A-Za-z0-9._-]{1,128}$/;
@@ -288,6 +290,7 @@ function readManaged(): ManagedState | undefined {
       platform: account.platform,
       pluginId: IDENTIFIER.test(pluginId) ? pluginId : "",
       env: account.env,
+      ...("native" in account.adapter ? { native: true } : {}),
     };
   });
   return { config, accounts, rules: config.rules, inbound: config.inbound, text };
@@ -408,14 +411,22 @@ async function putIntegration(req: Request, control: IntegrationControl): Promis
   let config: ChannelConfig;
   let rawAccounts: Array<Record<string, unknown>>;
   try {
-    accounts = parseAccounts(body.value.accounts, previous);
+    const local = previous?.accounts.filter((account) => account.native) ?? [];
+    const localIds = new Set(local.map((account) => account.id));
+    const incoming = Array.isArray(body.value.accounts)
+      ? body.value.accounts.filter((item) => !isRecord(item) || !localIds.has(String(item.id)))
+      : body.value.accounts;
+    accounts = Array.isArray(incoming) && incoming.length === 0 && local.length > 0
+      ? [...local]
+      : parseAccounts(incoming, previous);
+    if (!accounts.some((account) => account.native)) accounts.push(...local);
     rawAccounts = accounts.map((account) => {
-      const plugin = readPlugin(account.pluginId)!;
+      const plugin = account.native ? undefined : readPlugin(account.pluginId)!;
       return {
         id: account.id,
         platform: account.platform,
-        pluginId: account.pluginId,
-        adapter: { command: ["node", plugin.file] },
+        ...(account.native ? {} : { pluginId: account.pluginId }),
+        adapter: account.native ? { native: "chatroom" as const } : { command: ["node", plugin!.file] },
         ...(account.env ? { env: account.env } : {}),
       };
     });

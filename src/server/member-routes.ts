@@ -100,15 +100,28 @@ export async function memberRoutes(req: Request, url: URL): Promise<Response | u
     const roomID = decodeURIComponent(match[1]!);
     if (match[2] === "channels") return json({ channels: await readChannelMembers(roomID) });
     if (match[2] === "members") {
-      const channelNames = new Set((await readChannelMembers(roomID)).map((channel) => channel.name));
+      const channels = await readChannelMembers(roomID);
+      const channelNames = new Set(channels.map((channel) => channel.name));
       return json(await readState((svc, registry) => {
-        svc.getRoom(roomID);
-        return Object.entries(registry[roomID] ?? {}).map(([sessionID, entry]) => ({
+        const participants = new Set(svc.getParticipants(roomID).map((participant) => participant.id));
+        const members = Object.entries(registry[roomID] ?? {}).map(([sessionID, entry]) => ({
           sessionID, membershipID: entry.membershipID!, name: entry.name, ...(entry.protocol ? { protocol: entry.protocol } : {}),
           ...(entry.host ? { host: entry.host } : {}),
           type: channelNames.has(entry.name) ? "channel" : entry.protocol === "v1" || entry.protocol === "v2" || Boolean(entry.host) ? "agent" : "human",
           activity: memberActivity(entry),
         }));
+        // A bound channel account is a real member with a participant row but no
+        // registry session, so the list has to add it from its account id; other-
+        // wise the panel shows a room empty of the very account relaying into it.
+        const seen = new Set(members.map((member) => member.name));
+        for (const channel of channels) {
+          if (seen.has(channel.name) || !participants.has(channel.id)) continue;
+          members.push({
+            sessionID: channel.id, membershipID: channel.id, name: channel.name,
+            type: "channel", activity: { state: "unknown", observedAt: null },
+          });
+        }
+        return members;
       }));
     }
     const registry = await readState((svc, entries) => { svc.getRoom(roomID); return entries[roomID] ?? {}; });

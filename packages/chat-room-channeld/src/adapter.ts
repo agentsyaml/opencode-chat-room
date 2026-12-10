@@ -74,6 +74,13 @@ const ADAPTER_NODE_OPTIONS = [
  * Adapter children execute uploaded .ts plugins, so they get Node's full
  * TypeScript transform; the server process itself stays strip-only.
  */
+function adapterCommand(account: AccountConfig): string[] {
+  if (!("command" in account.adapter)) {
+    throw new Error(`adapter ${account.id} is native and has no command`);
+  }
+  return account.adapter.command;
+}
+
 export function adapterChildEnv(account: AccountConfig): NodeJS.ProcessEnv {
   const env = { ...process.env, ...account.env };
   let options = env.NODE_OPTIONS?.trim() ?? "";
@@ -242,7 +249,7 @@ export class AdapterProcess {
 
   async start(): Promise<void> {
     if (this.#child) throw new Error(`adapter ${this.#account.id} already started`);
-    const [command, ...args] = this.#account.adapter.command;
+    const [command, ...args] = adapterCommand(this.#account);
     if (!command) throw new Error(`adapter ${this.#account.id} has an empty command`);
     const child = spawn(command, args, {
       stdio: ["pipe", "pipe", "pipe"],
@@ -302,7 +309,7 @@ export class AdapterProcess {
    */
   async probe(): Promise<{ platform?: string; capabilities?: AdapterCapabilities }> {
     if (this.#child) throw new Error(`adapter ${this.#account.id} already started`);
-    const [command, ...args] = this.#account.adapter.command;
+    const [command, ...args] = adapterCommand(this.#account);
     if (!command) throw new Error(`adapter ${this.#account.id} has an empty command`);
     const child = spawn(command, args, {
       stdio: ["pipe", "pipe", "pipe"],

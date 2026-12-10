@@ -5,10 +5,20 @@ import { setRoomPreview } from "./system-messages.js";
 import { renderSystemRow } from "./system-events.js";
 import { renderUiDocument, type ChatUi } from "./ui-message.js";
 import { installEditor, type EditorElement } from "./editor.js";
-import { adminAgentBadge, isAdminAgent } from "./admin-badge.js";
+import { adminAgentBadge, isAdminAgent, channelBadge } from "./admin-badge.js";
 import { initMessagePolling } from "./message-polling.js";
 import { iconNode } from "./icons.js";
 import type { App, ChatError, Message, Room, RoomEntry } from "./app-types.js";
+
+// A channel relay carries provider ids in its envelope; the module keeps the
+// body separate so the bubble shows what a reader sent, not the ids.
+const RELAY_ENVELOPE = /^\[[^\]]+\]\s+message_id=\S+(?:\s+room_id=\S+)?(?:\s+open_id=\S+)?: ?/;
+export function relayBody(text: string | undefined): string | undefined {
+  const raw = String(text ?? "");
+  const match = RELAY_ENVELOPE.exec(raw);
+  return match ? raw.slice(match[0].length) : undefined;
+}
+
 
 export function initMessages(app: App): void {
   const $ = app.$;
@@ -266,6 +276,7 @@ export function initMessages(app: App): void {
     row.dataset.sender = message.senderId;
     row.dataset.ts = String(message.createdAt);
     row.dataset.msgId = message.id;
+    const body_ = relayBody(message.text);
     if (message.senderId === "system") {
       renderSystemRow(row, message, app);
     } else {
@@ -273,13 +284,16 @@ export function initMessages(app: App): void {
       const own = isOwnMessage(message, app);
       const sender = direct
         ? app.state.room?.participants?.find((person) => person.id === message.senderId)?.name || app.t("guest")
-        : message.senderId;
+        : body_ !== undefined
+          ? app.state.room?.participants?.find((person) => person.id === message.senderId)?.name || message.senderId
+          : message.senderId;
       row.className = `msg${own ? " own" : ""}`;
       row.dataset.initial = Array.from<string>((own ? app.state.myName : sender).trim())[0]?.toLocaleUpperCase() || "?";
       const meta = document.createElement("div"), name = document.createElement("span"), time = document.createElement("span");
       meta.className = "msg-meta";
       name.className = "msg-name";
       name.textContent = own ? app.t("you") : sender;
+      if (body_ !== undefined && !own) meta.append(channelBadge(app));
       time.className = "msg-time";
       time.textContent = app.messageTime(message.createdAt);
       meta.append(name);
@@ -288,7 +302,7 @@ export function initMessages(app: App): void {
       const body = document.createElement("div");
       body.className = "msg-text";
       if (message.ui) body.append(renderUiDocument(app, message.roomId || app.state.room?.id || "", message.id, message.ui));
-      else renderMarkdown(body, message.text, app);
+      else renderMarkdown(body, body_ ?? message.text, app);
       const content = document.createElement("div");
       content.className = "msg-content";
       const stack = document.createElement("div");
@@ -313,7 +327,7 @@ export function initMessages(app: App): void {
       feedback.className = "message-copy-feedback"; feedback.dataset.flashOutput = ""; feedback.dataset.i18n = "copyMessage";
       feedback.hidden = true; feedback.setAttribute("role", "status"); feedback.setAttribute("aria-live", "polite"); feedback.textContent = app.t("copyMessage");
       copy.append(icon, feedback);
-      copy._copyText = String(message.text ?? "");
+      copy._copyText = String(body_ ?? message.text ?? "");
       row.append(copy);
     }
     if (message.pending) row.classList.add("pending");

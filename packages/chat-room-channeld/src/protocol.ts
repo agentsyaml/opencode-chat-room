@@ -114,6 +114,8 @@ export interface IngestEvent {
     attachmentRefs?: string[];
     attachments?: AttachmentRef[];
     mentions?: Array<{ id: string; name: string }>;
+    /** Declarative UI for an in-process local target; external adapters drop it. */
+    ui?: unknown;
   };
   selectedMessage?: MessageRef;
   requestedTarget?: Endpoint;

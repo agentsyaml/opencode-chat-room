@@ -42,9 +42,14 @@ function formatLine(line: string, app: App) {
   return line;
 }
 
+// One relay envelope for every channel: [Platform account] message_id=… room_id=…: body.
+// Provider ids route replies; they are not something a reader should see.
+const RELAY_HEADER = /^(?:\(chat_message_id=[^)]*\) )?\[([^\]]+)\] message_id=\S+\n?\s*room_id=\S+(?:\s+\w+=\S+)?:\s*/;
+
 export function formatRelayMessage(message: SystemTextRow | null | undefined, app: App) {
   // Relay rows keep resource markers: the renderer turns them into attachment cards.
   return String(message?.text ?? "")
+    .replace(RELAY_HEADER, "")
     .replace(/<at>@all<\/at>/g, `@${app.t("allMembers")}`)
     .replace(/<at>([\s\S]*?)<\/at>/g, "$1");
 }
