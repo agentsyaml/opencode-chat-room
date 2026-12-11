@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import path from "node:path";
 import os from "node:os";
-import { receiverStateDirectory } from "../state/receiver-state.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { nextPresenceSequence, receiverStateDirectory } from "../state/receiver-state.ts";
 
 const saved = {
   state: process.env.CHAT_ROOM_STATE_DIR,
@@ -29,4 +30,17 @@ test("without any setting it stays next to the home config, never at the filesys
   const dir = receiverStateDirectory();
   expect(dir).toBe(path.join(os.homedir(), ".config", "opencode", "chat-room"));
   expect(dir.startsWith("/opencode")).toBe(false);
+});
+
+test("presence sequence follows the clock, so a reset counter is never rejected as stale", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "chat-room-seq-"));
+  process.env.CHAT_ROOM_STATE_DIR = dir;
+  try {
+    expect(nextPresenceSequence("owner", 1_800_000_000_000)).toBe(1_800_000_000_000);
+    expect(nextPresenceSequence("owner", 1_800_000_000_000)).toBe(1_800_000_000_001);
+    // A clock that steps back must not lower the watermark the center already has.
+    expect(nextPresenceSequence("owner", 1_700_000_000_000)).toBe(1_800_000_000_002);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

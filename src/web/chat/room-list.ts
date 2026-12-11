@@ -133,13 +133,6 @@ function markDrop(element: HTMLElement, after: boolean) {
   dropAfter = after;
 }
 
-function dropTargetAt(x: number, y: number) {
-  const row = document.elementFromPoint(x, y)?.closest<HTMLElement>(".room-row");
-  if (!row || !row.dataset.roomId) return null;
-  const rect = row.getBoundingClientRect();
-  return { el: row, roomId: row.dataset.roomId, after: y > rect.top + rect.height / 2 };
-}
-
 // The room rows in the rail and the mobile drawer share one renderer.
 export function renderRoomOptions(app: App, list: Element | null, rooms: Room[]) {
     if (!list) return;
@@ -247,7 +240,7 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
         stepRoom(app, room.id, joined, step);
       });
       // Drag reorders inside one group; the target shows a line so a drag has
-      // one unambiguous insertion point. Coarse pointers get a hold-to-drag.
+      // one unambiguous insertion point.
       button.addEventListener("dragstart", (event) => {
         dragging = { roomId: room.id, joined };
         suppressClickUntil = Date.now() + 500;
@@ -277,46 +270,6 @@ export function renderRoomOptions(app: App, list: Element | null, rooms: Room[])
         if (!source || source.joined !== joined || source.roomId === room.id) return;
         moveRoom(app, source.roomId, room.id, after);
       });
-      // A coarse pointer cannot start an HTML5 drag, so the grip runs a pointer drag.
-      const grip = document.createElement("span");
-      grip.className = "room-grip";
-      grip.setAttribute("aria-hidden", "true");
-      grip.textContent = "⠿";
-      grip.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        dragging = { roomId: room.id, joined };
-        suppressClickUntil = Date.now() + 500;
-        button.classList.add("dragging");
-        const finish = (up: PointerEvent) => {
-          window.removeEventListener("pointermove", move);
-          window.removeEventListener("pointerup", finish);
-          window.removeEventListener("pointercancel", cancel, true);
-          dragging = null;
-          suppressClickUntil = Date.now() + 350;
-          button.classList.remove("dragging");
-          const target = dropTargetAt(up.clientX, up.clientY);
-          const after = dropAfter;
-          clearDropMark();
-          if (target && target.roomId !== room.id) moveRoom(app, room.id, target.roomId, after);
-        };
-        const cancel = () => {
-          window.removeEventListener("pointermove", move);
-          window.removeEventListener("pointerup", finish);
-          window.removeEventListener("pointercancel", cancel, true);
-          dragging = null;
-          button.classList.remove("dragging");
-          clearDropMark();
-        };
-        const move = (point: PointerEvent) => {
-          const target = dropTargetAt(point.clientX, point.clientY);
-          if (target) markDrop(target.el, target.after);
-        };
-        window.addEventListener("pointermove", move, { passive: true });
-        window.addEventListener("pointerup", finish);
-        window.addEventListener("pointercancel", cancel, true);
-      });
-      button.append(grip);
       row.append(button);
       list.append(row);
     }

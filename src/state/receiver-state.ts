@@ -190,9 +190,13 @@ export function hasAcpWatchCompletion(sessionID: string, roomID: string, service
   return row !== null && Number(row.through_ts) === throughTs;
 }
 
-export function nextPresenceSequence(ownerID: string): number {
+export function nextPresenceSequence(ownerID: string, now = Date.now()): number {
   return immediate((db) => {
-    db.query("INSERT INTO presence_sequences VALUES(?,1) ON CONFLICT(owner_id) DO UPDATE SET sequence=sequence+1").run(ownerID);
+    // The center drops any report whose sequence is at or below the last one it
+    // stored, silently. A counter that restarts (0.9.5 moved this file beside the
+    // room database) therefore dies forever, so the sequence follows the clock.
+    db.query("INSERT INTO presence_sequences VALUES(?,?) ON CONFLICT(owner_id) DO UPDATE SET sequence=MAX(sequence+1, excluded.sequence)")
+      .run(ownerID, now);
     return (db.query("SELECT sequence FROM presence_sequences WHERE owner_id=?").get(ownerID) as { sequence: number }).sequence;
   });
 }

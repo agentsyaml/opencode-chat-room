@@ -146,7 +146,7 @@ test.skipIf(!browserModule)("rooms reorder by drag, keyboard and touch without j
     expect(desktopRail.rowGap).toBeLessThanOrEqual(14 + desktopRail.scrollbar + 0.5);
     expect(desktopRail.pageOverflow).toBe(false);
 
-    // Touch: visible move buttons reorder without closing the drawer or joining.
+    // Touch: the drawer opens with no reorder handle.
     mobileBrowser = await chromium.launch({ headless: true, executablePath: process.env.CHAT_UI_BROWSER_EXECUTABLE });
     const mobile = await mobileBrowser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
     const phone = await mobile.newPage();
@@ -162,20 +162,8 @@ test.skipIf(!browserModule)("rooms reorder by drag, keyboard and touch without j
     await phone.locator("#chatView").waitFor({ state: "visible" });
     await phone.locator("#btnRoomsDrawer").click();
     await phone.locator("#roomRail.drawer-open").waitFor();
-    expect(await phone.locator("#roomListChat .room-grip:visible").count()).toBe(3);
-    const phoneBefore = await phone.locator("#roomListChat .room-row").evaluateAll((rows: Element[]) => rows.map((row) => (row as HTMLElement).dataset.roomId));
-    expect(phoneBefore.length).toBe(3);
-    // Drag the grip onto the lower half of the second row with pointer events.
-    await phone.evaluate(() => {
-      const rows = [...document.querySelectorAll<HTMLElement>("#roomListChat .room-row")];
-      const grip = rows[0]!.querySelector<HTMLElement>(".room-grip")!;
-      const target = rows[1]!.getBoundingClientRect();
-      const start = grip.getBoundingClientRect();
-      grip.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: start.x + 2, clientY: start.y + 2 }));
-      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: target.x + 10, clientY: target.y + target.height - 4 }));
-      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: target.x + 10, clientY: target.y + target.height - 4 }));
-    });
-    // Grip drag is exercised manually on a coarse pointer; the DOM keeps the drawer open.
+    expect(await phone.locator("#roomListChat .room-grip").count()).toBe(0);
+    expect(await phone.locator("#roomListChat .room-row").count()).toBe(3);
     expect(await phone.locator("#roomRail").evaluate((node: Element) => node.classList.contains("drawer-open"))).toBe(true);
     expect(await phone.locator("#chatView").isVisible()).toBe(true);
 

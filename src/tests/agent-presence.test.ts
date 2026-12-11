@@ -42,7 +42,10 @@ test("splits reports into backend-sized batches with independent sequences", asy
   const batches: Array<{ sequence: number; sessions: unknown[] }> = [];
   globalThis.fetch = (async (_url, init) => { batches.push(JSON.parse(String(init?.body))); return new Response("{}", { status: 200 }); }) as typeof fetch;
   await reportAgentPresence({ host: host(async () => ({})), ownerID: ownerID(), center, sessionIDs: new Set(Array.from({ length: 201 }, (_, i) => `s${i}`)), current: async () => true });
-  expect(batches.map(({ sequence, sessions }) => [sequence, sessions.length])).toEqual([[1, 200], [2, 1]]);
+  expect(batches.map(({ sessions }) => sessions.length)).toEqual([200, 1]);
+  // Sequences follow the clock and stay strictly increasing across batches.
+  expect(batches[0]!.sequence).toBeGreaterThan(0);
+  expect(batches[1]!.sequence).toBeGreaterThan(batches[0]!.sequence);
 });
 
 test("a superseded slow reporter cannot upload after lease expiry", async () => {
@@ -63,6 +66,7 @@ test("a superseded slow reporter cannot upload after lease expiry", async () => 
     await reportAgentPresence({ host: host(active), ownerID: owner, center, sessionIDs: new Set(["s"]), current: async () => true });
     finishFirst({});
     await a;
-    expect(payloads.map((payload) => payload.sequence)).toEqual([2]);
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]!.sequence).toBeGreaterThan(0);
   } finally { Date.now = savedNow; }
 });

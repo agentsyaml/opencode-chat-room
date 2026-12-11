@@ -548,12 +548,19 @@ export function initIntegrations(app: App) {
     return values;
   }
 
-  const fillPlugins = (selected: string) => {
+  const fillPlugins = (selected: string, builtin?: string) => {
     accountPlugin.textContent = "";
     const plugins = pluginsOf(data);
     if (!plugins.length) {
       const option = document.createElement("option");
       option.value = ""; option.textContent = text("integrationsPluginFirst");
+      accountPlugin.append(option);
+    }
+    // A platform built-in account has no uploaded plugin: show its platform so
+    // the dialog never falls back to an unrelated plugin and rewrites it.
+    if (builtin !== undefined && !plugins.some((plugin) => plugin.pluginId === selected)) {
+      const option = document.createElement("option");
+      option.value = selected; option.textContent = builtin;
       accountPlugin.append(option);
     }
     for (const plugin of plugins) {
@@ -562,11 +569,12 @@ export function initIntegrations(app: App) {
       option.textContent = `${plugin.name} · ${plugin.platform}`;
       accountPlugin.append(option);
     }
-    accountPlugin.value = plugins.some((plugin) => plugin.pluginId === selected) ? selected : plugins[0]?.pluginId || "";
+    accountPlugin.value = plugins.some((plugin) => plugin.pluginId === selected) ? selected
+      : builtin !== undefined ? selected : plugins[0]?.pluginId || "";
   }
 
   /** Stable once saved; a blank ID is only a convenience for new accounts. */
-  function newAccountId(plugin: IntegrationPlugin | undefined) {
+  function newAccountId(plugin: { platform?: string } | undefined) {
     const prefix = String(plugin?.platform || "account").replace(/[^A-Za-z0-9._-]/g, "") || "account";
     const bytes = crypto.getRandomValues(new Uint8Array(4));
     return `${prefix}-${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
@@ -613,7 +621,9 @@ export function initIntegrations(app: App) {
     accountId.value = account?.id || "";
     accountId.readOnly = Boolean(account);
     hideAccountError();
-    fillPlugins(account?.pluginId || presetPlugin);
+    fillPlugins(account?.pluginId || presetPlugin, account ? account.platform || account.pluginId : undefined);
+    // The plugin decides the account's platform, so an existing account keeps it.
+    accountPlugin.disabled = Boolean(account);
     syncAccountSchema();
     accountEnv.textContent = "";
     const keys = account?.envClear ? account.storedKeys : account?.envKeys || [];
@@ -635,8 +645,12 @@ export function initIntegrations(app: App) {
     const draft = accountDraft;
     if (!draft) return;
     hideAccountError();
-    const pluginId = accountPlugin.value;
-    const plugin = pluginsOf(data).find((item) => item.pluginId === pluginId);
+    // An existing account keeps the plugin it was created with, including the
+    // platform built-in cases that have no uploaded plugin to pick from.
+    const pluginId = draft.id ? draft.pluginId : accountPlugin.value;
+    const plugin = draft.id
+      ? { pluginId: draft.pluginId, platform: draft.platform }
+      : pluginsOf(data).find((item) => item.pluginId === pluginId);
     if (!plugin) return showAccountError(text("integrationsAccountInvalid"));
     const id = draft.id || accountId.value.trim() || newAccountId(plugin);
     if (!IDENTIFIER.test(id)) return showAccountError(text("integrationsAccountInvalid"));

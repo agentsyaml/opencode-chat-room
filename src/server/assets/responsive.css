@@ -289,6 +289,9 @@
   .admin-check input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
   .admin-dialog .admin-select { display: block; box-sizing: border-box; width: 100%; min-width: 0; min-height: 40px; padding: 6px 32px 6px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background-color: var(--surface); font: inherit; }
   .admin-dialog .admin-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .admin-account-add { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .admin-account-add .admin-select { flex: 1 1 auto; width: auto; }
+  .admin-account-add .btn { flex: none; white-space: nowrap; }
   .admin-enrollment { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--accent-soft); }
   @media (max-width: 620px) {
     .admin-dialog { padding: 15px; }

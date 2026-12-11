@@ -149,7 +149,7 @@ export function initAdmin(app: App) {
     managerLegend.append(fieldIcon("fluent-people-24"), managerTitle);
     app.setText(addButton, "channelAccountsAdd");
     addButton.type = "button";
-    addRow.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:8px";
+    addRow.className = "admin-account-add";
     addRow.append(addSelect, addButton);
     accountManager.append(managerLegend, accountRows, addRow, accountStatus);
     block.append(agents, policy, policyHint, accountManager, agentChannels);
@@ -223,11 +223,19 @@ export function initAdmin(app: App) {
   function renderAccountManager() {
     accountManager.hidden = !channelEditable || !channelManageable;
     accountRows.replaceChildren(...channelAccounts.map((account) => {
-      const row = el("div", "admin-check"), key = el("small", "", `${account.platform}/${account.account}`);
-      key.style.marginInlineStart = "auto"; key.style.color = "var(--ink-3)";
+      const row = el("div", "admin-check");
+      const key = `${account.platform}/${account.account}`;
+      // name is the display label; repeat the id only when it says something else.
+      row.append(el("span", "", account.name));
+      if (account.name !== key) {
+        const small = el("small", "", key);
+        small.style.marginInlineStart = "auto"; small.style.color = "var(--ink-3)";
+        row.append(small);
+      }
       const remove = el("button", "btn ghost small", app.t("removeMember"));
       remove.type = "button"; remove.dataset.platform = account.platform; remove.dataset.account = account.account;
-      row.append(el("span", "", account.name), key, remove);
+      remove.style.marginInlineStart = "auto";
+      row.append(remove);
       return row;
     }));
     addSelect.setAttribute("aria-label", `${app.t("channelAccountsAdd")}: ${app.t("channelMembersTitle")}`);

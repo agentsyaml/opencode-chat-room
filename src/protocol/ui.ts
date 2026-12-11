@@ -1,6 +1,8 @@
 // Canonical generative-UI message document. A2UI is only a wire encoding:
 // storage, permissions and fallback stay in this shape.
 
+import { surfaceFor } from "./a2ui-surface.ts";
+
 export const UI_MAX_BYTES = 8192;
 export const UI_FALLBACK_MAX = 5000;
 
@@ -84,30 +86,23 @@ export function uiFallbackLines(ui: UiDocument): string[] {
 // A2UI v1.0 encoding. Only Text and Button are emitted, so any A2UI renderer
 // shows the same fallback content instead of failing on an unknown component.
 export type A2uiMessage =
-  | { version: "1.0"; createSurface: { surfaceId: string; catalogId: string } }
+  | { version: "1.0"; createSurface: { surfaceId: string; catalogId?: string; components?: Array<Record<string, unknown>>; dataModel?: Record<string, unknown> } }
   | { version: "1.0"; updateComponents: { surfaceId: string; components: Array<Record<string, unknown>> } }
   | { version: "1.0"; deleteSurface: { surfaceId: string } };
 
 export const A2UI_BASIC_CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
 export function toA2ui(surfaceId: string, ui: UiDocument): A2uiMessage[] {
-  const components: Array<Record<string, unknown>> = [
-    { id: "root", component: "Column", children: ["body", ...ui.actions.map((action) => `action_${action.id}`)] },
-    { id: "body", component: "Text", text: ui.fallbackText },
-  ];
-  for (const action of ui.actions) {
-    components.push({ id: `label_${action.id}`, component: "Text", text: action.label });
-    components.push({
-      id: `action_${action.id}`,
-      component: "Button",
-      child: `label_${action.id}`,
-      action: { event: { name: action.id } },
-    });
-  }
-  return [
-    { version: "1.0", createSurface: { surfaceId, catalogId: A2UI_BASIC_CATALOG } },
-    { version: "1.0", updateComponents: { surfaceId, components } },
-  ];
+  const surface = surfaceFor(ui);
+  return [{
+    version: "1.0",
+    createSurface: {
+      surfaceId,
+      catalogId: A2UI_BASIC_CATALOG,
+      components: surface.nodes,
+      dataModel: surface.dataModel,
+    },
+  }];
 }
 
 /** Normalize an A2UI component stream. Unknown components become ignored text. */
@@ -115,9 +110,12 @@ export function fromA2ui(messages: unknown[]): { ok: true; ui: UiDocument } | { 
   const components: Array<Record<string, unknown>> = [];
   for (const message of messages) {
     if (!record(message)) continue;
-    const update = message.updateComponents;
-    if (record(update) && Array.isArray(update.components)) {
-      for (const component of update.components) if (record(component)) components.push(component);
+    // v1.0 may inline the tree in createSurface, so read both message types.
+    for (const key of ["createSurface", "updateComponents"]) {
+      const surface = message[key];
+      if (record(surface) && Array.isArray(surface.components)) {
+        for (const component of surface.components) if (record(component)) components.push(component);
+      }
     }
   }
   if (components.length === 0) return { ok: false, error: "a2ui stream has no components" };

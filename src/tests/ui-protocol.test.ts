@@ -89,6 +89,30 @@ describe("a2ui codec", () => {
     expect(decoded.ui.actions).toEqual([{ id: "ship", label: "Ship" }]);
   });
 
+  test("inlines one surface with a data model and resolvable ids", () => {
+    const card: UiDocument = {
+      version: "v1",
+      component: "card",
+      props: { title: "Deploy?", body: "now" },
+      fallbackText: "Deploy the build?",
+      actions: [{ id: "yes", label: "Deploy", style: "primary" }],
+    };
+    const messages = toA2ui("surface_1", card);
+    expect(messages).toHaveLength(1);
+    const create = (messages[0] as { createSurface: Record<string, unknown> }).createSurface;
+    expect(create.surfaceId).toBe("surface_1");
+    expect(create.dataModel).toEqual({ props: card.props });
+    const nodes = create.components as Array<Record<string, unknown>>;
+    const ids = new Set(nodes.map((node) => node.id));
+    expect(ids.has("root")).toBe(true);
+    expect(ids.has("body")).toBe(true);
+    for (const node of nodes) {
+      const refs = [node.child, ...(Array.isArray(node.children) ? node.children : [])].filter((ref): ref is string => typeof ref === "string");
+      for (const ref of refs) expect(ids.has(ref)).toBe(true);
+    }
+    expect(nodes.find((node) => node.id === "root")?.component).toBe("Card");
+  });
+
   test("keeps unknown components out instead of failing the message", () => {
     const decoded = fromA2ui([
       { version: "1.0", updateComponents: { surfaceId: "s", components: [

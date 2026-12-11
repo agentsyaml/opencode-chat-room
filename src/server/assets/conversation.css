@@ -736,11 +736,6 @@
   pointer-events: none;
 }
 .room-row[draggable="true"] { cursor: grab; }
-.room-grip { display: none; margin-left: 4px; padding: 0 4px; color: var(--ink-3); touch-action: none; cursor: grab; user-select: none; }
-@media (pointer: coarse) {
-  .room-grip { display: inline-block; }
-  .room-row[draggable="true"] { cursor: pointer; }
-}
 }
 #roomList[aria-busy="true"], #roomListChat[aria-busy="true"] { opacity: .6; transition: opacity .15s ease; }
 #btnRefreshRooms.is-refreshing svg { animation: spin .8s linear infinite; }

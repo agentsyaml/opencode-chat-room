@@ -16,6 +16,7 @@ import {
   FeishuApiError,
   sendMessage,
   startupFailureDetail,
+  tokenWithRetry,
   type FeishuConfig,
   type SendParams,
   type SendReceipt,
@@ -462,6 +463,7 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
 
   if (method === "start") {
     if (!state.config) {
+
       const config = configFromEnv(process.env);
       if ("error" in config) {
         await writeFrame(process.stdout, rpcError(id, RPC_INTERNAL_ERROR, config.error));
@@ -470,7 +472,13 @@ async function handleRequest(message: Record<string, unknown>, state: AdapterSta
       state.config = config;
     }
     try {
-      await ensureToken(state.config, state);
+      await tokenWithRetry(
+        () => ensureToken(state.config!, state),
+        (attempt, delayMs, error) => logLine(
+          state.accountId,
+          `token attempt ${attempt} failed: ${startupFailureDetail(error)}; retrying in ${delayMs}ms`,
+        ),
+      );
     } catch (error) {
       const detail = startupFailureDetail(error);
       logLine(state.accountId, `token validation failed: ${detail}`);

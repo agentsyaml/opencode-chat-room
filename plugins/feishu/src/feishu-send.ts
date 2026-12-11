@@ -152,6 +152,28 @@ export async function ensureToken(config: FeishuConfig, state: TokenState, force
   return fresh.token;
 }
 
+export const TOKEN_ATTEMPTS = 5;
+
+/** One transient network error must not leave the account "disabled until restart". */
+export async function tokenWithRetry(
+  load: () => Promise<unknown>,
+  onRetry: (attempt: number, delayMs: number, error: unknown) => void,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  attempts = TOKEN_ATTEMPTS,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await load();
+      return;
+    } catch (error) {
+      if (attempt >= attempts) throw error;
+      const delayMs = Math.min(4000, 250 * 2 ** (attempt - 1));
+      onRetry(attempt, delayMs, error);
+      await sleep(delayMs);
+    }
+  }
+}
+
 function errorCode(error: unknown): string | undefined {
   const direct = (error as { code?: unknown } | null)?.code;
   if (typeof direct === "string") return direct;

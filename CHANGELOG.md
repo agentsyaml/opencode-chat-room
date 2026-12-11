@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.6 — 2026-12-11
+
+- The mobile room list no longer shows a drag handle. It only said "this can be dragged" and cost a row on every card; desktop drag and Alt+Arrow reorder are unchanged.
+- The A2UI encoder now emits one `createSurface` carrying the component tree and a surface data model instead of a surface with only the fallback text. Every label beyond the fallback line is a `{"@path": "/props/..."}` binding, so a decoder without the data model still reads exactly the fallback line, while a real A2UI renderer gets `Card`, `Column`, `List`, `Row`, `Image`, `TextField`, `CheckBox` and `Button` nodes. The gap to the rest of the v1.0 catalog is written down in `docs/design/0.10-a2ui-gap.md`.
+- Activity presence reports carry a sequence that follows the clock (`max(sequence + 1, now)`) instead of a counter that restarts with a rebuilt state file. The center drops any report at or below the sequence it already stored, without an error; on 0.9.5 a rebuild silently ended in every agent on that machine reading "status stale" while messages kept flowing, for as long as nobody reset the counter.
+- Edits to a platform built-in channel account no longer show another plugin's form. The account dialog used to select the first uploaded plugin whenever the account had no plugin of its own, so an `inner` account displayed Feishu's App ID and App Secret; it now shows the account's own platform and keeps it on save.
+- The channel accounts block in the room dialog shows each account once and keeps the add button on one line: the row duplicated the `platform/account` id on both sides, and the select took the full width so "add" wrapped onto two lines.
+- The Feishu adapter retries the tenant token five times with backoff (250 ms, 500 ms, 1 s, 2 s) before the account is marked disabled. A single `ECONNRESET` at container start previously disabled the account "until restart", which is how the relay stayed down from 22:14 to 08:00 without anyone noticing.
+
 ## 0.9.5 — 2026-12-10
 
 - The sidebar no longer restores an old unread count when switching away from a room after marking it read. A successful acknowledgement clears the cached count only if it covers the latest message in that listing; newer unread messages remain visible.

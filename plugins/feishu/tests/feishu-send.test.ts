@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { deterministicUuid, sendMessage, type FeishuConfig, type TokenState } from "../src/feishu-send.ts";
+import { deterministicUuid, sendMessage, tokenWithRetry, type FeishuConfig, type TokenState } from "../src/feishu-send.ts";
 
 interface RecordedRequest {
   method: string;
@@ -187,5 +187,30 @@ describe("feishu attachment sends", () => {
     } finally {
       await fake.close();
     }
+  });
+});
+
+describe("tenant token retry", () => {
+  test("retries a transient failure and gives up after the last attempt", async () => {
+    const delays: number[] = [];
+    let failures = 2;
+    let calls = 0;
+    await tokenWithRetry(
+      async () => {
+        calls += 1;
+        if (failures-- > 0) throw new Error("feishu token request failed (ECONNRESET)");
+      },
+      (_attempt, delayMs) => delays.push(delayMs),
+      async () => {},
+    );
+    expect(calls).toBe(3);
+    expect(delays).toEqual([250, 500]);
+
+    await expect(tokenWithRetry(
+      async () => { throw new Error("still down"); },
+      () => {},
+      async () => {},
+      3,
+    )).rejects.toThrow("still down");
   });
 });
