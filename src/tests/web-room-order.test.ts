@@ -81,9 +81,13 @@ test.skipIf(!browserModule)("rooms reorder by drag, keyboard and touch without j
     await page.waitForFunction((id: string) => document.querySelector("#roomListChat .room-row.selected")?.getAttribute("data-room-id") === id, dragged[0]!);
 
     // Keyboard reordering keeps focus on the moved room and announces it.
-    const keyboardTarget = page.locator(`#roomListChat .room-row[data-room-id="${dragged[1]}"]`);
-    await keyboardTarget.focus();
-    await page.keyboard.press("Alt+Shift+ArrowUp");
+    // Press on the live node: a room-list rerender between focus() and press
+    // replaces the button and the keypress lands nowhere on a slow runner.
+    await page.evaluate((id: string) => {
+      const row = document.querySelector<HTMLElement>(`#roomListChat .room-row[data-room-id="${id}"]`);
+      row?.focus();
+      row?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, shiftKey: true, bubbles: true }));
+    }, dragged[1]);
     const keyboardOrder = [dragged[1]!, dragged[0]!, dragged[2]!];
     await page.waitForFunction((ids: string[]) =>
       JSON.stringify([...document.querySelectorAll("#roomListChat .room-row")].map((row) => (row as HTMLElement).dataset.roomId)) === JSON.stringify(ids), keyboardOrder);
