@@ -87,7 +87,10 @@ test.skipIf(!browserModule)("rooms reorder by drag, keyboard and touch without j
     const keyboardOrder = [dragged[1]!, dragged[0]!, dragged[2]!];
     await page.waitForFunction((ids: string[]) =>
       JSON.stringify([...document.querySelectorAll("#roomListChat .room-row")].map((row) => (row as HTMLElement).dataset.roomId)) === JSON.stringify(ids), keyboardOrder);
-    expect(await page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.roomId)).toBe(dragged[1]);
+    // Focus moves in the same render as the order, but the polling above can
+    // observe the new order a frame earlier, so wait for focus instead of racing it.
+    await page.waitForFunction((id: string) =>
+      (document.activeElement as HTMLElement | null)?.dataset.roomId === id, dragged[1]);
     expect(await page.locator("#roomOrderStatus").textContent()).toContain("Moved");
 
     // An explicit refresh holds a stable busy state for at least 150ms, keeps rows,
