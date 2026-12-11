@@ -2,6 +2,7 @@
 
 ## 0.9.6 — 2026-12-11
 
+- The room list keeps keyboard focus on the same room across rerenders. Focus used to return only after a deliberate reorder, so a keystroke sent while the list refreshed landed on nothing and the shortcut silently did nothing.
 - The mobile room list no longer shows a drag handle. It only said "this can be dragged" and cost a row on every card; desktop drag and Alt+Arrow reorder are unchanged.
 - The A2UI encoder now emits one `createSurface` carrying the component tree and a surface data model instead of a surface with only the fallback text. Every label beyond the fallback line is a `{"@path": "/props/..."}` binding, so a decoder without the data model still reads exactly the fallback line, while a real A2UI renderer gets `Card`, `Column`, `List`, `Row`, `Image`, `TextField`, `CheckBox` and `Button` nodes. The gap to the rest of the v1.0 catalog is written down in `docs/design/0.10-a2ui-gap.md`.
 - Activity presence reports carry a sequence that follows the clock (`max(sequence + 1, now)`) instead of a counter that restarts with a rebuilt state file. The center drops any report at or below the sequence it already stored, without an error; on 0.9.5 a rebuild silently ended in every agent on that machine reading "status stale" while messages kept flowing, for as long as nobody reset the counter.

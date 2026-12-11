@@ -136,9 +136,11 @@ function markDrop(element: HTMLElement, after: boolean) {
 // The room rows in the rail and the mobile drawer share one renderer.
 export function renderRoomOptions(app: App, list: Element | null, rooms: Room[]) {
     if (!list) return;
-    // Keep the scroll offset across frequent rerenders; focus returns only after a reorder.
+    // Keep the scroll offset across frequent rerenders; the focused row keeps focus
+    // too, otherwise a keystroke sent between a rerender and its press is lost.
     const active = document.activeElement;
-    const focusedId = keepRowFocus && active && list.contains(active) ? active.closest("li")?.querySelector<HTMLElement>(".room-row")?.dataset.roomId : undefined;
+    const focusedRow = active instanceof HTMLElement ? active.closest<HTMLElement>(".room-row") : null;
+    const focusedId = focusedRow && list.contains(focusedRow) ? focusedRow.dataset.roomId : undefined;
     const scrollTop = list.scrollTop;
     if (!clickGuarded.has(list)) {
       clickGuarded.add(list);
