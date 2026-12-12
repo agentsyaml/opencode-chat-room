@@ -222,8 +222,9 @@ export function initRooms(app: App) {
     app.renderRoomOptions($("#roomListChat"), app.state.availableRooms || []);
     // Switching must render from the local cache. The room watcher refreshes
     // membership metadata in the background; do not start a room-list request here.
-    // Switching rooms replaces the clicked row; keep the composer ready to type.
-    app.focusComposer?.();
+    // The rerender above keeps the clicked row focused, so the unforced focus
+    // would bail: a switch is navigation and the caret belongs in the composer.
+    app.focusChatComposer?.({ force: true });
     document.dispatchEvent(new CustomEvent("chat-room-activated", { detail: roomId }));
   };
 

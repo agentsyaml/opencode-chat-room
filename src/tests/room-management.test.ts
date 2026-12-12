@@ -443,6 +443,10 @@ describe.serial("room ownership follows the people in it", () => {
     expect((await set.json() as { receptionAgent?: string | null }).receptionAgent).toBe("Desk");
     const list = await (await call("/rooms?sessionID=alice")).json() as Array<{ id: string; receptionAgent?: string | null }>;
     expect(list.find((room) => room.id === id)?.receptionAgent).toBe("Desk");
+    const reception = async (session: string) => (await call(`/rooms?sessionID=${session}&receptionOnly=1`)).json();
+    expect(await reception("desk")).toEqual({ reception: true });
+    expect(await reception("alice")).toEqual({ reception: false });
+    expect(await reception("Desk")).toEqual({ reception: false });
     await call(`/rooms/${id}/messages`, "POST", { sessionID: "alice", text: "hello desk" });
     const items = (await (await call(`/inbox?sessionID=desk&roomId=${id}`)).json() as { items: Array<{ text: string; receptionAgent?: string }> }).items;
     expect(items.find((item) => item.text === "hello desk")?.receptionAgent).toBe("Desk");
@@ -453,6 +457,7 @@ describe.serial("room ownership follows the people in it", () => {
     expect(history.messages.some((message) => message.senderId === "system" && message.text.includes("set the reception agent to Desk"))).toBe(true);
     const cleared = await call(`/rooms/${id}`, "PATCH", { sessionID: "alice", receptionAgent: null });
     expect((await cleared.json() as { receptionAgent?: string | null }).receptionAgent).toBeNull();
+    expect(await reception("desk")).toEqual({ reception: false });
     // A reception agent that leaves does not leave a stale setting behind.
     await call(`/rooms/${id}`, "PATCH", { sessionID: "alice", receptionAgent: "Desk" });
     expect((await call(`/rooms/${id}/leave`, "POST", { sessionID: "desk" })).status).toBe(200);

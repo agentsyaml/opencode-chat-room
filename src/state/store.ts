@@ -11,6 +11,7 @@ export type { ChannelMember } from "./sqlite-channels.ts";
 
 import { readChannelAccountNames, readChannelAccounts, type ChannelMember } from "./sqlite-channels.ts";
 import type { UiDocument } from "../protocol/ui.ts";
+import { receptionAgentNames } from "../protocol/room.ts";
 
 export function statePath(): string {
   // JSON path remains the migration source; SQLite lives beside it.
@@ -30,6 +31,12 @@ export async function readState<T>(callback: (service: RoomService, registry: Re
   const service = new RoomService();
   service.hydrate(state.rooms);
   return callback(service, state.registry);
+}
+export function isReceptionSession(sessionID: string): Promise<boolean> {
+  return readState((svc, registry) => svc.listRooms().some(room => {
+    const member = registry[room.id]?.[sessionID];
+    return !!member && receptionAgentNames(room).includes(member.name);
+  }));
 }
 export async function readUnreadMessages(roomID: string, afterTs: number, limit = 100, sessionID?: string, senderName?: string, newest = false) {
   return readUnreadPage(databasePath(), roomID, afterTs, limit, sessionID, senderName, newest);

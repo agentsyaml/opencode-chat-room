@@ -11,7 +11,7 @@ import {
 import { request, markQueued, type CenterOpts } from "./center-client.ts";
 import { claimReceiverOwner } from "../state/store.ts";
 import { explicitlyAddresses } from "./mentions.ts";
-import { receptionApplies, receptionImmediate } from "./reception.ts";
+import { isChannelMessage, receptionApplies, receptionImmediate } from "./reception.ts";
 import { withMessageIds } from "./message-ids.ts";
 import { notificationPrefix } from "./notification-budget.ts";
 import { claimBackgroundAttempt } from "../state/receiver-state.ts";
@@ -298,6 +298,12 @@ export async function pushItemsToSession(
     // message that names it at once; an ordinary message waits like the rest.
     const reception = receptionApplies(batch[0]?.receptionAgents ?? batch[0]?.receptionAgent, current.name ?? recipient.name, deliverable,
       (id) => currentRegistry[id]?.protocol !== undefined);
+    // A relayed Channel message is the reception agent's job even without an @:
+    // its current work moves aside first, keyed by the relay's own timestamp so
+    // the same message cannot move it twice.
+    const channelTs = reception
+      ? deliverable.filter(isChannelMessage).reduce((max, item) => Math.max(max, item.createdAt), 0)
+      : 0;
     const immediate = reception && receptionImmediate(deliverable, current.name ?? recipient.name, sessionID, roomKind);
     const deferred = immediate ? undefined : notificationPacing(currentAdmission, delta, current.name ?? recipient.name, sessionID);
     if (deferred && "deferAt" in deferred) {
@@ -338,8 +344,9 @@ export async function pushItemsToSession(
       scheduleNotificationRetry(`center-inbox:${sessionID}`, Date.now(),
         () => checkCenterInbox(opts, sessionID, transport));
     }
-    if (transport.protocol === "v2" && transport.backgroundSession && addressedTs > 0 &&
-      claimBackgroundAttempt(sessionID, roomId, backgroundServiceKey(target, opts.center), addressedTs)) {
+    const backgroundTs = Math.max(addressedTs, channelTs);
+    if (transport.protocol === "v2" && transport.backgroundSession && backgroundTs > 0 &&
+      claimBackgroundAttempt(sessionID, roomId, backgroundServiceKey(target, opts.center), backgroundTs)) {
       let attempt: BackgroundResult;
       try { attempt = backgroundResult(await target.backgroundSession!(sessionID)); }
       catch { attempt = { status: "failed", reason: "request-threw" }; }

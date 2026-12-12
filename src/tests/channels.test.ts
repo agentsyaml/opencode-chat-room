@@ -13,6 +13,7 @@ import {
   createChannelController,
   createDeliveryResultHandler,
   createInboundRelay,
+  publishStream,
   startChannels,
   stopChannels,
   type ChannelController,
@@ -226,11 +227,16 @@ async function forwardMessage(
 }
 
 /** Store sends and accept every delivery with the given terminal state. */
-function fakeAdapter(state: "sent" | "permanent" | "unknown" = "sent") {
+function fakeAdapter(state: "sent" | "permanent" | "unknown" = "sent", opts: { stream?: boolean } = {}) {
   const sends: Array<{ target: unknown; payload: unknown }> = [];
   const ops: Array<{ op: string; params: Record<string, unknown> }> = [];
   const spawnAdapter: SpawnAdapter = () => ({
-    capabilities: { features: { "message.history": [{ version: "v1", direction: "both" }] } },
+    capabilities: {
+      features: {
+        "message.history": [{ version: "v1", direction: "both" }],
+        ...(opts.stream ? { "message.stream": [{ version: "v1", direction: "send" }] } : {}),
+      },
+    },
     start: async () => {},
     send: async (_deliveryId, _attemptId, _idempotencyKey, target, payload) => {
       sends.push({ target, payload });
@@ -2211,6 +2217,62 @@ test("a room administrator binds an operator account and an outsider cannot", as
   }
 });
 
+test("a channel-originated message is never forwarded out", async () => {
+  const { roomId, directory } = await makeRoom("channel-no-echo");
+  const configPath = writeTwoAccountConfig(directory, roomId);
+  let runtime: ChannelsRuntime | undefined;
+  try {
+    runtime = await startChannels(settings(configPath), { spawnAdapter: fakeAdapter("sent").spawnAdapter });
+    const target = { platform: "telegram", account: "test", room: "chat" };
+    // A relayed inbound is authored by the channel account and recorded here.
+    const inboundId = (await writeState((svc) => {
+      svc.joinRoom(roomId, { id: "chanacct_telegram_test", name: "telegram/test" });
+      return svc.sendMessage(roomId, "chanacct_telegram_test", "from telegram", "chanacct_telegram_test");
+    })).id;
+    const state = await openStateDatabase(databasePath());
+    state.exec(`CREATE TABLE IF NOT EXISTS channel_inbound_messages(room_id TEXT NOT NULL, message_id TEXT NOT NULL, platform TEXT NOT NULL, account TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(room_id, message_id))`);
+    state.query("INSERT INTO channel_inbound_messages(room_id, message_id, platform, account, chat_id) VALUES(?,?,?,?,?)")
+      .run(roomId, inboundId, "telegram", "test", "chat");
+    expect(await forwardMessage(runtime, roomId, inboundId, target)).toBe(403);
+
+    // Rows written before that table existed are caught by the sender prefix.
+    const legacyId = (await writeState((svc) =>
+      svc.sendMessage(roomId, "chanacct_telegram_test", "older relay", "chanacct_telegram_test"))).id;
+    expect(await forwardMessage(runtime, roomId, legacyId, target)).toBe(403);
+
+    // The gate is about channel messages only: a room-authored one still goes out.
+    const own = await sendMessage(roomId, "written in the room");
+    expect(await forwardMessage(runtime, roomId, own, target)).toBe(202);
+  } finally {
+    if (runtime) await stopChannels(runtime);
+  }
+});
+
+test("a channel-originated message is never streamed as a live card either", async () => {
+  const { roomId, directory } = await makeRoom("channel-no-stream");
+  const configPath = writeTwoAccountConfig(directory, roomId);
+  const adapter = fakeAdapter("sent", { stream: true });
+  let runtime: ChannelsRuntime | undefined;
+  try {
+    const started = await startChannels(settings(configPath), { spawnAdapter: adapter.spawnAdapter });
+    if (!started) throw new Error("channels did not start");
+    runtime = started;
+    const inboundId = (await writeState((svc) => {
+      svc.joinRoom(roomId, { id: "chanacct_telegram_test", name: "telegram/test" });
+      return svc.sendMessage(roomId, "chanacct_telegram_test", "from telegram", "chanacct_telegram_test");
+    })).id;
+    await publishStream(started, { roomId, messageId: inboundId, sessionID: "chanacct_telegram_test", text: "from telegram", done: false });
+    expect(adapter.ops.filter((entry) => entry.op === "message.stream")).toEqual([]);
+
+    // The same stream call for a room message still reaches the adapter.
+    const own = await sendMessage(roomId, "written in the room");
+    await publishStream(started, { roomId, messageId: own, sessionID: "session-alice", text: "written in the room", done: true });
+    expect(adapter.ops.filter((entry) => entry.op === "message.stream").length).toBeGreaterThan(0);
+  } finally {
+    if (runtime) await stopChannels(runtime);
+  }
+});
+
 test("an origin reply obeys the reception-only policy", async () => {
   const { roomId, directory } = await makeRoom("channel-policy-origin");
   const messageId = await sendMessage(roomId, "origin policy check");
@@ -2218,17 +2280,22 @@ test("an origin reply obeys the reception-only policy", async () => {
   let runtime: ChannelsRuntime | undefined;
   try {
     runtime = await startChannels(settings(configPath), { spawnAdapter: fakeAdapter("sent").spawnAdapter });
-    // Record a relayed inbound so the reply can be routed by its origin alone.
+    // A relayed inbound is a channel message; the reply is a room message that
+    // names it as its origin, so the destination comes from the record alone.
+    const inboundId = (await writeState((svc) => {
+      svc.joinRoom(roomId, { id: "chanacct_telegram_test", name: "telegram/test" });
+      return svc.sendMessage(roomId, "chanacct_telegram_test", "from telegram", "chanacct_telegram_test");
+    })).id;
     const state = await openStateDatabase(databasePath());
     state.exec(`CREATE TABLE IF NOT EXISTS channel_inbound_messages(room_id TEXT NOT NULL, message_id TEXT NOT NULL, platform TEXT NOT NULL, account TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(room_id, message_id))`);
     state.query("INSERT INTO channel_inbound_messages(room_id, message_id, platform, account, chat_id) VALUES(?,?,?,?,?)")
-      .run(roomId, messageId, "telegram", "test", "chat");
+      .run(roomId, inboundId, "telegram", "test", "chat");
 
     const url = new URL(`http://center.test/rooms/${roomId}/forward`);
     const reply = (sessionID: string) => channelRoutes(new Request(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionID, messageId, origin: messageId }),
+      body: JSON.stringify({ sessionID, messageId, origin: inboundId }),
     }), url, runtime);
 
     await writeState((svc) => {

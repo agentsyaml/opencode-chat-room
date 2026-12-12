@@ -35,6 +35,8 @@ const { checkCenterInbox } = await import("../center/center-inbox.ts");
 const { wakeMentionedSessions } = await import("../../src/server/wake");
 const queue = await import("../center/queue.ts");
 const ownerID = "123e4567-e89b-42d3-a456-426614174000";
+const { assertCentralChannelReception, assertCentralChannelReceptionRejects } =
+  await import("./central-channel-reception.ts");
 
 async function call(pathname: string, method = "GET", body?: unknown) {
   return server.fetch(new Request(`http://localhost${pathname}`, {
@@ -294,6 +296,18 @@ describe.serial("central receiver membership scope", () => {
     expect(sent[5]!.delivery).toBe("steer");
     expect(backgrounds).toBe(1);
     expect(traced.some((route) => route.includes(`/history?limit=20&excludeSessionID=restored 200`))).toBe(true);
+  });
+
+  test("answers an unmentioned central channel message at once with no ordinary delay", async () => {
+    await assertCentralChannelReception(ownerID, 0, "desk-zero");
+  }, 30_000);
+
+  test("answers an unmentioned central channel message at once behind a 30s ordinary delay", async () => {
+    await assertCentralChannelReception(ownerID, 30_000, "desk-delay");
+  }, 30_000);
+
+  test("a rejected unmentioned central channel delivery clears the pending admission", async () => {
+    await assertCentralChannelReceptionRejects(ownerID);
   });
 
   test("wake drops a recalled item from an undelivered pending admission", async () => {

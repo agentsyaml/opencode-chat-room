@@ -3,7 +3,6 @@ import path from "node:path";
 import type { Message } from "../rooms/room-service.ts";
 import {
   formatNotificationLines,
-  isChannelRelay,
   loadRegistry,
   loadRooms,
   readQuestionExcerpt,
@@ -11,7 +10,7 @@ import {
   statePath,
   timeOf,
 } from "../state/store.ts";
-import { receptionApplies } from "../center/reception.ts";
+import { isChannelMessage, receptionApplies } from "../center/reception.ts";
 import { backgroundResult, backgroundServiceKey, sendAsyncNotification, sendQueue, type BackgroundResult, type QueueTransport } from "../center/queue-transport.ts";
 import { explicitlyAddresses } from "../center/mentions.ts";
 import { receptionImmediate } from "../center/reception.ts";
@@ -181,7 +180,7 @@ export function createNotifier(deps: {
     // keeps the ordinary rule and is interrupted only when someone names it.
     const addressedTs = admission.items
       .filter((message) => explicitlyAddresses(message, entry.name, sessionID, roomKind)
-        || (reception && isChannelRelay(message.text)))
+        || (reception && isChannelMessage(message)))
       .reduce((max, message) => Math.max(max, message.createdAt), 0);
     const [currentRegistry, currentRooms] = await Promise.all([loadRegistry(), loadRooms()]);
     const currentEntry = currentRegistry[batch.roomId]?.[sessionID];

@@ -39,7 +39,7 @@ function parseTarget(value: unknown): RuleTarget | undefined {
   return { platform: raw.platform, account: raw.account, room: raw.room };
 }
 
-type ForwardableMessage = { text: string; createdAt: number; parentMessageId?: string; ui?: unknown };
+type ForwardableMessage = { text: string; createdAt: number; senderId: string; parentMessageId?: string; ui?: unknown };
 
 /** A malformed percent escape must not become a 500. */
 function decodeSegment(segment: string): string | undefined {
@@ -68,13 +68,14 @@ async function readForwardableMessage(
 ): Promise<ForwardableMessage | undefined> {
   if (!await memberName(roomId, sessionID)) return undefined;
   const db = await openStateDatabase(databasePath());
-  const row = db.query("SELECT text, created_at, answer_to, recalled_at, ui FROM messages WHERE room_id = ? AND id = ?")
+  const row = db.query("SELECT text, created_at, answer_to, recalled_at, ui, sender_id FROM messages WHERE room_id = ? AND id = ?")
     .get(roomId, messageId) as {
       text: string;
       created_at: number;
       answer_to: string | null;
       recalled_at: number | null;
       ui: string | null;
+      sender_id: string;
     } | null;
   if (!row || row.recalled_at !== null) return undefined;
   let ui: unknown;
@@ -84,9 +85,29 @@ async function readForwardableMessage(
   return {
     text: row.text,
     createdAt: Number(row.created_at),
+    senderId: row.sender_id,
     ...(row.answer_to ? { parentMessageId: row.answer_to } : {}),
     ...(ui ? { ui } : {}),
   };
+}
+
+/**
+ * A channel message is already in a chat. Sending it out again echoes it back
+ * to where it came from, so such messages never take part in outbound delivery:
+ * the inbound record covers relayed messages, and the `chanacct_` sender
+ * covers rows written before that table existed.
+ */
+async function isChannelOriginated(roomId: string, messageId: string, senderId: string): Promise<boolean> {
+  if (senderId.startsWith("chanacct_")) return true;
+  return Boolean(await readInboundOrigin(roomId, messageId));
+}
+
+/** Sender of a stored room message; undefined while a draft has no row yet. */
+async function readMessageSender(roomId: string, messageId: string): Promise<string | undefined> {
+  const db = await openStateDatabase(databasePath());
+  const row = db.query("SELECT sender_id FROM messages WHERE room_id = ? AND id = ?").get(roomId, messageId) as
+    { sender_id: string } | null;
+  return row ? row.sender_id : undefined;
 }
 
 async function isRoomMember(roomId: string, sessionID: string): Promise<boolean> {
@@ -150,6 +171,9 @@ export async function publishStream(
   runtime: ChannelsRuntime,
   args: { roomId: string; messageId: string; sessionID: string; text: string; done: boolean },
 ): Promise<void> {
+  // A channel message must not reappear in a chat as a live card either.
+  const senderId = await readMessageSender(args.roomId, args.messageId);
+  if (senderId !== undefined && await isChannelOriginated(args.roomId, args.messageId, senderId)) return;
   // Streaming goes to concrete rule targets only: a wildcard expansion is a
   // guess about which chat a message belongs to, and wildcards are for replies.
   const policy = await readChannelPolicy(args.roomId);
@@ -231,6 +255,9 @@ export async function channelRoutes(
 
     const message = await readForwardableMessage(roomId, messageId, sessionID);
     if (!message) return json({ error: "message not found" }, 404);
+    if (await isChannelOriginated(roomId, messageId, message.senderId)) {
+      return json({ error: "channel-originated messages are not forwarded" }, 403);
+    }
     // A reply names the relayed message it answers; its recorded origin picks
     // the destination, so the caller never assembles platform, account and room.
     let target = requested;

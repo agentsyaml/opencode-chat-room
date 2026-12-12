@@ -56,7 +56,12 @@ async function background(host: BackgroundHost, sessionID: string): Promise<Back
     assertDeliveryLease();
     await host.client.session.background({ sessionID }, { signal: AbortSignal.timeout(8000) });
     return { status: "done" };
-  } catch (error) { return outcome(error); }
+  } catch (error) {
+    // A silently failed background call is why "the turn was never freed" stayed unexplained.
+    const result = outcome(error);
+    console.warn(`[chat-room] background ${result.status} session=${sessionID} reason=${result.reason ?? String(error)}`);
+    return result;
+  }
 }
 
 export async function backgroundOwnSession(sessionID: string, version: string): Promise<BackgroundResult> {

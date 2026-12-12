@@ -38,6 +38,7 @@ export function watchBlockedSession(
   admissionID: string,
   version: string,
   deps?: WatchDeps,
+  delayMs = BLOCKED_AFTER_MS,
 ): void {
   if (!version || !admissionID) return;
   const key = `${sessionID}:${admissionID}`;
@@ -49,7 +50,7 @@ export function watchBlockedSession(
   const timer = setTimeout(() => {
     watched.delete(key);
     void backgroundIfStillQueued(sessionID, admissionID, version, deps).catch(() => {});
-  }, BLOCKED_AFTER_MS);
+  }, delayMs);
   timer.unref?.();
   watched.set(key, timer);
 }

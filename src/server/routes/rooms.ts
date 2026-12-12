@@ -1,6 +1,6 @@
 // Room listing, creation, room snapshots and the session registry.
 import { randomUUID } from "node:crypto";
-import { countUnreadMessages, readRoomSummaries, readState, writeState, type RegistryEntry } from "../../state/store.ts";
+import { countUnreadMessages, isReceptionSession, readRoomSummaries, readState, writeState, type RegistryEntry } from "../../state/store.ts";
 import { isReceiverOwnerID } from "../../state/receiver-owner.ts";
 import { jsonObject } from "../json-body.ts";
 import { roomPayload } from "../room-payload.ts";
@@ -38,6 +38,10 @@ export async function roomListRoutes(req: Request, url: URL): Promise<Response |
   }
   if (req.method === "GET" && p === "/rooms") {
     const caller = url.searchParams.get("sessionID");
+    // A long tool needs a single membership check, not every room's history.
+    if (caller && url.searchParams.get("receptionOnly") === "1") {
+      return json({ reception: await isReceptionSession(caller) });
+    }
     const limitParam = url.searchParams.get("limit");
     const offsetParam = url.searchParams.get("offset");
     // No page size with an offset; reject rather than silently ignoring it.

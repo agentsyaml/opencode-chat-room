@@ -4,6 +4,7 @@ import { request, type QueueTransport } from "../center/center-client.ts";
 import { backgroundOwnSession, discoverVerifiedHost, verifyHostSession } from "./background.ts";
 import { receiverOwnerID } from "../state/receiver-owner.ts";
 import { watchBlockedSession } from "./blocked-watch.ts";
+import { receptionOf, receptionWatch } from "./reception-watch.ts";
 import { attachV2Receiver } from "./v2-receiver.ts";
 import { observeReceiptContext, receiptDestination } from "../agent/agent-receipts.ts";
 import { chatroomSkill } from "../agent/chatroom-skill.ts";
@@ -43,12 +44,17 @@ export function createV2Setup(deps: {
       backgroundSession: (sessionID) => backgroundOwnSession(sessionID, version),
       promptQueue: async (sessionID, id, text, delivery) => {
         const result = await context.session.prompt({ sessionID, id, text, delivery, resume: true });
-        // A steer still queued after 30 s means the turn is blocked; free it.
+        // A queued steer has a separate fallback for blocked turns.
         if (delivery === "steer") watchBlockedSession(sessionID, id, version);
         return result;
       },
     };
     const runtime = deps.runtime(directory, transport);
+    const slowRuns = receptionWatch(
+      id => deps.run(runtime, () => receptionOf(runtime, id)),
+      id => transport.backgroundSession!(id),
+      id => deps.run(runtime, () => deps.poll(new Set([id]), transport, runtime.center)),
+    );
     let toolRegistration: { dispose(): Promise<void> } | undefined;
     let adminRegistration: { dispose(): Promise<void> } | undefined;
     let commandRegistration: { dispose(): Promise<void> } | undefined;
@@ -56,6 +62,7 @@ export function createV2Setup(deps: {
     let contextRegistration: { dispose(): Promise<void> } | undefined;
     let skillRegistration: { dispose(): Promise<void> } | undefined;
     let toolGuardRegistration: { dispose(): Promise<void> } | undefined;
+    let afterRegistration: { dispose(): Promise<void> } | undefined;
     let releaseReceiver: (() => void) | undefined;
 
     try {
@@ -115,8 +122,14 @@ export function createV2Setup(deps: {
       // A session that belongs to a room asks there, where the question is
       // recorded and every member sees it; the host dialog reaches one person.
       const toolHook = (context.tool as { hook?: unknown }).hook;
+      if (typeof toolHook === "function") afterRegistration = await context.tool.hook("execute.after", async (input) => {
+        slowRuns.finish(input.sessionID, input.id);
+      });
       if (typeof toolHook === "function") toolGuardRegistration = await context.tool.hook("execute.before", async (input) => {
-        if (input.tool !== "question") return;
+        if (input.tool !== "question") {
+          slowRuns.start(input.sessionID, input.id);
+          return;
+        }
         let member = false;
         try {
           member = await deps.run(runtime, () => roomMembership(runtime.center, input.sessionID));
@@ -172,15 +185,17 @@ export function createV2Setup(deps: {
         ownerRetry.unref?.();
       }
     } catch (error) {
+      slowRuns.dispose();
       if (ownerRetry) clearInterval(ownerRetry);
       releaseReceiver?.();
-      await dispose(toolRegistration, adminRegistration, commandRegistration, promptRegistration, contextRegistration, skillRegistration, toolGuardRegistration);
+      await dispose(toolRegistration, adminRegistration, commandRegistration, promptRegistration, contextRegistration, skillRegistration, toolGuardRegistration, afterRegistration);
       throw error;
     }
     return async () => {
+      slowRuns.dispose();
       if (ownerRetry) clearInterval(ownerRetry);
       releaseReceiver?.();
-      await dispose(toolRegistration, adminRegistration, commandRegistration, promptRegistration, contextRegistration, skillRegistration, toolGuardRegistration);
+      await dispose(toolRegistration, adminRegistration, commandRegistration, promptRegistration, contextRegistration, skillRegistration, toolGuardRegistration, afterRegistration);
     };
   };
 }
